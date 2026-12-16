@@ -1,4 +1,4 @@
-# QuantumPatch GitHub Action (`quantumpatch/action@v1`)
+# QuantumPatch GitHub Action
 
 Runs deterministic Post-Quantum Cryptography scanning, generates **SARIF 2.1.0** + **CycloneDX 1.6 CBOM**, posts a sticky PR readiness comment, and enforces `quantumpatch.yaml` gates.
 
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: quantumpatch/action@v1
+      - uses: Abbas-coding/quantumpatch/integrations/github-action@main
         with:
           diff: origin/${{ github.base_ref }}...HEAD
           compliance-profile: NIST_PQC

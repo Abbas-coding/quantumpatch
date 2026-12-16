@@ -32,7 +32,7 @@ The deterministic scanner, CBOM and SARIF output need **no LLM and no API key**.
 ### CLI
 
 ```bash
-git clone <this-repo-url> quantumpatch && cd quantumpatch
+git clone https://github.com/Abbas-coding/quantumpatch.git && cd quantumpatch
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
 pip install ./packages/engine ./packages/cli
 
@@ -44,6 +44,13 @@ quantumpatch init                                     # write a quantumpatch.yam
 ```
 
 Other commands: `quantumpatch fix`, `quantumpatch cbom`, `quantumpatch deps`. Run `quantumpatch --help` for details.
+
+To install the CLI as a standalone tool without cloning (requires [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uv tool install --with "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
+  "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
+```
 
 ### MCP server
 
@@ -68,7 +75,7 @@ Tools: `scan_workspace`, `scan_file`, `scan_git_diff`, `suggest_and_verify_fix`,
 - uses: actions/checkout@v6
   with:
     fetch-depth: 0
-- uses: OWNER/REPO/integrations/github-action@main   # replace with this repository's path
+- uses: Abbas-coding/quantumpatch/integrations/github-action@main
   with:
     diff: origin/${{ github.base_ref }}...HEAD
     fail-on-tier1: "true"
