@@ -1,0 +1,62 @@
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# SQLite & Local Databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Temp cloned target repos
+tmp_repos/
+repos_tmp/
+
+# Frontend (Next.js / Node)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+frontend/.vercel/
+npm-debug.log*
+pnpm-debug.log*
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local-only notes, planning & roadmap (never published)
+.private/
+
+# Extra Python / tooling caches
+.venv*/
+.mypy_cache/
+.coverage
+htmlcov/
+*.log
+
+# Node (any package)
+node_modules/
+.next/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Python build artifacts
+build/
+dist/

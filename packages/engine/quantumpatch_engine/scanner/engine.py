@@ -1,0 +1,374 @@
+"""Deterministic crypto scanner: Python AST + regex for JS/TS/Java/Go/configs."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import os
+import re
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from quantumpatch_engine.scanner.rules import (
+    ALGOS,
+    MENTION_RULES,
+    PY_ATTRS,
+    PY_CALLS,
+    PY_HASHLIB_NEW,
+    PY_RANDOM_FUNCS,
+    PY_WEAK_HASHERS,
+    REGEX_RULES,
+    SENSITIVE_NAME,
+)
+from quantumpatch_engine.schemas import Finding, FixTier, Severity
+
+EXT_LANG = {
+    ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
+    ".ts": "typescript", ".tsx": "typescript", ".java": "java", ".kt": "java", ".go": "go", ".cs": "csharp",
+    ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
+    ".properties": "properties", ".conf": "nginx", ".cnf": "config", ".toml": "toml", ".ini": "ini",
+    ".cfg": "ini", ".env": "env", ".pem": "pem", ".key": "pem", ".crt": "pem",
+}
+NAME_LANG = {"Dockerfile": "dockerfile", ".env": "env", "nginx.conf": "nginx"}
+SKIP_DIRS = {
+    ".git", "node_modules", "vendor", "venv", ".venv", "env", "dist", "build", "__pycache__",
+    "site-packages", ".tox", "coverage", "bower_components", ".next", "target", ".idea", ".vscode",
+}
+SKIP_SUFFIXES = (".min.js", ".map", "-lock.json", ".lock", ".bundle.js")
+MAX_FILE_BYTES = 512 * 1024
+TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures", "fixture", "mocks",
+             "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata"}
+TEST_FILE_RE = re.compile(r"(^test_.*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Test\.java$)")
+
+
+def is_test_path(rel: str) -> bool:
+    """Path-segment based: tests/x.py, test_x.py, x_test.go, x.spec.js -> True; key_tester.py -> False."""
+    parts = rel.split("/")
+    return any(d.lower() in TEST_DIRS for d in parts[:-1]) or bool(TEST_FILE_RE.match(parts[-1]))
+
+
+class Candidate(BaseModel):
+    """One deterministic scanner hit (pre-AI). Convert with .to_finding(scan_id)."""
+
+    id: str
+    file_path: str                      # POSIX path relative to repo root
+    line_start: int
+    line_end: int
+    language: str
+    algorithm: str
+    category: str
+    rule_id: str
+    detector: str                       # "ast" | "regex"
+    confidence: float
+    matched_text: str
+    code_snippet: str                   # +-3 lines of context
+    snippet_start_line: int
+    in_comment: bool = False
+    in_test_file: bool = False
+    fix_tier: str
+    recommended_target: str
+    standard_ref: str
+    severity: str
+    vulnerability_score: float
+    quantum_threat: str
+    rank_score: float = 0.0
+
+    def to_finding(self, scan_id: str, **overrides) -> Finding:
+        data = dict(
+            id=self.id, scan_id=scan_id, file_path=self.file_path, line_start=self.line_start,
+            line_end=self.line_end, language=self.language, algorithm=self.algorithm,
+            standard_ref=self.standard_ref, severity=Severity(self.severity),
+            vulnerability_score=self.vulnerability_score, code_snippet=self.code_snippet,
+            fix_tier=FixTier(self.fix_tier), recommended_target=self.recommended_target,
+        )
+        data.update(overrides)
+        return Finding(**data)
+
+
+class ScanResult(BaseModel):
+    candidates: list[Candidate] = Field(default_factory=list)   # top-N, ranked
+    all_candidates: list[Candidate] = Field(default_factory=list)
+    total_candidates: int = 0
+    files_scanned: int = 0
+    languages: dict[str, int] = Field(default_factory=dict)
+    algorithms: dict[str, int] = Field(default_factory=dict)
+    duration_ms: int = 0
+
+
+# ------------------------------------------------------------------------- helpers
+
+def detect_language(path: Path) -> str | None:
+    if path.name in NAME_LANG:
+        return NAME_LANG[path.name]
+    if path.name.startswith(".env"):
+        return "env"
+    return EXT_LANG.get(path.suffix.lower())
+
+
+def _is_comment(line: str, language: str) -> bool:
+    s = line.strip()
+    if language == "python":
+        return s.startswith("#")
+    if language in {"yaml", "ini", "toml", "env", "nginx", "config", "properties", "dockerfile"}:
+        return s.startswith(("#", ";"))
+    return s.startswith(("//", "/*", "*", "<!--"))
+
+
+def _snippet(lines: list[str], start: int, end: int, ctx: int = 3) -> tuple[str, int]:
+    lo = max(1, start - ctx)
+    hi = min(len(lines), end + ctx)
+    return "\n".join(lines[lo - 1:hi]), lo
+
+
+def _make_candidate(rel: str, language: str, lines: list[str], line_start: int, line_end: int,
+                    algorithm: str, rule_id: str, detector: str, confidence: float,
+                    matched: str) -> Candidate | None:
+    info = ALGOS.get(algorithm)
+    if info is None:
+        return None
+    line_text = lines[line_start - 1] if 0 < line_start <= len(lines) else ""
+    in_comment = _is_comment(line_text, language)
+    in_test = is_test_path(rel)
+    snippet, snip_start = _snippet(lines, line_start, line_end)
+    rank = info.vulnerability * confidence * (0.4 if in_comment else 1.0) * (0.7 if in_test else 1.0)
+    cid = hashlib.sha256(f"{rel}:{line_start}:{algorithm}".encode()).hexdigest()[:12]
+    return Candidate(
+        id=cid, file_path=rel, line_start=line_start, line_end=line_end, language=language,
+        algorithm=algorithm, category=info.category, rule_id=rule_id, detector=detector,
+        confidence=round(confidence, 2), matched_text=matched.strip()[:200], code_snippet=snippet,
+        snippet_start_line=snip_start, in_comment=in_comment, in_test_file=in_test,
+        fix_tier=info.fix_tier, recommended_target=info.recommended_target,
+        standard_ref=info.standard_ref, severity=info.severity,
+        vulnerability_score=info.vulnerability, quantum_threat=info.quantum_threat,
+        rank_score=round(rank, 3),
+    )
+
+
+# ---------------------------------------------------------------------- python AST
+
+def _dotted(node: ast.AST) -> str:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _assigned_names(node: ast.AST) -> list[str]:
+    targets = []
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        targets = [node.target]
+    names = []
+    for t in targets:
+        for sub in ast.walk(t):
+            if isinstance(sub, ast.Name):
+                names.append(sub.id)
+            elif isinstance(sub, ast.Attribute):
+                names.append(sub.attr)
+    return names
+
+
+def scan_python_ast(source: str) -> list[tuple[int, int, str, str, str]] | None:
+    """Return [(line_start, line_end, algorithm, rule_id, matched)] or None if unparsable."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    hits: list[tuple[int, int, str, str, str]] = []
+
+    def add(node: ast.AST, algo: str, rule: str, text: str) -> None:
+        if algo:
+            hits.append((node.lineno, getattr(node, "end_lineno", node.lineno) or node.lineno, algo, rule, text))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func)
+            if not name:
+                continue
+            for suffix, algo in PY_CALLS.items():
+                if algo and (name == suffix or name.endswith("." + suffix)):
+                    add(node, algo, f"py.call.{suffix}", name + "(...)")
+                    break
+            if name == "hashlib.new" and node.args:
+                arg = node.args[0]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    algo = PY_HASHLIB_NEW.get(arg.value.lower())
+                    if algo:
+                        add(node, algo, "py.hashlib.new", f"hashlib.new({arg.value!r})")
+            # jwt.encode(..., algorithm="RS256") / jwt.decode(..., algorithms=["ES256"])
+            if name.split(".")[-1] in {"encode", "decode"} and "jwt" in name.lower():
+                for kw in node.keywords:
+                    if kw.arg in {"algorithm", "algorithms"}:
+                        for sub in ast.walk(kw.value):
+                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                                v = sub.value.upper()
+                                if v[:2] in {"RS", "PS"}:
+                                    add(node, "JWT-RS256", "py.jwt", f"{name}(algorithm={sub.value!r})")
+                                elif v[:2] == "ES":
+                                    add(node, "JWT-ES256", "py.jwt", f"{name}(algorithm={sub.value!r})")
+        elif isinstance(node, ast.Attribute) and node.attr in PY_ATTRS:
+            add(node, PY_ATTRS[node.attr], f"py.attr.{node.attr}", _dotted(node))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for hasher, algo in PY_WEAK_HASHERS.items():
+                if node.value.endswith(hasher):
+                    add(node, algo, "py.django_hasher", node.value)
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            names = _assigned_names(node)
+            if any(SENSITIVE_NAME.search(n) for n in names) and node.value is not None:
+                for sub in ast.walk(node.value):
+                    if isinstance(sub, ast.Call):
+                        fname = _dotted(sub.func)
+                        if fname.startswith("random.") and fname.split(".")[-1] in PY_RANDOM_FUNCS:
+                            add(node, "Weak-PRNG", "py.random_secret", f"{names[0]} = {fname}(...)")
+                            break
+    return hits
+
+
+# --------------------------------------------------------------------------- engine
+
+def scan_text(rel_path: str, text: str, language: str | None = None,
+              include_mentions: bool = True) -> list[Candidate]:
+    """Scan a single file's text (also used by the verifier's re-scan)."""
+    language = language or detect_language(Path(rel_path)) or "unknown"
+    lines = text.splitlines()
+    found: dict[tuple[int, str], Candidate] = {}
+
+    if language == "python":
+        for ls, le, algo, rule, matched in scan_python_ast(text) or []:
+            c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", 0.95, matched)
+            if c:
+                found[(ls, algo)] = c
+
+    hit_lines = {k[0] for k in found}
+    passes = [(REGEX_RULES, "regex")] + ([(MENTION_RULES, "mention")] if include_mentions else [])
+    for rules, detector in passes:
+        # whole-file prefilter: only run per-line matching for rules that hit somewhere in the file
+        active = [r for r in rules
+                  if (not r.languages or language in r.languages) and r.pattern.search(text)]
+        if not active:
+            continue
+        for idx, line in enumerate(lines, start=1):
+            if len(line) > 2000:  # minified / data blobs
+                continue
+            for rule in active:
+                if (idx, rule.algorithm) in found:
+                    continue
+                # a stronger detector already claimed this line (AST/regex beat mentions)
+                if idx in hit_lines and (detector == "mention" or (
+                        language == "python" and rule.algorithm not in {"JWT-RS256", "JWT-ES256"})):
+                    continue
+                m = rule.pattern.search(line)
+                if not m:
+                    continue
+                c = _make_candidate(rel_path, language, lines, idx, idx, rule.algorithm, rule.rule_id,
+                                    detector, rule.confidence, m.group(0))
+                if c:
+                    found[(idx, rule.algorithm)] = c
+        hit_lines = {k[0] for k in found}
+    return sorted(found.values(), key=lambda c: c.line_start)
+
+
+def iter_source_files(root: Path):
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        for fn in filenames:
+            p = Path(dirpath) / fn
+            if fn.endswith(SKIP_SUFFIXES) or p.is_symlink():
+                continue
+            lang = detect_language(p)
+            if lang is None:
+                continue
+            try:
+                if p.stat().st_size > MAX_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            yield p, lang
+
+
+def _read_text(p: Path) -> str | None:
+    try:
+        data = p.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:4096]:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm_cap: int = 4) -> ScanResult:
+    """Walk the repo, scan every supported file, rank, and keep the top-N diverse candidates."""
+    t0 = time.perf_counter()
+    root = Path(root).resolve()
+    all_cands: list[Candidate] = []
+    langs: Counter[str] = Counter()
+    files = 0
+    for p, lang in iter_source_files(root):
+        text = _read_text(p)
+        if text is None:
+            continue
+        files += 1
+        langs[lang] += 1
+        all_cands.extend(scan_text(p.relative_to(root).as_posix(), text, lang))
+
+    # Finding ids are unique per workspace: salt with root path so rescanning never collides.
+    salt = root.as_posix()
+    all_cands = [
+        c.model_copy(update={"id": hashlib.sha256(f"{salt}:{c.id}".encode()).hexdigest()[:12]})
+        for c in all_cands
+    ]
+
+    ranked = sorted(all_cands, key=lambda c: (-c.rank_score, c.file_path, c.line_start))
+    top: list[Candidate] = []
+    per_algo: defaultdict[str, int] = defaultdict(int)
+    for c in ranked:
+        if per_algo[c.algorithm] >= per_algorithm_cap:
+            continue
+        top.append(c)
+        per_algo[c.algorithm] += 1
+        if len(top) >= max_candidates:
+            break
+    if len(top) < max_candidates:  # backfill if diversity cap was too strict
+        chosen = {c.id for c in top}
+        top.extend([c for c in ranked if c.id not in chosen][: max_candidates - len(top)])
+
+    return ScanResult(
+        candidates=top,
+        all_candidates=ranked,
+        total_candidates=len(all_cands),
+        files_scanned=files,
+        languages=dict(langs),
+        algorithms=dict(Counter(c.algorithm for c in all_cands)),
+        duration_ms=int((time.perf_counter() - t0) * 1000),
+    )
+
+
+def _context_hint(c: Candidate) -> str:
+    hints = [f"{c.detector} detector, confidence {c.confidence}", f"category {c.category}",
+             f"quantum threat: {c.quantum_threat}"]
+    if c.in_comment:
+        hints.append("match is inside a comment")
+    if c.in_test_file:
+        hints.append("file looks like a test/example/demo")
+    if c.detector == "mention":
+        hints.append("keyword mention only - likely false positive unless used in code")
+    return "; ".join(hints)
+
+
+def scan_repo(repo_local_path: str | Path, max_candidates: int = 15) -> list[dict]:
+    """Return list of candidate dicts (Candidate keys + context_hint + total_candidates), top-N ranked."""
+    result = scan_repo_detailed(repo_local_path, max_candidates)
+    out = []
+    for c in result.candidates:
+        d = c.model_dump()
+        d["context_hint"] = _context_hint(c)
+        d["total_candidates"] = result.total_candidates
+        out.append(d)
+    return out

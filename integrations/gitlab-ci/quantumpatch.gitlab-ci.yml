@@ -1,0 +1,14 @@
+# Drop-in GitLab CI template for QuantumPatch PQC Gate
+quantumpatch_pqc_scan:
+  image: python:3.13-slim
+  stage: test
+  script:
+    - pip install --quiet quantumpatch-cli
+    - quantumpatch scan . --format sarif --out quantumpatch-results.sarif --cbom-out quantumpatch-cbom.json
+  artifacts:
+    when: always
+    paths:
+      - quantumpatch-results.sarif
+      - quantumpatch-cbom.json
+    reports:
+      sast: quantumpatch-results.sarif

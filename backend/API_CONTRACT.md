@@ -1,0 +1,187 @@
+# QuantumPatch — Frontend ↔ Backend API Contract
+
+Base URL (local): `http://localhost:8000`.
+CORS origins are an exact allowlist set via `ALLOWED_ORIGINS` (see `backend/.env.example`).
+
+All non-2xx responses ALWAYS return:
+```json
+{ "detail": "Human-readable message for sonner toast", "code": "ERROR_CODE" }
+```
+
+---
+
+## 1. Endpoints Quick Reference
+
+| Method & Route | Status | Purpose |
+| :--- | :--- | :--- |
+| `GET /` · `GET /health` · `GET /api/health` | `200` | Backend & LLM readiness check |
+| `POST /api/scans` | `202` | Start Graph 1 scan (`{ repo_url, compliance_profile, data_shelf_life_years }`) → `{ scan_id, status }` |
+| `GET /api/scans` | `200` | Scan history list (`ScanSummary[]`) for launcher + SQLite replay |
+| `GET /api/scans/{id}/stream` | `200` | Native `EventSource` SSE stream (`TraceEvent` JSON); replays SQLite events then streams live until `scan_complete` |
+| `GET /api/scans/{id}` | `200` | Full dashboard + drawer payload (`ScanDetail`: scores, `metrics_json`, Waves 1–3, `findings[]` with valid `difflib` `patch_diff`) |
+| `POST /api/scans/{id}/fix` | `202` | Enqueue Graph 2 Auto-Fix & Self-Verify → `{ scan_id, status: "fixing" }` (results via `/stream` or `/events` + `GET /api/scans/{id}`) |
+| `GET /api/scans/{id}/cbom` | `200` | CycloneDX 1.6 JSON (`{ scan_id, cbom }`, includes `nistQuantumSecurityLevel`) |
+| `POST /api/scans/{id}/pr` | `200` | Open live GitHub PR → `{ scan_id, pr_url, branch_name, title }` |
+| `PATCH /api/scans/{id}/profile` *(stretch)* | `200` | Switch `NIST_PQC` / `CNSA_2_0` / `EU_PQC` + `data_shelf_life_years` slider → rescored `ScanDetail` |
+| `POST /api/scans/{id}/findings/{fid}/refine` *(stretch)* | `200` | AI Patch Refiner (`{ instruction }`) → updated `Finding` |
+| `POST /api/tls-check` *(stretch)* | `200` | Live TLS 1.3 + hybrid PQC probe (`{ domain, port }`) → `TLSProbeResult` |
+| `GET /api/tls-probes` *(stretch)* | `200` | Recent persisted live TLS probe history (`TLSProbeResult[]`) |
+| `GET /api/scans/{id}/ci-config` *(stretch)* | `200` | GitHub Actions YAML + README badge (`{ scan_id, workflow_yaml, badge_markdown }`) |
+| `GET /api/scans/{id}/dependencies` *(stretch)* | `200` | Crypto dependency & lockfile PQC audit (`summary` + per-package PQC status) |
+| `GET /api/scans/{id}/report` *(stretch)* | `200` | Executive PQC + Mosca HNDL report (`?format=json` or `?format=markdown` download) |
+| `GET /api/scans/compare?a={id1}&b={id2}` *(stretch)* | `200` | Side-by-side scan comparison (scores, finding deltas, FP %, cost, latency) |
+| `POST /api/scans/{id}/ask` *(stretch)* | `200` | Scan-grounded AI PQC Q&A (`{ question }` → `{ answer, citations, cost_usd }`) |
+
+---
+
+## 2. Exact TypeScript Types (`frontend/src/types.ts`)
+
+```ts
+export type ScanStatus = "queued" | "scanning" | "analyzing" | "fixing" | "done" | "error";
+
+export type TraceEventType =
+  | "stage"
+  | "thought"
+  | "tool_call"
+  | "observation"
+  | "finding_verdict"
+  | "fix_status"
+  | "scan_complete"
+  | "error";
+
+export type FixTier = "tier_1_auto" | "tier_2_review";
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+export type ComplianceProfile = "NIST_PQC" | "CNSA_2_0" | "EU_PQC";
+
+export interface APIError {
+  detail: string;
+  code: string;
+}
+
+export interface ScanCreateRequest {
+  repo_url: string;
+  compliance_profile?: ComplianceProfile;
+  data_shelf_life_years?: number;
+}
+
+export interface ScanCreateResponse {
+  scan_id: string;
+  status: ScanStatus;
+}
+
+export interface TraceEvent {
+  id: number | null;
+  scan_id: string;
+  event_type: TraceEventType;
+  stage: string;
+  tool_name: string | null;
+  message: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface VerificationResult {
+  syntax_ok?: boolean;
+  rescan_clean?: boolean;
+  attempts?: number;
+  errors?: string[];
+  reverted?: boolean;
+}
+
+export interface Finding {
+  id: string;
+  scan_id: string;
+  file_path: string;
+  line_start: number;
+  line_end: number;
+  language: string;
+  algorithm: string;
+  standard_ref: string;
+  is_false_positive: boolean;
+  severity: Severity;
+  migration_wave: 1 | 2 | 3;
+  vulnerability_score: number;
+  urgency_score: number;
+  exposure_score: number;
+  risk_score: number;
+  data_context: string;
+  ai_reasoning: string;
+  code_snippet: string;
+  fix_tier: FixTier;
+  recommended_target: string;
+  patch_diff: string; // Always valid unified diff (difflib.unified_diff) for diff2html
+  verification_json: VerificationResult;
+}
+
+export interface ScanMetrics {
+  total_candidates: number;
+  confirmed_findings: number;
+  false_positives: number;
+  fp_reduction_pct: number;
+  total_cost_usd: number;
+  latency_ms: number;
+}
+
+export interface ScanSummary {
+  id: string;
+  repo_url: string;
+  status: ScanStatus;
+  compliance_profile: string;
+  data_shelf_life_years: number;
+  before_score: number | null;
+  after_score: number | null;
+  metrics_json: ScanMetrics;
+  pr_url: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScanDetail extends ScanSummary {
+  repo_local_path: string | null;
+  cbom_json: Record<string, unknown> | null;
+  findings: Finding[];
+}
+
+export interface FixResponse {
+  scan_id: string;
+  syntax_ok: boolean;
+  rescan_clean: boolean;
+  before_score: number | null;
+  after_score: number | null;
+  fixed_count: number;
+  findings: Finding[];
+}
+```
+
+---
+
+## 3. Native `EventSource` Example (Live Trace & Fix Progress)
+
+```ts
+const es = new EventSource(`${API_BASE}/api/scans/${scanId}/stream`);
+es.onmessage = (e) => {
+  const evt: TraceEvent = JSON.parse(e.data);
+  appendTrace(evt);
+  if (evt.event_type === "scan_complete" || evt.event_type === "error") {
+    es.close();
+    refetchScanDetail();
+  }
+};
+```
+
+- When opening `/stream` during `POST /api/scans/{id}/fix`, the backend detects `status === "fixing"` (or pass `?mode=fix`), skips replaying Graph 1's old `scan_complete` frame, and streams live `fix_status` events with `payload_json`:
+  - `patching`: `{ finding_id, file_path, status: "patching", attempt }`
+  - `verified`: `{ finding_id, file_path, status: "verified", syntax_ok: true, rescan_clean: true, self_healed: boolean, attempt }`
+  - `retry`: `{ finding_id, file_path, status: "retry", syntax_ok, rescan_clean, attempt, errors }`
+  - `failed`: `{ finding_id, file_path, status: "failed", reverted?: true, errors? }`
+
+---
+
+## 4. MCP Server CLI (`stdio` JSON-RPC 2.0)
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m app.mcp_server
+```
+Exposes `quantumpatch_scan_repo`, `quantumpatch_auto_fix`, `quantumpatch_probe_tls`, and `quantumpatch_audit_dependencies`.

@@ -1,0 +1,236 @@
+"""SQLAlchemy 2.0 ORM models for multi-tenant QuantumPatch SaaS (PostgreSQL & SQLite)."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Optional
+
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    """Declarative base shared across FastAPI, worker, and Alembic migrations."""
+
+
+def compute_finding_fingerprint(file_path: str, algorithm: str, line_start: int = 1) -> str:
+    """Deterministic fingerprint for tracking findings & suppressions across commits."""
+    norm_path = file_path.replace("\\", "/").lstrip("./").lower()
+    raw = f"{norm_path}:{algorithm.strip().upper()}:{int(line_start or 1)}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
+    plan: Mapped[str] = mapped_column(String(32), nullable=False, default="free")
+    monthly_llm_budget_usd: Mapped[float] = mapped_column(Float, nullable=False, default=5.0)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    github_login: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="developer")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class APIKey(Base):
+    __tablename__ = "api_keys"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="developer")
+    scopes_json: Mapped[str] = mapped_column(Text, nullable=False, default='["*"]')
+    last_used_at: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    revoked_at: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class VCSInstallation(Base):
+    __tablename__ = "vcs_installations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="github")
+    installation_id: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    account_login: Mapped[str] = mapped_column(String(120), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(32), nullable=False, default="Organization")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class Repository(Base):
+    __tablename__ = "repositories"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    vcs_installation_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("vcs_installations.id", ondelete="SET NULL"), nullable=True
+    )
+    full_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    repo_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    default_branch: Mapped[str] = mapped_column(String(120), nullable=False, default="main")
+    is_private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    compliance_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="NIST_PQC")
+    data_shelf_life_years: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+Index("idx_repos_org_full_name", Repository.org_id, Repository.full_name, unique=True)
+
+
+class ScanRow(Base):
+    __tablename__ = "scans"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    repo_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    repo_url: Mapped[str] = mapped_column(Text, nullable=False)
+    repo_local_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    commit_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    base_sha: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pr_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    trigger_type: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
+    compliance_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="NIST_PQC")
+    data_shelf_life_years: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    before_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    after_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    metrics_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    cbom_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pr_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class FindingRow(Base):
+    __tablename__ = "findings"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scan_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    line_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    line_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    language: Mapped[str] = mapped_column(String(32), nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(64), nullable=False)
+    standard_ref: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_false_positive: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="high")
+    migration_wave: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    vulnerability_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    base_urgency_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    urgency_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    exposure_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    risk_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    data_context: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    ai_reasoning: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    code_snippet: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    fix_tier: Mapped[str] = mapped_column(String(32), nullable=False, default="tier_2_review")
+    recommended_target: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    patch_diff: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    verification_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+
+class TraceEventRow(Base):
+    __tablename__ = "trace_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scan_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    tool_name: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+Index("idx_trace_scan_id_id", TraceEventRow.scan_id, TraceEventRow.id)
+
+
+class SuppressionRow(Base):
+    __tablename__ = "suppressions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    repo_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="false_positive")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    expires_at: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class TLSEndpointRow(Base):
+    __tablename__ = "tls_endpoints"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    port: Mapped[int] = mapped_column(Integer, nullable=False, default=443)
+    last_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    last_pqc_hybrid: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    last_checked_at: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class TLSProbeRow(Base):
+    __tablename__ = "tls_probes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    endpoint_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    port: Mapped[int] = mapped_column(Integer, nullable=False)
+    tls_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    cipher: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    cert_algo: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    pqc_hybrid_supported: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    negotiated_group: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    raw_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)

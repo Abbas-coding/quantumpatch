@@ -1,0 +1,546 @@
+"""QuantumPatch CLI (`quantumpatch`) built on top of `quantumpatch_engine`."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import click
+
+from quantumpatch_engine import (
+    apply_deterministic_tier1_fix,
+    apply_policy,
+    audit_repo_dependencies,
+    build_cbom,
+    build_executive_report,
+    build_sarif,
+    compute_readiness_score,
+    evaluate_gates,
+    load_policy,
+    probe_tls_sync,
+    render_starter_policy_yaml,
+    rescore_findings,
+    scan_git_diff,
+    scan_repo_detailed,
+    verify_patch,
+)
+from quantumpatch_engine.schemas import Finding, FixTier, ScanDetail, ScanMetrics, ScanStatus
+from quantumpatch_engine.tls import TLSProbeError
+
+
+def _write_or_echo(text: str, out_path: str | None) -> None:
+    if out_path:
+        dest = Path(out_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
+    else:
+        click.echo(text)
+
+
+def _format_table(
+    findings: list[Finding],
+    readiness_score: float,
+    suppressed_count: int,
+    violations: list[str],
+    compliance_profile: str,
+) -> str:
+    active = [f for f in findings if not f.is_false_positive]
+    lines = [
+        f"QuantumPatch PQC Scan ({compliance_profile}) | Readiness: {readiness_score:.1f}/100 | "
+        f"Findings: {len(active)} (suppressed: {suppressed_count})",
+    ]
+    if not active:
+        lines.append("No active quantum-vulnerable cryptography detected.")
+    else:
+        header = f"{'WAVE':<5} {'TIER':<14} {'ALGORITHM':<15} {'RISK':<6} {'LOCATION':<34} {'TARGET'}"
+        lines.append(header)
+        lines.append("-" * len(header))
+        for f in active:
+            loc = f"{f.file_path}:{f.line_start}"
+            tier = "tier_1_auto" if f.fix_tier == FixTier.TIER_1_AUTO else "tier_2_review"
+            lines.append(
+                f"W{f.migration_wave:<4} {tier:<14} {f.algorithm[:14]:<15} "
+                f"{f.risk_score:<6.1f} {loc[:33]:<34} {f.recommended_target}"
+            )
+    if violations:
+        lines.append("")
+        lines.append("Policy Gate Violations:")
+        for v in violations:
+            lines.append(f"  - {v}")
+    return "\n".join(lines)
+
+
+def _build_pr_markdown_summary(
+    findings: list[Finding],
+    readiness_score: float,
+    suppressed_count: int,
+    violations: list[str],
+    compliance_profile: str,
+    is_diff: bool,
+) -> str:
+    active = [f for f in findings if not f.is_false_positive]
+    tier1 = [f for f in active if f.fix_tier == FixTier.TIER_1_AUTO]
+    tier2 = [f for f in active if f.fix_tier == FixTier.TIER_2_REVIEW]
+    gate_badge = "PASS" if not violations else "FAIL"
+    scope = "PR Diff" if is_diff else "Full Repository"
+    lines = [
+        "<!-- quantumpatch-pr-summary -->",
+        f"## QuantumPatch PQC Readiness Gate ({gate_badge})",
+        "",
+        f"- **Scope:** {scope} (`{compliance_profile}`)",
+        f"- **Readiness Score:** **{readiness_score:.1f} / 100**",
+        f"- **Confirmed Findings:** {len(active)} ({len(tier1)} Tier-1 auto-fixable, {len(tier2)} Tier-2 architectural review, {suppressed_count} suppressed)",
+        "",
+    ]
+    if active:
+        lines.extend(
+            [
+                "| Wave | Tier | Algorithm | Location | Risk | Recommended Target |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
+        for f in active[:25]:
+            lines.append(
+                f"| Wave {f.migration_wave} | `{f.fix_tier.value}` | {f.algorithm} | "
+                f"`{f.file_path}:{f.line_start}` | {f.risk_score:.1f} | {f.recommended_target} |"
+            )
+        lines.append("")
+    if violations:
+        lines.append("### Policy Gate Violations")
+        for v in violations:
+            lines.append(f"- {v}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _candidates_to_findings(scan_id: str, scan_result: Any) -> list[Finding]:
+    out: list[Finding] = []
+    for c in scan_result.candidates:
+        f = c.to_finding(
+            scan_id,
+            is_false_positive=bool(c.in_comment or c.detector == "mention"),
+            base_urgency_score=min(10.0, max(4.0, round(c.vulnerability_score * 0.85, 2))),
+            urgency_score=min(10.0, max(4.0, round(c.vulnerability_score * 0.85, 2))),
+            exposure_score=7.0 if not c.in_test_file else 3.0,
+        )
+        out.append(f)
+    return out
+
+
+def _make_scan_detail(
+    scan_id: str,
+    repo_root: Path,
+    repo_url: str,
+    profile: str,
+    shelf_life: int,
+    findings: list[Finding],
+    before_score: float,
+    after_score: float | None = None,
+    total_candidates: int | None = None,
+    duration_ms: int = 0,
+) -> ScanDetail:
+    now = datetime.now(timezone.utc).isoformat()
+    active_count = sum(1 for f in findings if not f.is_false_positive)
+    fp_count = sum(1 for f in findings if f.is_false_positive)
+    denom = max(total_candidates or len(findings), 1)
+    metrics = ScanMetrics(
+        total_candidates=denom,
+        confirmed_findings=active_count,
+        false_positives=fp_count,
+        fp_reduction_pct=round((fp_count / denom) * 100.0, 1),
+        total_cost_usd=0.0,
+        latency_ms=duration_ms,
+    )
+    return ScanDetail(
+        id=scan_id,
+        repo_url=repo_url or f"https://github.com/local/{repo_root.name}",
+        status=ScanStatus.DONE,
+        compliance_profile=profile,
+        data_shelf_life_years=shelf_life,
+        before_score=before_score,
+        after_score=after_score,
+        metrics_json=metrics,
+        created_at=now,
+        updated_at=now,
+        repo_local_path=str(repo_root),
+        findings=findings,
+    )
+
+
+def _validate_cbom_dict(cbom: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    if cbom.get("bomFormat") != "CycloneDX":
+        errors.append("bomFormat must equal 'CycloneDX'")
+    if cbom.get("specVersion") != "1.6":
+        errors.append("specVersion must equal '1.6'")
+    if not str(cbom.get("serialNumber", "")).startswith("urn:uuid:"):
+        errors.append("serialNumber must be a valid urn:uuid:")
+    if not isinstance(cbom.get("metadata"), dict):
+        errors.append("metadata object is missing")
+    components = cbom.get("components")
+    if not isinstance(components, list):
+        errors.append("components must be a list")
+    else:
+        for idx, comp in enumerate(components):
+            if comp.get("type") == "cryptographic-asset" and not isinstance(comp.get("cryptoProperties"), dict):
+                errors.append(f"component[{idx}] missing cryptoProperties")
+    return errors
+
+
+@click.group()
+@click.version_option(version="0.1.0", prog_name="quantumpatch")
+def cli() -> None:
+    """QuantumPatch: Post-Quantum Cryptography scanner, auto-fix verifier, CBOM & TLS probe."""
+
+
+@cli.command("scan")
+@click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--diff", "diff_ref", default=None, help="Scan only lines changed relative to git ref (e.g. origin/main...HEAD).")
+@click.option("--config", "config_path", default=None, help="Path to quantumpatch.yaml policy config.")
+@click.option("--profile", type=click.Choice(["NIST_PQC", "CNSA_2_0", "EU_PQC"]), default=None, help="Override compliance profile.")
+@click.option("--shelf-life", type=click.IntRange(1, 50), default=None, help="Override data shelf-life in years.")
+@click.option("--format", "out_format", type=click.Choice(["table", "json", "sarif", "markdown"]), default="table", help="Primary output format.")
+@click.option("--out", "out_path", default=None, help="Write primary output to file instead of stdout.")
+@click.option("--cbom-out", default=None, help="Also write CycloneDX 1.6 CBOM JSON to this file.")
+@click.option("--markdown-summary", default=None, help="Write PR sticky summary Markdown to this file.")
+@click.option("--min-score", type=float, default=None, help="Override minimum readiness score gate (0-100).")
+@click.option("--fail-on-tier1", is_flag=True, default=False, help="Fail gate if any active Tier-1 finding remains.")
+@click.option("--repo-url", default="", help="Optional repository URL for SARIF/CBOM metadata.")
+def scan_cmd(
+    path: Path,
+    diff_ref: str | None,
+    config_path: str | None,
+    profile: str | None,
+    shelf_life: int | None,
+    out_format: str,
+    out_path: str | None,
+    cbom_out: str | None,
+    markdown_summary: str | None,
+    min_score: float | None,
+    fail_on_tier1: bool,
+    repo_url: str,
+) -> None:
+    """Run a deterministic PQC scan (full workspace or git diff) with policy gates."""
+    root = path.resolve()
+    try:
+        policy = load_policy(root, config_path=config_path)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if profile is not None:
+        policy = policy.model_copy(update={"compliance_profile": profile})
+    if shelf_life is not None:
+        policy = policy.model_copy(update={"data_shelf_life_years": shelf_life})
+
+    gates_update: dict[str, Any] = {}
+    if min_score is not None:
+        gates_update["min_readiness_score"] = min_score
+    if fail_on_tier1:
+        gates_update["fail_on_tier1"] = True
+    if gates_update:
+        policy = policy.model_copy(update={"gates": policy.gates.model_copy(update=gates_update)})
+
+    is_diff = diff_ref is not None
+    try:
+        scan_result = (
+            scan_git_diff(root, diff_ref=diff_ref or "HEAD", max_candidates=10_000, per_algorithm_cap=10_000)
+            if is_diff
+            else scan_repo_detailed(root, max_candidates=10_000, per_algorithm_cap=10_000)
+        )
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    raw_findings = _candidates_to_findings("cli", scan_result)
+    active_findings, suppressed = apply_policy(raw_findings, policy)
+    readiness = compute_readiness_score(active_findings, exclude_verified_fixes=False)
+    gate_res = evaluate_gates(
+        active_findings,
+        readiness_score=readiness,
+        policy=policy,
+        is_diff_mode=is_diff,
+        suppressed_count=len(suppressed),
+    )
+
+    confirmed = [f for f in active_findings if not f.is_false_positive]
+    effective_url = repo_url or f"https://github.com/local/{root.name}"
+    detail = _make_scan_detail(
+        scan_id="cli",
+        repo_root=root,
+        repo_url=effective_url,
+        profile=policy.compliance_profile,
+        shelf_life=policy.data_shelf_life_years,
+        findings=active_findings,
+        before_score=readiness,
+        total_candidates=scan_result.total_candidates,
+        duration_ms=scan_result.duration_ms,
+    )
+
+    if cbom_out:
+        cbom = build_cbom(detail)
+        _write_or_echo(json.dumps(cbom, indent=2) + "\n", cbom_out)
+
+    if markdown_summary:
+        pr_md = _build_pr_markdown_summary(
+            findings=active_findings,
+            readiness_score=readiness,
+            suppressed_count=len(suppressed),
+            violations=gate_res.violations,
+            compliance_profile=policy.compliance_profile,
+            is_diff=is_diff,
+        )
+        _write_or_echo(pr_md, markdown_summary)
+
+    if out_format == "sarif":
+        rendered = json.dumps(build_sarif(active_findings, repo_url=repo_url), indent=2) + "\n"
+    elif out_format == "json":
+        payload = {
+            "readiness_score": readiness,
+            "compliance_profile": policy.compliance_profile,
+            "data_shelf_life_years": policy.data_shelf_life_years,
+            "files_scanned": scan_result.files_scanned,
+            "confirmed_count": len(confirmed),
+            "tier1_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_1_AUTO),
+            "tier2_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_2_REVIEW),
+            "suppressed_count": len(suppressed),
+            "gate": gate_res.model_dump(),
+            "findings": [f.model_dump(mode="json") for f in confirmed],
+        }
+        rendered = json.dumps(payload, indent=2) + "\n"
+    elif out_format == "markdown":
+        deps = audit_repo_dependencies("cli", str(root))
+        rendered = str(build_executive_report(detail, dep_audit=deps)["markdown"])
+    else:
+        rendered = _format_table(
+            findings=active_findings,
+            readiness_score=readiness,
+            suppressed_count=len(suppressed),
+            violations=gate_res.violations,
+            compliance_profile=policy.compliance_profile,
+        )
+
+    _write_or_echo(rendered, out_path)
+    if not gate_res.passed:
+        raise click.exceptions.Exit(1)
+
+
+@cli.command("fix")
+@click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--tier1/--no-tier1", default=True, help="Apply deterministic Tier-1 upgrades (Tier-2 is never auto-applied).")
+@click.option("--verify/--no-verify", default=True, help="Run syntax + re-scan verification before committing edits.")
+@click.option("--dry-run", is_flag=True, default=False, help="Verify candidate patches without modifying files on disk.")
+@click.option("--config", "config_path", default=None, help="Path to quantumpatch.yaml policy config.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON summary.")
+def fix_cmd(
+    path: Path,
+    tier1: bool,
+    verify: bool,
+    dry_run: bool,
+    config_path: str | None,
+    as_json: bool,
+) -> None:
+    """Apply verified deterministic Tier-1 PQC upgrades in a local workspace."""
+    root = path.resolve()
+    try:
+        policy = load_policy(root, config_path=config_path)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    scan_res = scan_repo_detailed(root, max_candidates=10_000, per_algorithm_cap=10_000)
+    raw_findings = _candidates_to_findings("cli", scan_res)
+    findings, _suppressed = apply_policy(raw_findings, policy)
+    before_score = compute_readiness_score(findings, exclude_verified_fixes=True)
+
+    if not tier1:
+        click.echo("Tier-1 auto-fix skipped (--no-tier1). Tier-2 asymmetric migrations are review-only.")
+        return
+
+    updated_findings: list[Finding] = []
+    results_summary: list[dict[str, Any]] = []
+    staged_texts: dict[str, str] = {}
+
+    for f in findings:
+        if f.is_false_positive or f.fix_tier != FixTier.TIER_1_AUTO:
+            updated_findings.append(f)
+            continue
+
+        target_file = (root / f.file_path).resolve()
+        if not target_file.is_file():
+            updated_findings.append(f)
+            continue
+
+        cur_text = staged_texts.get(f.file_path)
+        if cur_text is None:
+            cur_text = target_file.read_text(encoding="utf-8", errors="replace")
+
+        patched_text = apply_deterministic_tier1_fix(cur_text, f.algorithm)
+        if patched_text == cur_text:
+            updated_findings.append(f)
+            results_summary.append(
+                {"file_path": f.file_path, "algorithm": f.algorithm, "status": "no_codemod"}
+            )
+            continue
+
+        if verify:
+            outcome = asyncio.run(verify_patch(root, f, patched_text, apply=(not dry_run)))
+            passed = outcome.passed
+            if passed:
+                staged_texts[f.file_path] = patched_text
+            updated_findings.append(
+                f.model_copy(
+                    update={
+                        "patch_diff": outcome.patch_diff,
+                        "verification_json": outcome.verification,
+                    }
+                )
+            )
+            status_label = ("dry_run_verified" if dry_run else "applied") if passed else "failed"
+            results_summary.append(
+                {
+                    "file_path": f.file_path,
+                    "algorithm": f.algorithm,
+                    "status": status_label,
+                    "syntax_ok": outcome.verification.syntax_ok,
+                    "rescan_clean": outcome.verification.rescan_clean,
+                    "errors": outcome.verification.errors,
+                }
+            )
+        else:
+            if not dry_run:
+                target_file.write_text(patched_text, encoding="utf-8")
+            staged_texts[f.file_path] = patched_text
+            updated_findings.append(f)
+            results_summary.append(
+                {
+                    "file_path": f.file_path,
+                    "algorithm": f.algorithm,
+                    "status": "dry_run_unverified" if dry_run else "applied_unverified",
+                }
+            )
+
+    after_score = compute_readiness_score(updated_findings, exclude_verified_fixes=True)
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "before_score": before_score,
+                    "after_score": after_score,
+                    "dry_run": dry_run,
+                    "fixes": results_summary,
+                },
+                indent=2,
+            )
+        )
+        return
+
+    click.echo(f"Readiness Score: {before_score:.1f} -> {after_score:.1f} ({'dry-run' if dry_run else 'applied'})")
+    for item in results_summary:
+        click.echo(f"  [{item['status']}] {item['file_path']} ({item['algorithm']})")
+
+
+@cli.command("cbom")
+@click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--out", "out_path", default=None, help="Output file path for CycloneDX 1.6 JSON.")
+@click.option("--profile", type=click.Choice(["NIST_PQC", "CNSA_2_0", "EU_PQC"]), default="NIST_PQC")
+@click.option("--shelf-life", type=click.IntRange(1, 50), default=10)
+@click.option("--repo-url", default="")
+@click.option("--validate", is_flag=True, default=False, help="Validate CycloneDX 1.6 required structure.")
+def cbom_cmd(
+    path: Path,
+    out_path: str | None,
+    profile: str,
+    shelf_life: int,
+    repo_url: str,
+    validate: bool,
+) -> None:
+    """Export and optionally validate a CycloneDX 1.6 Cryptographic Bill of Materials."""
+    root = path.resolve()
+    scan_res = scan_repo_detailed(root, max_candidates=10_000, per_algorithm_cap=10_000)
+    findings = rescore_findings(
+        _candidates_to_findings("cli", scan_res),
+        compliance_profile=profile,
+        data_shelf_life_years=shelf_life,
+    )
+    score = compute_readiness_score(findings, exclude_verified_fixes=False)
+    detail = _make_scan_detail("cli", root, repo_url, profile, shelf_life, findings, score)
+    cbom = build_cbom(detail)
+
+    if validate:
+        errors = _validate_cbom_dict(cbom)
+        if errors:
+            raise click.ClickException("CBOM validation failed: " + "; ".join(errors))
+
+    _write_or_echo(json.dumps(cbom, indent=2) + "\n", out_path)
+
+
+@cli.command("deps")
+@click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def deps_cmd(path: Path, as_json: bool) -> None:
+    """Audit cryptographic dependencies & lockfiles for PQC readiness."""
+    root = path.resolve()
+    audit = audit_repo_dependencies("cli", str(root))
+    if as_json:
+        click.echo(json.dumps(audit, indent=2))
+        return
+
+    s = audit["summary"]
+    click.echo(
+        f"Manifests: {len(audit['manifests_scanned'])} | Crypto Deps: {audit['total_crypto_deps']} "
+        f"(pqc_ready={s['pqc_ready']}, hybrid_capable={s['hybrid_capable']}, "
+        f"classical_only={s['classical_only']}, deprecated_unsafe={s['deprecated_unsafe']})"
+    )
+    for d in audit["dependencies"]:
+        click.echo(f"  - {d['name']} ({d['version']}) [{d['pqc_status']}] in {d['manifest_file']}")
+
+
+@cli.command("tls-probe")
+@click.argument("domain")
+@click.option("--port", type=int, default=443)
+@click.option("--require-pqc", is_flag=True, default=False, help="Exit non-zero unless X25519MLKEM768 hybrid KEX is supported.")
+@click.option("--no-legacy", is_flag=True, default=False, help="Exit non-zero if TLS 1.0 or TLS 1.1 is accepted.")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
+def tls_probe_cmd(domain: str, port: int, require_pqc: bool, no_legacy: bool, as_json: bool) -> None:
+    """Probe a live endpoint for TLS 1.3 + X25519MLKEM768 hybrid key exchange."""
+    try:
+        result = probe_tls_sync(domain=domain, port=port)
+    except TLSProbeError as exc:
+        raise click.ClickException(f"{exc.code}: {exc.detail}") from exc
+
+    raw = result.get("raw_json") or {}
+    legacy = raw.get("legacy_versions") or {}
+    has_legacy = bool(legacy.get("TLSv1.0") or legacy.get("TLSv1.1"))
+
+    if as_json:
+        click.echo(json.dumps(result, indent=2, default=str))
+    else:
+        click.echo(
+            f"{result['domain']}:{result['port']} | TLS={result.get('tls_version')} | "
+            f"PQC Hybrid={result.get('pqc_hybrid_supported')} ({result.get('negotiated_group')}) | "
+            f"Cert={result.get('cert_algo')}"
+        )
+        if raw.get("verdict"):
+            click.echo(f"Verdict: {raw['verdict']}")
+
+    if require_pqc and not result.get("pqc_hybrid_supported"):
+        raise click.exceptions.Exit(1)
+    if no_legacy and has_legacy:
+        raise click.exceptions.Exit(1)
+
+
+@cli.command("init")
+@click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, default=False, help="Overwrite an existing quantumpatch.yaml.")
+def init_cmd(path: Path, force: bool) -> None:
+    """Create a starter `quantumpatch.yaml` policy-as-code file."""
+    target = path.resolve() / "quantumpatch.yaml"
+    if target.exists() and not force:
+        raise click.ClickException(f"{target} already exists (pass --force to overwrite)")
+    target.write_text(render_starter_policy_yaml(), encoding="utf-8")
+    click.echo(f"Created {target}")
+
+
+if __name__ == "__main__":
+    cli()

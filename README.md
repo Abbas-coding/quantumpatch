@@ -1,0 +1,117 @@
+# QuantumPatch
+
+**Find and fix quantum-vulnerable cryptography in your code — before "harvest now, decrypt later" makes it a breach.**
+
+QuantumPatch scans a codebase for cryptography that quantum computers will break (RSA, ECDH/ECDSA, DH) and
+classical cryptography that is already weak (MD5, SHA-1, DES/3DES, RC4, AES-ECB, legacy TLS, non-cryptographic
+randomness). It scores each finding by harvest-now-decrypt-later risk, groups them into migration waves,
+produces a CycloneDX 1.6 cryptographic bill of materials (CBOM), and generates fixes:
+
+- **Tier-1** — safe drop-in upgrades (e.g. MD5 → SHA-256, TLS floor → 1.3) that are applied, syntax-checked and
+  re-scanned automatically.
+- **Tier-2** — post-quantum migrations to NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA) proposed as reviewable
+  diffs with a migration plan.
+
+> **Status: early alpha (0.x).** APIs, rules and output formats may change between releases.
+> Packages are not yet published to PyPI or the GitHub Marketplace — install from source as shown below.
+
+## Ways to use it
+
+| Surface | Best for |
+|---|---|
+| **CLI** (`quantumpatch`) | Local scans, CBOM/SARIF export, scripting |
+| **GitHub Action / GitLab CI** | PR gates, SARIF in GitHub code scanning, sticky PR summary |
+| **MCP server** (`quantumpatch-mcp`) | Catching weak crypto inside Claude Code, Cursor, Windsurf, VS Code |
+| **Self-hosted app** (`backend` + `frontend`) | Teams: repos, live scan trace, fix PRs, TLS endpoint monitoring |
+
+The deterministic scanner, CBOM and SARIF output need **no LLM and no API key**. AI triage and fix generation use
+**your own LLM provider key** (any OpenAI-compatible endpoint, e.g. Gemini, OpenAI, Groq, OpenRouter, or a local model).
+
+## Quickstart
+
+### CLI
+
+```bash
+git clone <this-repo-url> quantumpatch && cd quantumpatch
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
+pip install ./packages/engine ./packages/cli
+
+quantumpatch scan .                                   # table of findings + readiness score
+quantumpatch scan . --format sarif --out results.sarif --cbom-out cbom.json
+quantumpatch scan . --diff origin/main...HEAD --fail-on-tier1   # PR gate: only changed lines
+quantumpatch tls-probe example.com                    # TLS 1.3 + X25519MLKEM768 support
+quantumpatch init                                     # write a quantumpatch.yaml policy
+```
+
+Other commands: `quantumpatch fix`, `quantumpatch cbom`, `quantumpatch deps`. Run `quantumpatch --help` for details.
+
+### MCP server
+
+```bash
+pip install ./packages/engine ./packages/mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "quantumpatch": { "command": "quantumpatch-mcp", "args": [] }
+  }
+}
+```
+
+Tools: `scan_workspace`, `scan_file`, `scan_git_diff`, `suggest_and_verify_fix`, `generate_cbom`,
+`audit_crypto_dependencies`, `probe_tls_endpoint`. See [`packages/mcp/README.md`](packages/mcp/README.md).
+
+### GitHub Action
+
+```yaml
+- uses: actions/checkout@v6
+  with:
+    fetch-depth: 0
+- uses: OWNER/REPO/integrations/github-action@main   # replace with this repository's path
+  with:
+    diff: origin/${{ github.base_ref }}...HEAD
+    fail-on-tier1: "true"
+```
+
+All inputs are documented in [`integrations/github-action/README.md`](integrations/github-action/README.md).
+A GitLab CI template lives in [`integrations/gitlab-ci/`](integrations/gitlab-ci/).
+
+### Self-hosted app
+
+```bash
+cp backend/.env.example backend/.env     # set your LLM provider key(s) and AUTH_JWT_SECRET
+docker compose up --build                # API on http://localhost:8000
+```
+
+Then run the web app from [`frontend/`](frontend/README.md) with `NEXT_PUBLIC_USE_MOCK=false`.
+For local development without Docker, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Repository layout
+
+```text
+packages/engine/     core library: scanner, scoring, CBOM, SARIF, policy, verifier, TLS probe, LLM router
+packages/cli/        quantumpatch CLI
+packages/mcp/        MCP server
+integrations/        GitHub Action, GitLab CI template
+backend/             FastAPI server + background worker (scan & fix pipelines, GitHub PRs, multi-tenant API)
+frontend/            Next.js web app
+```
+
+## Policy as code
+
+A `quantumpatch.yaml` at the root of a repository controls compliance profile (`NIST_PQC`, `CNSA_2_0`, `EU_PQC`),
+per-path data shelf life, blocked algorithms, CI fail gates and time-boxed suppressions. Generate a starter file
+with `quantumpatch init`.
+
+## Contributing
+
+Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed per directory — see [LICENSE](LICENSE):
+
+- `packages/*` and `integrations/` — **Apache-2.0**
+- `backend/` and `frontend/` — **AGPL-3.0-only**

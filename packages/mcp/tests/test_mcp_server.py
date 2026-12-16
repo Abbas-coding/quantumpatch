@@ -1,0 +1,124 @@
+"""Tests for official-SDK quantumpatch-mcp server (tools, resources, prompts, Tier-1/Tier-2 guardrails)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from quantumpatch_mcp.server import (
+    audit_crypto_dependencies,
+    generate_cbom,
+    mcp,
+    probe_tls_endpoint,
+    scan_file,
+    scan_git_diff,
+    scan_workspace,
+    suggest_and_verify_fix,
+)
+
+
+async def test_mcp_lists_expected_tools_resources_and_prompts() -> None:
+    tools = await mcp.list_tools()
+    tool_names = {t.name for t in tools}
+    assert tool_names == {
+        "scan_workspace",
+        "scan_file",
+        "scan_git_diff",
+        "suggest_and_verify_fix",
+        "generate_cbom",
+        "audit_crypto_dependencies",
+        "probe_tls_endpoint",
+    }
+
+    resources = await mcp.list_resources()
+    resource_uris = {str(r.uri) for r in resources}
+    assert "quantumpatch://target-matrix" in resource_uris
+    assert "quantumpatch://policy-template" in resource_uris
+
+    prompts = await mcp.list_prompts()
+    prompt_names = {p.name for p in prompts}
+    assert prompt_names == {"pqc_audit_pr", "pqc_migration_plan"}
+
+
+async def test_mcp_workspace_scan_fix_guardrails_cbom_deps_and_tls(tmp_path: Path, monkeypatch) -> None:
+    (tmp_path / "hash_util.py").write_text(
+        "import hashlib\n\ndef digest(b: bytes) -> str:\n    return hashlib.md5(b).hexdigest()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "rsa_signer.py").write_text(
+        "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+        "k = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "requirements.txt").write_text("cryptography==42.0.0\npyjwt==2.8.0\n", encoding="utf-8")
+
+    # 1. Workspace scan
+    ws = await scan_workspace(str(tmp_path), compliance_profile="CNSA_2_0", data_shelf_life_years=15)
+    assert ws["confirmed_count"] >= 2
+    assert ws["tier1_count"] >= 1
+    assert ws["tier2_count"] >= 1
+
+    # 2. Single file scan & path-traversal block
+    sf = await scan_file(str(tmp_path), "hash_util.py")
+    assert sf["findings_count"] == 1
+    with pytest.raises(ValueError):
+        await scan_file(str(tmp_path), "../outside.py")
+
+    # 3. Tier-2 NEVER auto-applied even when apply=True
+    t2 = await suggest_and_verify_fix(str(tmp_path), "rsa_signer.py", "RSA", apply=True)
+    assert t2["fix_tier"] == "tier_2_review"
+    assert t2["applied"] is False
+    assert t2["auto_apply_blocked"] is True
+
+    # 4. Tier-1 verified apply succeeds and updates disk
+    t1 = await suggest_and_verify_fix(str(tmp_path), "hash_util.py", "MD5", apply=True)
+    assert t1["fix_tier"] == "tier_1_auto"
+    assert t1["applied"] is True
+    assert t1["syntax_ok"] is True
+    assert t1["rescan_clean"] is True
+    assert "hashlib.sha256" in (tmp_path / "hash_util.py").read_text(encoding="utf-8")
+
+    # 5. CBOM & dependency audit
+    cbom = await generate_cbom(str(tmp_path))
+    assert cbom["bomFormat"] == "CycloneDX"
+    assert cbom["specVersion"] == "1.6"
+    deps = await audit_crypto_dependencies(str(tmp_path))
+    assert deps["total_crypto_deps"] == 2
+
+    # 6. Mocked live TLS probe
+    async def _fake_probe(domain: str, port: int = 443):
+        return {
+            "domain": domain,
+            "port": port,
+            "tls_version": "TLSv1.3",
+            "pqc_hybrid_supported": True,
+            "negotiated_group": "X25519MLKEM768",
+            "raw_json": {"verdict": "Quantum-safe"},
+        }
+
+    monkeypatch.setattr("quantumpatch_mcp.server.probe_tls", _fake_probe)
+    tls_res = await probe_tls_endpoint("cloudflare.com", 443)
+    assert tls_res["pqc_hybrid_supported"] is True
+
+    # 7. MCPServer call_tool serialization check
+    raw_content = await mcp.call_tool("audit_crypto_dependencies", {"workspace_path": str(tmp_path)})
+    # Ensure call_tool executes without raising
+    assert raw_content is not None
+
+
+async def test_mcp_scan_git_diff(tmp_path: Path) -> None:
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, check=True, capture_output=True)
+    f = tmp_path / "legacy.py"
+    f.write_text("import hashlib\nx = hashlib.sha1(b'a').hexdigest()\n", encoding="utf-8")
+    subprocess.run(["git", "add", "legacy.py"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "base"], cwd=tmp_path, check=True, capture_output=True)
+
+    f.write_text("import hashlib\nx = hashlib.sha1(b'a').hexdigest()\ny = hashlib.md5(b'b').hexdigest()\n", encoding="utf-8")
+    res = await scan_git_diff(str(tmp_path), diff_ref="HEAD")
+    algos = [item["algorithm"] for item in res["findings"]]
+    assert algos == ["MD5"]

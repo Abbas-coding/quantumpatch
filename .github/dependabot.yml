@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories:
+      - /packages/engine
+      - /packages/cli
+      - /packages/mcp
+      - /backend
+    schedule:
+      interval: weekly
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /integrations/github-action
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

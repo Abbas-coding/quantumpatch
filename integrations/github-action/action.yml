@@ -1,0 +1,187 @@
+name: "QuantumPatch PQC Gate"
+description: "Scan repositories for quantum-vulnerable cryptography, export SARIF 2.1.0 & CycloneDX 1.6 CBOM, and enforce PQC readiness gates."
+author: "QuantumPatch"
+
+branding:
+  icon: "shield"
+  color: "teal"
+
+inputs:
+  path:
+    description: "Workspace path to scan"
+    required: false
+    default: "."
+  diff:
+    description: "Optional git diff ref for incremental PR scanning (e.g. origin/main...HEAD)"
+    required: false
+    default: ""
+  config:
+    description: "Optional path to quantumpatch.yaml policy config"
+    required: false
+    default: ""
+  compliance-profile:
+    description: "Compliance profile override (NIST_PQC | CNSA_2_0 | EU_PQC)"
+    required: false
+    default: "NIST_PQC"
+  shelf-life:
+    description: "Data shelf-life years override (1-50)"
+    required: false
+    default: "10"
+  min-readiness-score:
+    description: "Minimum readiness score required to pass gate (0-100)"
+    required: false
+    default: ""
+  fail-on-tier1:
+    description: "Fail gate if any active Tier-1 finding remains (true/false)"
+    required: false
+    default: "false"
+  sarif-file:
+    description: "Output SARIF 2.1.0 path"
+    required: false
+    default: "quantumpatch-results.sarif"
+  cbom-file:
+    description: "Output CycloneDX 1.6 CBOM path"
+    required: false
+    default: "quantumpatch-cbom.json"
+  upload-sarif:
+    description: "Upload SARIF 2.1.0 to GitHub Code Scanning (true/false)"
+    required: false
+    default: "true"
+  comment-pr:
+    description: "Post sticky PR summary comment when running on pull_request (true/false)"
+    required: false
+    default: "true"
+  python-version:
+    description: "Python version for setup-python"
+    required: false
+    default: "3.13"
+
+outputs:
+  readiness-score:
+    description: "Quantum readiness score (0-100)"
+    value: ${{ steps.scan.outputs.readiness-score }}
+  findings-count:
+    description: "Number of active confirmed findings"
+    value: ${{ steps.scan.outputs.findings-count }}
+  tier1-count:
+    description: "Number of active Tier-1 findings"
+    value: ${{ steps.scan.outputs.tier1-count }}
+  tier2-count:
+    description: "Number of active Tier-2 findings"
+    value: ${{ steps.scan.outputs.tier2-count }}
+  sarif-file:
+    description: "Path to generated SARIF 2.1.0 file"
+    value: ${{ inputs.sarif-file }}
+  cbom-file:
+    description: "Path to generated CycloneDX 1.6 CBOM file"
+    value: ${{ inputs.cbom-file }}
+  gate-passed:
+    description: "Whether policy gates passed (true/false)"
+    value: ${{ steps.scan.outputs.gate-passed }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install QuantumPatch CLI
+      shell: bash
+      run: |
+        if [ -d "${{ github.action_path }}/../../packages/engine" ] && [ -d "${{ github.action_path }}/../../packages/cli" ]; then
+          pip install --quiet "${{ github.action_path }}/../../packages/engine" "${{ github.action_path }}/../../packages/cli"
+        else
+          pip install --quiet quantumpatch-cli
+        fi
+
+    - name: Run QuantumPatch PQC Scan
+      id: scan
+      shell: bash
+      run: |
+        ARGS=(
+          "${{ inputs.path }}"
+          "--profile" "${{ inputs.compliance-profile }}"
+          "--shelf-life" "${{ inputs.shelf-life }}"
+          "--cbom-file-noop"
+        )
+        # Build clean argument list
+        COMMON_ARGS=("${{ inputs.path }}" "--profile" "${{ inputs.compliance-profile }}" "--shelf-life" "${{ inputs.shelf-life }}" "--repo-url" "${{ github.server_url }}/${{ github.repository }}")
+        if [ -n "${{ inputs.diff }}" ]; then
+          COMMON_ARGS+=("--diff" "${{ inputs.diff }}")
+        fi
+        if [ -n "${{ inputs.config }}" ]; then
+          COMMON_ARGS+=("--config" "${{ inputs.config }}")
+        fi
+        if [ -n "${{ inputs.min-readiness-score }}" ]; then
+          COMMON_ARGS+=("--min-score" "${{ inputs.min-readiness-score }}")
+        fi
+        if [ "${{ inputs.fail-on-tier1 }}" = "true" ]; then
+          COMMON_ARGS+=("--fail-on-tier1")
+        fi
+
+        set +e
+        quantumpatch scan "${COMMON_ARGS[@]}" \
+          --format sarif \
+          --out "${{ inputs.sarif-file }}" \
+          --cbom-out "${{ inputs.cbom-file }}" \
+          --markdown-summary "${{ runner.temp }}/quantumpatch-summary.md"
+        EXIT_CODE=$?
+        quantumpatch scan "${COMMON_ARGS[@]}" --format json --out "${{ runner.temp }}/quantumpatch-metrics.json" >/dev/null 2>&1 || true
+        set -e
+
+        python - <<'PY'
+        import json, os, pathlib
+        metrics_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "quantumpatch-metrics.json"
+        data = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.is_file() else {}
+        out_file = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+        with out_file.open("a", encoding="utf-8") as fh:
+            fh.write(f"readiness-score={data.get('readiness_score', 0)}\n")
+            fh.write(f"findings-count={data.get('confirmed_count', 0)}\n")
+            fh.write(f"tier1-count={data.get('tier1_count', 0)}\n")
+            fh.write(f"tier2-count={data.get('tier2_count', 0)}\n")
+            passed = "true" if data.get("gate", {}).get("passed", False) else "false"
+            fh.write(f"gate-passed={passed}\n")
+        PY
+
+        echo "gate_exit_code=$EXIT_CODE" >> "$GITHUB_ENV"
+
+    - name: Upload SARIF 2.1.0 to GitHub Security
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+
+    - name: Post sticky PR readiness summary comment
+      if: ${{ always() && github.event_name == 'pull_request' && inputs.comment-pr == 'true' }}
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const summaryPath = `${process.env.RUNNER_TEMP}/quantumpatch-summary.md`;
+          if (!fs.existsSync(summaryPath)) return;
+          const body = fs.readFileSync(summaryPath, 'utf8');
+          const marker = '<!-- quantumpatch-pr-summary -->';
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          const { data: comments } = await github.rest.issues.listComments({
+            owner, repo, issue_number, per_page: 100
+          });
+          const existing = comments.find(c => c.body && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner, repo, comment_id: existing.id, body
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner, repo, issue_number, body
+            });
+          }
+
+    - name: Enforce QuantumPatch Policy Gate
+      if: ${{ env.gate_exit_code != '0' }}
+      shell: bash
+      run: |
+        echo "::error::QuantumPatch PQC policy gate failed. See SARIF results or PR summary."
+        exit 1
