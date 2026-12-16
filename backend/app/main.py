@@ -772,7 +772,10 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install QuantumPatch CLI
-        run: pip install quantumpatch-cli
+        run: |
+          pip install \\
+            "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \\
+            "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
       - name: Run PQC Readiness Scan ({scan.compliance_profile})
         run: |
           quantumpatch scan . \\

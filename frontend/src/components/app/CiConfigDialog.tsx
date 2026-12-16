@@ -7,8 +7,9 @@ import { Check, Copy, Cpu, GitBranch, Loader2, Terminal, X } from "lucide-react"
 import { api } from "@/lib/api";
 import { CodeBlock } from "./CodeBlock";
 
-const CLI_SNIPPET = `# Install QuantumPatch CLI
-pipx install quantumpatch-cli
+const CLI_SNIPPET = `# Install QuantumPatch CLI (from GitHub until it is published on PyPI)
+uv tool install --with "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \\
+  "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
 
 # Create quantumpatch.yaml policy config & scan PR diff
 quantumpatch init .
