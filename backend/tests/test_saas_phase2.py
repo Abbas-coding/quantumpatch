@@ -189,7 +189,7 @@ async def test_github_webhook_hmac_and_pr_scan_dispatch(monkeypatch: pytest.Monk
     async def fake_run_scan_pipeline(**kwargs):
         dispatched.append(kwargs)
 
-    monkeypatch.setattr("app.main.run_scan_pipeline", fake_run_scan_pipeline)
+    monkeypatch.setattr("app.services.jobs.run_scan_pipeline", fake_run_scan_pipeline)
 
     org = await db.create_org(name="GitHub Org", slug="github-org", plan="pro")
     await db.upsert_vcs_installation(

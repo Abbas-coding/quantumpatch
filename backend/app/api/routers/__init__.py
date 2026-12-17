@@ -1,0 +1,29 @@
+"""API route modules, one per resource area. Registered in `app.main`."""
+
+from app.api.routers import (
+    health,
+    orgs,
+    remediation,
+    repos,
+    scan_events,
+    scan_reports,
+    scans,
+    suppressions,
+    tls,
+    webhooks,
+)
+
+# Order matters only where paths overlap: `scans` registers `/api/scans/compare`
+# before `/api/scans/{scan_id}` within the same router.
+ALL_ROUTERS = [
+    health.router,
+    scans.router,
+    scan_events.router,
+    remediation.router,
+    scan_reports.router,
+    tls.router,
+    orgs.router,
+    repos.router,
+    suppressions.router,
+    webhooks.router,
+]

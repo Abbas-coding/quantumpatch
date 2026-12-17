@@ -58,7 +58,7 @@ async def test_unhandled_500_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> No
     async def boom(*_args, **_kwargs):
         raise RuntimeError("secret-db-password-leak")
 
-    monkeypatch.setattr("app.main.list_scans", boom)
+    monkeypatch.setattr("app.db.list_scans", boom)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as client:
         resp = await client.get("/api/scans")
         assert resp.status_code == 500
