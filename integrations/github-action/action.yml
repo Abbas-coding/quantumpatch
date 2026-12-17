@@ -83,7 +83,7 @@ runs:
   using: "composite"
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ inputs.python-version }}
 
@@ -155,7 +155,7 @@ runs:
 
     - name: Post sticky PR readiness summary comment
       if: ${{ always() && github.event_name == 'pull_request' && inputs.comment-pr == 'true' }}
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       with:
         script: |
           const fs = require('fs');
