@@ -1,0 +1,53 @@
+"""Table creation and idempotent SQLite column migrations."""
+
+from __future__ import annotations
+
+from sqlalchemy import text
+
+from app.db.orgs import ensure_default_org
+from app.db.session import _get_sessionmaker
+from app.models import Base
+
+
+def _sqlite_additive_migrations(sync_conn) -> None:  # noqa: ANN001
+    """Ensure older SQLite DBs gain Phase 0 & Phase 2A columns idempotently."""
+    dialect = sync_conn.dialect.name
+    if dialect != "sqlite":
+        return
+
+    sync_conn.execute(text("PRAGMA journal_mode=WAL"))
+    sync_conn.execute(text("PRAGMA synchronous=NORMAL"))
+
+    migrations = {
+        "scans": {
+            "org_id": "TEXT",
+            "repo_id": "TEXT",
+            "commit_sha": "TEXT",
+            "base_sha": "TEXT",
+            "pr_number": "INTEGER",
+            "trigger_type": "TEXT DEFAULT 'manual'",
+        },
+        "findings": {
+            "fingerprint": "TEXT",
+            "base_urgency_score": "REAL",
+        },
+        "tls_probes": {
+            "org_id": "TEXT",
+            "endpoint_id": "TEXT",
+        },
+    }
+    for table, cols_to_add in migrations.items():
+        rows = sync_conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+        existing = {r[1] for r in rows}
+        for col, col_def in cols_to_add.items():
+            if col not in existing:
+                sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}"))
+
+
+async def init_db() -> None:
+    """Create tables if missing, apply idempotent column migrations, and seed default org."""
+    engine, _ = _get_sessionmaker()
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_sqlite_additive_migrations)
+    await ensure_default_org()
