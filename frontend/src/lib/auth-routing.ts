@@ -1,4 +1,4 @@
-import type { Session } from "./auth";
+import type { Session, SetupStatus } from "./auth";
 
 /** Only return to known app routes. Never forward fragments containing invite/reset tokens. */
 export function safeNext(value: string | null): string {
@@ -22,4 +22,16 @@ export function sessionScope(session: Session) {
     session.active_org?.id,
     session.active_org?.role,
   ]);
+}
+
+export type AuthEntry = "/setup" | "/login" | "/signup";
+
+/** First-run setup takes priority even on a direct link to registration. */
+export function allowedEntry(
+  entry: AuthEntry | undefined,
+  status: Pick<SetupStatus, "needs_setup" | "signup_mode">,
+): AuthEntry {
+  if (status.needs_setup) return "/setup";
+  if (entry === "/signup" && status.signup_mode === "open") return "/signup";
+  return "/login";
 }

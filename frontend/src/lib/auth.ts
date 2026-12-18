@@ -1,3 +1,4 @@
+import type { AuthEntry } from "./auth-routing";
 import type { WorkspaceRole } from "@/types";
 import { ApiError, request } from "@/lib/http";
 
@@ -47,4 +48,19 @@ export function getSetupStatus(signal?: AbortSignal) {
 
 export function logout() {
   return request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+}
+
+/** The backend starts the session with Set-Cookie. Never cache the submitted password. */
+export async function authenticate(entry: AuthEntry, form: FormData) {
+  const text = (key: string) => String(form.get(key) ?? "");
+  const credentials = {
+    email: text("email").trim(),
+    password: text("password"),
+    ...(entry === "/login" ? {} : { name: text("name").trim(), org_name: text("org_name").trim() }),
+  };
+  await request(`/api/auth${entry}`, { method: "POST", body: JSON.stringify(credentials) });
+  // A successful POST alone doesn't confirm that the browser accepted the cookies.
+  if ((await getSession())?.auth_method !== "session") {
+    throw new ApiError("Allow cookies for this site and sign in again.", "SESSION_NOT_SAVED", 0);
+  }
 }

@@ -5,7 +5,7 @@ import { redirect, usePathname, useSearchParams } from "next/navigation";
 import { QueryScope } from "@/app/providers";
 import { useLogout, useSession, useSetupStatus } from "@/hooks/use-session";
 import { USE_MOCK } from "@/lib/api";
-import { authDestination, safeNext, sessionScope } from "@/lib/auth-routing";
+import { allowedEntry, authDestination, safeNext, sessionScope, type AuthEntry } from "@/lib/auth-routing";
 
 const SignOut = createContext<ReturnType<typeof useLogout> | null>(null);
 
@@ -27,7 +27,9 @@ export function SessionPending() {
   return <main className="grid min-h-dvh place-items-center text-mist" role="status">Checking session…</main>;
 }
 
-type GateProps = { children: ReactNode; entry?: "/login" | "/setup" };
+export const SignupOpen = createContext(false);
+
+type GateProps = { children: ReactNode; entry?: AuthEntry };
 
 export function SessionGate(props: GateProps) {
   if (USE_MOCK) {
@@ -59,10 +61,10 @@ function LiveGate({ children, entry }: GateProps) {
   if (!session.data) {
     if (!setup.data) return <SessionPending />;
     const next = entry ? safeNext(params.get("next")) : pathname + (params.size ? "?" + params : "");
-    if (entry !== (setup.data.needs_setup ? "/setup" : "/login")) {
+    if (entry !== allowedEntry(entry, setup.data)) {
       redirect(authDestination(setup.data.needs_setup, next));
     }
-    return children;
+    return <SignupOpen.Provider value={setup.data.signup_mode === "open"}>{children}</SignupOpen.Provider>;
   }
   if (entry) redirect(safeNext(params.get("next")));
 

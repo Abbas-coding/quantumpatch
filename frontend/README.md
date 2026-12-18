@@ -38,12 +38,16 @@ npm run build       # production build
 
 The landing page is public. Before mounting the portfolio, scan report or TLS probe,
 the app checks `/api/auth/me`. A 401 triggers a setup check and a redirect to
-`/setup` or `/login`. Until the forms are available, use an existing session or
-the backend’s local-only development mode. The backend enforces permissions on every request.
+`/setup` or `/login`. The first administrator can set up the instance once.
+New users can register when the backend has `QP_SIGNUP_MODE=open`. Otherwise,
+they need an invitation. The backend enforces permissions on every request.
 
 | Route | What |
 |---|---|
 | `/` | Landing page + scan launcher |
+| `/setup` | First administrator and default organization |
+| `/login` | Email and password sign-in |
+| `/signup` | Create an account and organization when registration is open |
 | `/scan/[id]` | Live trace, readiness report, findings, auto-fix, CBOM, PR |
 | `/tls` | Live TLS 1.3 / hybrid post-quantum key-exchange probe |
 | `/app` | Organization portfolio: repos, API keys, suppressions, TLS endpoints |
