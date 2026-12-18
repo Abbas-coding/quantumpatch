@@ -87,8 +87,17 @@ A GitLab CI template lives in [`integrations/gitlab-ci/`](integrations/gitlab-ci
 ### Self-hosted app
 
 ```bash
-cp backend/.env.example backend/.env     # set your LLM provider key(s) and AUTH_JWT_SECRET
+cp backend/.env.example backend/.env     # optional: LLM provider key(s), AUTH_JWT_SECRET, GitHub settings
 docker compose up --build                # API on http://localhost:8000
+```
+
+That starts two containers: the app and PostgreSQL. PostgreSQL stores everything and is also the
+job queue and live-event channel, so nothing else is needed. Database migrations run automatically on start.
+
+To run background jobs in separate containers (e.g. on a busy instance):
+
+```bash
+QP_MODE=api docker compose --profile workers up --build --scale worker=3
 ```
 
 Then run the web app from [`frontend/`](frontend/README.md) with `NEXT_PUBLIC_USE_MOCK=false`.

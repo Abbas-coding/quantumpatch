@@ -22,6 +22,16 @@ from app.db.events import (
     unsubscribe,
 )
 from app.db.findings import get_finding, list_findings, save_findings, update_finding
+from app.db.jobs import (
+    ClaimedJob,
+    claim_job,
+    complete_job,
+    enqueue_job,
+    extend_lease,
+    fail_job,
+    get_job,
+    reap_expired_jobs,
+)
 from app.db.orgs import (
     DEFAULT_ORG_ID,
     create_org,
@@ -45,7 +55,7 @@ from app.db.scans import (
     update_scan,
 )
 from app.db.schema import init_db
-from app.db.session import DB_PATH
+from app.db.session import DB_PATH, dispose_engines, is_postgres
 from app.db.suppressions import (
     apply_suppressions_to_findings,
     create_suppression,
@@ -68,6 +78,16 @@ from app.db.vcs import (
 )
 
 __all__ = [
+    "ClaimedJob",
+    "claim_job",
+    "complete_job",
+    "dispose_engines",
+    "enqueue_job",
+    "extend_lease",
+    "fail_job",
+    "get_job",
+    "is_postgres",
+    "reap_expired_jobs",
     "DB_PATH",
     "DEFAULT_ORG_ID",
     "apply_suppressions_to_findings",

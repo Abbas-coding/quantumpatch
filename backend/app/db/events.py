@@ -6,13 +6,13 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db._util import _dump, _enum_value, _load, now_iso
 from app.db.scans import get_scan
-from app.db.session import _get_sessionmaker
+from app.db.session import _get_sessionmaker, is_postgres
+from app.event_broker import CHANNEL, event_broker
 from app.models import TraceEventRow
-from app.queue import event_broker
 from app.schemas import (
     ScanStatus,
     TraceEvent,
@@ -43,7 +43,11 @@ async def emit_event(
     tool_name: str | None = None,
     payload: dict[str, Any] | None = None,
 ) -> TraceEvent:
-    """Persist a trace event, then publish to local queues & optional Redis Pub/Sub."""
+    """Persist a trace event, then deliver it to SSE subscribers in every process.
+
+    Local subscribers get it directly; on PostgreSQL, other processes are told via
+    NOTIFY in the same transaction (delivered only once the row is committed).
+    """
     etype = TraceEventType(_enum_value(event_type))
     payload = payload or {}
     ts = now_iso()
@@ -59,8 +63,14 @@ async def emit_event(
     _, maker = _get_sessionmaker()
     async with maker() as session:
         session.add(row)
+        await session.flush()  # assigns row.id
+        if is_postgres():
+            event_broker.mark_published_here(scan_id, row.id)
+            await session.execute(
+                text("SELECT pg_notify(:channel, :payload)"),
+                {"channel": CHANNEL, "payload": event_broker.notify_payload(scan_id, row.id)},
+            )
         await session.commit()
-        await session.refresh(row)
 
     event_obj = TraceEvent(
         id=row.id,
@@ -72,8 +82,15 @@ async def emit_event(
         payload_json=payload,
         created_at=ts,
     )
-    await event_broker.publish(scan_id, event_obj)
+    event_broker.publish(scan_id, event_obj)
     return event_obj
+
+
+async def get_trace_event(event_id: int) -> TraceEvent | None:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        row = await session.get(TraceEventRow, event_id)
+    return _row_to_event(row) if row is not None else None
 
 
 async def list_trace_events(scan_id: str, after_id: int = 0) -> list[TraceEvent]:

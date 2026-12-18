@@ -18,8 +18,11 @@ RUN pip install ./packages/engine -r ./backend/requirements.txt
 
 COPY backend ./backend
 
+# /data/repos holds cloned repositories (a volume in docker-compose.yml); it must be
+# owned by the app user so a freshly created volume is writable.
 RUN useradd --create-home --shell /bin/bash quantumpatch \
-    && chown -R quantumpatch:quantumpatch /app
+    && mkdir -p /data/repos \
+    && chown -R quantumpatch:quantumpatch /app /data/repos
 USER quantumpatch
 
 WORKDIR /app/backend

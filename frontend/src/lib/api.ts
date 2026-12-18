@@ -1061,7 +1061,7 @@ const MOCK_PLANS: PlanDefinition[] = [
     private_repos: true,
     api_keys_limit: 500,
     tls_endpoints_limit: 1000,
-    features: ["Unlimited repos", "$2,500/mo AI budget", "Dedicated Redis workers"],
+    features: ["Unlimited repos", "$2,500/mo AI budget", "Dedicated workers"],
   },
 ];
 

@@ -47,8 +47,28 @@ pytest -c packages/mcp/pyproject.toml packages/mcp/tests
 cd backend
 pip install -e ../packages/engine -r requirements-dev.txt
 cp .env.example .env            # add your own LLM provider key(s)
-pytest
+pytest                          # uses a temporary SQLite database
 uvicorn app.main:app --reload --port 8000
+```
+
+Local development uses SQLite and runs background jobs inside the API process. Production uses
+PostgreSQL, which is also the job queue and live-event channel. To run the tests against PostgreSQL too
+(this includes the job-queue, worker and live-event tests, which are skipped on SQLite):
+
+```bash
+docker run -d --name qp-test-pg -e POSTGRES_USER=qp -e POSTGRES_PASSWORD=qp -e POSTGRES_DB=qp -p 5433:5432 postgres:16-alpine
+TEST_DATABASE_URL=postgresql+asyncpg://qp:qp@localhost:5433/qp pytest
+```
+
+Changing a model in `app/models.py`? Add a migration and check it matches the models
+(use a scratch database, not the one the tests use):
+
+```bash
+docker exec qp-test-pg psql -U qp -c "create database qp_migrations"
+export DATABASE_URL=postgresql+asyncpg://qp:qp@localhost:5433/qp_migrations
+alembic upgrade head                                          # bring the scratch DB to the latest migration
+alembic revision --autogenerate -m "describe the change"      # then review the generated file carefully
+alembic upgrade head && alembic check                         # "No new upgrade operations detected."
 ```
 
 ### Frontend

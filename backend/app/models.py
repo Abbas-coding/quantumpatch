@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -234,3 +244,33 @@ class TLSProbeRow(Base):
     negotiated_group: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     raw_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class JobRow(Base):
+    """Background job queue (scan / fix pipelines), consumed by workers.
+
+    Workers claim jobs with `SELECT ... FOR UPDATE SKIP LOCKED`, so several workers can
+    share one queue without ever taking the same job. A claimed job holds a lease
+    (`locked_until`) that the worker keeps extending while it runs; if the worker dies,
+    the lease expires and the job is retried (up to `max_attempts`) or marked failed.
+    Timestamps are real `timestamptz` columns because the queue compares them in SQL.
+    """
+
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    locked_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+Index("idx_jobs_status_run_after", JobRow.status, JobRow.run_after)
