@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from app.db._util import new_id, now_iso
+from app.db.orgs import DEFAULT_ORG_ID
 from app.db.session import _get_sessionmaker
 from app.models import Membership, Organization, User
 from app.security import as_utc, normalize_email, utcnow
@@ -37,6 +40,12 @@ class MembershipRecord:
     org_name: str
     org_slug: str
     role: str
+
+
+# First-run setup must happen exactly once. Across processes a Postgres advisory lock (this
+# arbitrary key) serialises it; within one process (all SQLite has) an asyncio lock does.
+_FIRST_ADMIN_LOCK_KEY = 7_301_001
+_first_admin_lock = asyncio.Lock()
 
 
 def _to_record(row: User) -> UserRecord:
@@ -88,6 +97,73 @@ async def create_user(
         session.add(row)
         await session.commit()
     return _to_record(row)
+
+
+def _new_user_row(email: str, name: str, password_hash: str | None, **flags) -> User:
+    return User(
+        id=f"usr_{new_id()}",
+        email=normalize_email(email),
+        name=name.strip()[:200],
+        password_hash=password_hash,
+        email_verified_at=utcnow() if flags.get("email_verified") else None,
+        is_active=True,
+        is_instance_admin=bool(flags.get("is_instance_admin")),
+        created_at=now_iso(),
+    )
+
+
+def _slug_for(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "workspace"
+    return f"{base}-{new_id()[:6]}"
+
+
+async def create_first_admin(email: str, name: str, password_hash: str, org_name: str = "") -> UserRecord | None:
+    """First-run setup: create the instance admin as owner of the default organization.
+
+    Returns None if any user already exists, so setup can only ever happen once. The check
+    and the insert run in one transaction under a lock, so two simultaneous setup requests
+    cannot both succeed.
+    """
+    _, maker = _get_sessionmaker()
+    async with _first_admin_lock, maker() as session:
+        if session.get_bind().dialect.name == "postgresql":
+            await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _FIRST_ADMIN_LOCK_KEY})
+        if (await session.execute(select(func.count(User.id)))).scalar():
+            return None
+        ts = now_iso()
+        org = await session.get(Organization, DEFAULT_ORG_ID)
+        if org is None:
+            org = Organization(id=DEFAULT_ORG_ID, name="Default Workspace", slug="default", plan="free",
+                               monthly_llm_budget_usd=5.0, created_at=ts, updated_at=ts)
+            session.add(org)
+        if org_name.strip():
+            org.name = org_name.strip()[:200]
+            org.updated_at = ts
+        row = _new_user_row(email, name, password_hash, email_verified=True, is_instance_admin=True)
+        session.add(row)
+        await session.flush()
+        session.add(Membership(id=f"mem_{new_id()}", org_id=org.id, user_id=row.id, role="owner", created_at=ts))
+        await session.commit()
+    return _to_record(row)
+
+
+async def create_user_with_org(email: str, name: str, password_hash: str, org_name: str) -> tuple[UserRecord, str]:
+    """Self-service sign-up: a new user who owns a new organization. Returns (user, org id).
+
+    Raises sqlalchemy IntegrityError if the email is already registered.
+    """
+    ts = now_iso()
+    org_name = org_name.strip()[:200] or "My workspace"
+    org = Organization(id=f"org_{new_id()}", name=org_name, slug=_slug_for(org_name), plan="free",
+                       monthly_llm_budget_usd=5.0, created_at=ts, updated_at=ts)
+    row = _new_user_row(email, name, password_hash)
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        session.add_all([org, row])
+        await session.flush()
+        session.add(Membership(id=f"mem_{new_id()}", org_id=org.id, user_id=row.id, role="owner", created_at=ts))
+        await session.commit()
+    return _to_record(row), org.id
 
 
 async def get_user(user_id: str) -> UserRecord | None:

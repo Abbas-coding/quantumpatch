@@ -25,6 +25,7 @@ from app.api.routers import ALL_ROUTERS
 from app.db import dispose_engines, init_db, is_postgres
 from app.event_broker import event_broker
 from app.security.config import allowed_origins, check_security_config
+from app.services.bootstrap import bootstrap_admin_from_env
 from app.services.jobs import shutdown_background_tasks
 from app.worker import run_worker
 
@@ -46,6 +47,7 @@ async def lifespan(_app: FastAPI):
     mode = _process_mode()
     check_security_config()  # refuse to start without QP_SECRET_KEY (unless dev mode)
     await init_db()
+    await bootstrap_admin_from_env()  # headless installs: QP_ADMIN_EMAIL / QP_ADMIN_PASSWORD
 
     stop_worker = asyncio.Event()
     worker_task: asyncio.Task | None = None

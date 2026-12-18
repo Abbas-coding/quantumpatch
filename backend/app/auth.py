@@ -9,22 +9,30 @@ Who is calling is resolved in this order:
 4. Otherwise: 401.
 
 Routes declare what they need with `require_permission("scans:run")`; see
-app/security/permissions.py for the role -> permission table.
+app/security/permissions.py for the role -> permission table. Account endpoints (who am I,
+my sessions, switch organization) use `require_session` instead.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 
 from app import db
-from app.security.config import allowed_origins, is_dev_mode
-from app.security.csrf import CSRF_HEADER, SAFE_METHODS, csrf_token_valid
+from app.db.auth_sessions import SESSION_ABSOLUTE_LIFETIME
+from app.security.config import allowed_origins, cookies_secure, is_dev_mode
+from app.security.csrf import (
+    CSRF_HEADER,
+    SAFE_METHODS,
+    csrf_token_for,
+    csrf_token_valid,
+)
 from app.security.permissions import ALL_PERMISSIONS, has_permission
 
 SESSION_COOKIE = "qp_session"
 CSRF_COOKIE = "qp_csrf"
+NO_ORG_ROLE = "none"  # identity-only context: signed in, but not a member of any organization
 
 
 @dataclass(frozen=True)
@@ -57,13 +65,39 @@ def _api_key_from(request: Request) -> str | None:
     return None
 
 
+def reject_foreign_origin(request: Request) -> None:
+    """Browsers send Origin on POSTs: refuse ones from other sites (also stops login CSRF)."""
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    if origin and origin not in allowed_origins():
+        raise _auth_error(status.HTTP_403_FORBIDDEN, "Request origin not allowed", "CSRF_ORIGIN_REJECTED")
+
+
+def client_ip(request: Request) -> str | None:
+    # Behind a reverse proxy, run uvicorn with --proxy-headers / --forwarded-allow-ips so this
+    # is the real client address rather than the proxy's.
+    return request.client.host if request.client else None
+
+
+def set_session_cookies(response: Response, token: str, session_id: str) -> str:
+    """Attach the session cookie (HttpOnly) and the CSRF cookie (readable by our JS). Returns the CSRF token."""
+    csrf = csrf_token_for(session_id)
+    max_age = int(SESSION_ABSOLUTE_LIFETIME.total_seconds())
+    common = {"max_age": max_age, "path": "/", "secure": cookies_secure(), "samesite": "lax"}
+    response.set_cookie(SESSION_COOKIE, token, httponly=True, **common)
+    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, **common)
+    return csrf
+
+
+def clear_session_cookies(response: Response) -> None:
+    for name, httponly in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
+        response.delete_cookie(name, path="/", secure=cookies_secure(), httponly=httponly, samesite="lax")
+
+
 def _enforce_csrf(request: Request, session_id: str) -> None:
     """Cookie-authenticated writes must prove they come from our web app."""
     if request.method.upper() in SAFE_METHODS:
         return
-    origin = (request.headers.get("origin") or "").rstrip("/")
-    if origin and origin not in allowed_origins():
-        raise _auth_error(status.HTTP_403_FORBIDDEN, "Request origin not allowed", "CSRF_ORIGIN_REJECTED")
+    reject_foreign_origin(request)
     if not csrf_token_valid(session_id, request.headers.get(CSRF_HEADER)):
         raise _auth_error(status.HTTP_403_FORBIDDEN, "Missing or invalid CSRF token", "CSRF_TOKEN_INVALID")
 
@@ -82,7 +116,7 @@ async def _context_from_api_key(raw_key: str) -> AuthContext:
     )
 
 
-async def _context_from_session(request: Request, token: str) -> AuthContext:
+async def _context_from_session(request: Request, token: str, *, require_org: bool) -> AuthContext:
     session = await db.get_session_by_token(token)
     if session is None:
         raise _auth_error(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.",
@@ -94,8 +128,11 @@ async def _context_from_session(request: Request, token: str) -> AuthContext:
         # Active org unset, or the user was removed from it: fall back to another membership.
         memberships = await db.list_memberships(session.user_id)
         if not memberships:
-            raise _auth_error(status.HTTP_403_FORBIDDEN, "You are not a member of any organization.",
-                              "NO_ORGANIZATION")
+            if require_org:
+                raise _auth_error(status.HTTP_403_FORBIDDEN, "You are not a member of any organization.",
+                                  "NO_ORGANIZATION")
+            return AuthContext(org_id="", role=NO_ORG_ROLE, scopes=[], plan="free", auth_method="session",
+                               actor_id=session.user_id, user_id=session.user_id, session_id=session.id)
         membership = memberships[0]
         await db.set_session_org(session.id, membership.org_id)
 
@@ -112,12 +149,12 @@ async def _context_from_session(request: Request, token: str) -> AuthContext:
     )
 
 
-async def get_auth_context(request: Request) -> AuthContext:
+async def _resolve(request: Request, *, require_org: bool) -> AuthContext:
     raw_key = _api_key_from(request)
     if raw_key:
         ctx = await _context_from_api_key(raw_key)
     elif token := request.cookies.get(SESSION_COOKIE):
-        ctx = await _context_from_session(request, token)
+        ctx = await _context_from_session(request, token, require_org=require_org)
     elif is_dev_mode():
         default_org = await db.ensure_default_org()
         ctx = AuthContext(
@@ -132,6 +169,25 @@ async def get_auth_context(request: Request) -> AuthContext:
         raise _auth_error(status.HTTP_401_UNAUTHORIZED, "Sign in, or provide an API key (X-API-Key).",
                           "UNAUTHORIZED")
     request.state.auth = ctx
+    return ctx
+
+
+async def get_auth_context(request: Request) -> AuthContext:
+    """Who is calling, acting in which organization. Every data route depends on this."""
+    return await _resolve(request, require_org=True)
+
+
+async def get_identity(request: Request) -> AuthContext:
+    """Like get_auth_context, but a signed-in user without any organization is allowed
+    (role "none", org_id ""). Only for account endpoints: /me, sessions, sign out, switch org."""
+    return await _resolve(request, require_org=False)
+
+
+async def require_session(ctx: AuthContext = Depends(get_identity)) -> AuthContext:
+    """Account endpoints act on a signed-in person, which API keys and dev mode are not."""
+    if ctx.auth_method != "session" or not ctx.user_id:
+        raise _auth_error(status.HTTP_403_FORBIDDEN, "This needs a signed-in user (not an API key or dev mode).",
+                          "SESSION_REQUIRED")
     return ctx
 
 

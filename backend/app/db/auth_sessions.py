@@ -178,9 +178,18 @@ async def record_auth_event(
         await session.commit()
 
 
-async def count_recent_failures(*, email: str | None = None, ip_address: str | None = None, within: timedelta) -> int:
-    """Failed sign-ins for an account or an IP in the recent window (used for lockout)."""
-    conditions = [AuthEvent.event == "login", AuthEvent.success.is_(False), AuthEvent.created_at > utcnow() - within]
+async def count_recent_events(
+    event: str,
+    *,
+    success: bool | None = None,
+    email: str | None = None,
+    ip_address: str | None = None,
+    within: timedelta,
+) -> int:
+    """How many `event` entries (optionally only successes or failures) an account or IP had recently."""
+    conditions = [AuthEvent.event == event, AuthEvent.created_at > utcnow() - within]
+    if success is not None:
+        conditions.append(AuthEvent.success.is_(success))
     if email is not None:
         conditions.append(AuthEvent.email == email)
     if ip_address is not None:
@@ -190,10 +199,16 @@ async def count_recent_failures(*, email: str | None = None, ip_address: str | N
         return int((await session.execute(select(func.count(AuthEvent.id)).where(*conditions))).scalar() or 0)
 
 
+async def count_recent_failures(*, email: str | None = None, ip_address: str | None = None, within: timedelta) -> int:
+    """Failed sign-ins for an account or an IP in the recent window (used for lockout)."""
+    return await count_recent_events("login", success=False, email=email, ip_address=ip_address, within=within)
+
+
 __all__ = [
     "SESSION_ABSOLUTE_LIFETIME",
     "SESSION_IDLE_LIFETIME",
     "SessionRecord",
+    "count_recent_events",
     "count_recent_failures",
     "create_session",
     "get_session_by_token",

@@ -93,8 +93,10 @@ docker compose up --build                            # API on http://localhost:8
 ```
 
 Authentication is always on in this setup: browsers sign in, and the CLI, CI and MCP server use API keys.
-For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips sign-in. Never enable it
-on a server others can reach.
+On first start, open the app and create the admin account (or set `QP_ADMIN_EMAIL` and `QP_ADMIN_PASSWORD`
+in `backend/.env` to create it automatically). New people join by invitation unless you set
+`QP_SIGNUP_MODE=open`. For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips
+sign-in. Never enable it on a server others can reach.
 
 That starts two containers: the app and PostgreSQL. PostgreSQL stores everything and is also the
 job queue and live-event channel, so nothing else is needed. Database migrations run automatically on start.

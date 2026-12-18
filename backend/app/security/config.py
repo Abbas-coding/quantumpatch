@@ -6,6 +6,8 @@ QP_DEV_MODE     true = local development: unauthenticated requests act as an adm
                 default organization. Never enable on a reachable server.
 QP_COOKIE_SECURE  Send cookies only over HTTPS (default true; browsers still accept them on
                 http://localhost). Set false only for plain-HTTP deployments on a trusted LAN.
+QP_SIGNUP_MODE  invite_only (default): people join through an invitation from an admin.
+                open: anyone who can reach the server can create an account and organization.
 """
 
 from __future__ import annotations
@@ -40,6 +42,16 @@ def cookies_secure() -> bool:
     return _flag("QP_COOKIE_SECURE", True)
 
 
+SIGNUP_MODES = ("invite_only", "open")
+
+
+def signup_mode() -> str:
+    mode = os.getenv("QP_SIGNUP_MODE", "invite_only").strip().lower() or "invite_only"
+    if mode not in SIGNUP_MODES:
+        raise SecurityConfigError(f"QP_SIGNUP_MODE must be one of {', '.join(SIGNUP_MODES)} (got {mode!r})")
+    return mode
+
+
 def secret_key() -> str:
     key = os.getenv("QP_SECRET_KEY", "").strip()
     if len(key) >= MIN_SECRET_KEY_LENGTH:
@@ -59,6 +71,7 @@ def secret_key() -> str:
 def check_security_config() -> None:
     """Fail fast at startup on unsafe configuration, and warn about risky settings."""
     secret_key()  # raises if missing outside dev mode
+    signup_mode()  # raises on a typo rather than silently picking a mode
     if is_dev_mode():
         logger.warning(
             "QP_DEV_MODE is enabled: unauthenticated requests act as an ADMIN. "

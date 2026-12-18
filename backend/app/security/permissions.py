@@ -35,3 +35,10 @@ def has_permission(role: str, permission: str) -> bool:
     if permission not in ALL_PERMISSIONS:
         raise ValueError(f"Unknown permission: {permission}")  # catches typos in route definitions
     return permission in ROLE_PERMISSIONS.get(role, frozenset())
+
+
+def can_grant(holder_role: str, granted_role: str) -> bool:
+    """Nobody hands out more power than they have (API keys now; invites and role changes too)."""
+    if holder_role not in ROLES or granted_role not in ROLES:
+        return False
+    return ROLES.index(granted_role) >= ROLES.index(holder_role)  # ROLES runs from most to least powerful

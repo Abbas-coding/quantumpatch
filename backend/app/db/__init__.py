@@ -15,6 +15,7 @@ from app.db.api_keys import (
 )
 from app.db.auth_sessions import (
     SessionRecord,
+    count_recent_events,
     count_recent_failures,
     create_session,
     get_session_by_token,
@@ -87,7 +88,9 @@ from app.db.users import (
     UserRecord,
     add_membership,
     count_users,
+    create_first_admin,
     create_user,
+    create_user_with_org,
     get_membership,
     get_user,
     get_user_by_email,
@@ -104,6 +107,7 @@ from app.db.vcs import (
 
 __all__ = [
     "SessionRecord",
+    "count_recent_events",
     "count_recent_failures",
     "create_session",
     "get_session_by_token",
@@ -116,7 +120,9 @@ __all__ = [
     "UserRecord",
     "add_membership",
     "count_users",
+    "create_first_admin",
     "create_user",
+    "create_user_with_org",
     "get_membership",
     "get_user",
     "get_user_by_email",

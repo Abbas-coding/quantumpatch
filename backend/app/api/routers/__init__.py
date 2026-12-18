@@ -1,6 +1,8 @@
 """API route modules, one per resource area. Registered in `app.main`."""
 
 from app.api.routers import (
+    account,
+    auth,
     health,
     orgs,
     remediation,
@@ -17,6 +19,8 @@ from app.api.routers import (
 # before `/api/scans/{scan_id}` within the same router.
 ALL_ROUTERS = [
     health.router,
+    auth.router,
+    account.router,
     scans.router,
     scan_events.router,
     remediation.router,
