@@ -311,7 +311,7 @@ export interface WorkspaceCurrentResponse {
 export interface CreateOrgResponse {
   organization: OrganizationInfo;
   limits: Omit<PlanDefinition, "id">;
-  api_key: APIKeyCreated;
+  api_key: APIKeyCreated | null;
 }
 
 export type WorkspaceRole = "owner" | "admin" | "developer" | "viewer";

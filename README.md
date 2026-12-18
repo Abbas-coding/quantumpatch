@@ -110,7 +110,7 @@ To run background jobs in separate containers (e.g. on a busy instance):
 QP_MODE=api docker compose --profile workers up --build --scale worker=3
 ```
 
-Then run the web app from [`frontend/`](frontend/README.md) with `NEXT_PUBLIC_USE_MOCK=false`.
+Then run the web app from [`frontend/`](frontend/README.md) (live by default).
 For local development without Docker, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository layout

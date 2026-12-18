@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Toaster, toast } from "sonner";
 import { ApiError } from "@/lib/api";
 
@@ -12,6 +12,15 @@ export function toastError(err: unknown) {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    // Older versions persisted an API key for browser sign-in.
+    try {
+      window.localStorage.removeItem("qp_api_key");
+    } catch {
+      // Storage can be disabled by the browser.
+    }
+  }, []);
+
   const [client] = useState(
     () =>
       new QueryClient({

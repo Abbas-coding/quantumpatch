@@ -1,13 +1,11 @@
 /**
- * API client. Flip NEXT_PUBLIC_USE_MOCK=false (and set NEXT_PUBLIC_API_URL)
- * to use a real backend. Screens only import from here.
+ * API client. Live by default. Development mocks are opt-in. Screens only import from here.
  *
  * Every response passes through normalize*() so we tolerate both the field
  * names in backend/app/schemas.py (payload_json, metrics_json, id) and the
  * ones in the Frontend/Backend Contract PDF (payload, metrics, scan_id, ...).
  */
 import type {
-  APIError,
   APIKeyCreated,
   APIKeyInfo,
   AskAdvisorResponse,
@@ -51,72 +49,11 @@ import {
   MOCK_TRACE,
 } from "@/lib/mockData";
 
-export const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
-export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { ApiError, request } from "@/lib/http";
 
-/** Thrown for every non-2xx. `code` + `detail` come from the backend's {detail, code}. */
-export class ApiError extends Error implements APIError {
-  constructor(
-    public detail: string,
-    public code: string,
-    public status: number,
-  ) {
-    super(detail);
-    this.name = "ApiError";
-  }
-}
-
-/** Low-level fetch with {detail, code} error mapping. Exported for src/lib/api-stretch.ts. */
-const API_KEY_STORAGE = "qp_api_key";
-
-export function getStoredApiKey(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    return window.localStorage.getItem(API_KEY_STORAGE) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function setStoredApiKey(token: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (token.trim()) window.localStorage.setItem(API_KEY_STORAGE, token.trim());
-    else window.localStorage.removeItem(API_KEY_STORAGE);
-  } catch {
-    /* ignore storage failures */
-  }
-}
-
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let res: Response;
-  const storedKey = getStoredApiKey();
-  const authHeaders: Record<string, string> = storedKey ? { "X-API-Key": storedKey } : {};
-  try {
-    res = await fetch(`${API_URL}${path}`, {
-      ...init,
-      headers: { "Content-Type": "application/json", ...authHeaders, ...init?.headers },
-    });
-  } catch {
-    throw new ApiError("Backend unreachable. Is the tunnel up?", "NETWORK", 0);
-  }
-  if (!res.ok) {
-    let body: Partial<APIError> = {};
-    try {
-      body = await res.json();
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(
-      typeof body.detail === "string" ? body.detail : res.statusText,
-      body.code ?? `HTTP_${res.status}`,
-      res.status,
-    );
-  }
-  return res.json() as Promise<T>;
-}
+export { ApiError, request };
+export const USE_MOCK =
+  process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
 // ---------------------------------------------------------------------------
 // Normalizers (schemas.py ⟷ contract PDF)
@@ -331,7 +268,7 @@ export const api = {
   /** GET /health: engine + LLM readiness. Mock always reports ready. */
   async health(): Promise<{ ok: boolean; llm: boolean; model?: string }> {
     if (USE_MOCK) return { ok: true, llm: true, model: "mock" };
-    const r = obj(await request("/health"));
+    const r = obj(await request("/api/health"));
     return { ok: r.status === "ok", llm: Boolean(r.llm_configured), model: str(r.fast_model) || undefined };
   },
 
@@ -1160,7 +1097,7 @@ export function subscribeTrace(scanId: string, h: TraceHandlers, opts: TraceOpti
     };
   }
 
-  const base = `${API_URL}/api/scans/${encodeURIComponent(scanId)}`;
+  const base = `/api/scans/${encodeURIComponent(scanId)}`;
   const seen = new Set<number>();
   let done = false;
   let lastId = 0;
@@ -1195,10 +1132,8 @@ export function subscribeTrace(scanId: string, h: TraceHandlers, opts: TraceOpti
   };
 
   // 1) Server-Sent Events (instant on a direct connection).
-  const storedKey = getStoredApiKey();
   const streamParams = new URLSearchParams();
   if (opts.mode) streamParams.set("mode", opts.mode);
-  if (storedKey) streamParams.set("api_key", storedKey);
   const qs = streamParams.toString() ? `?${streamParams.toString()}` : "";
   es = new EventSource(`${base}/stream${qs}`);
   es.onmessage = (msg) => {
@@ -1220,17 +1155,11 @@ export function subscribeTrace(scanId: string, h: TraceHandlers, opts: TraceOpti
     pollTimer = null;
     if (done) return;
     try {
-      const res = await fetch(`${base}/events?after_id=${lastId}`, {
-        cache: "no-store",
-        headers: storedKey ? { "X-API-Key": storedKey } : undefined,
-      });
-      if (res.status === 404 || res.status === 405) return; // older backend without /events: SSE only
-      if (res.ok) {
-        const list: unknown = await res.json();
-        if (Array.isArray(list)) list.forEach(deliver);
-      }
-    } catch {
-      /* offline for a moment: keep trying */
+      const list = await request<unknown>(`${base}/events?after_id=${lastId}`);
+      if (Array.isArray(list)) list.forEach(deliver);
+    } catch (err) {
+      // Older backends may only support SSE.
+      if (err instanceof ApiError && [404, 405].includes(err.status)) return;
     }
     if (!done) pollTimer = setTimeout(poll, 1000);
   };

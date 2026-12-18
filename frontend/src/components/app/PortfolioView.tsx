@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { ApiError, api, getStoredApiKey, setStoredApiKey } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { fmtRelative, repoSlug, scoreColor } from "@/lib/format";
 import { toastError } from "@/app/providers";
 import type {
@@ -149,11 +149,10 @@ export function PortfolioView() {
   const [profile, setProfile] = useState<ComplianceProfile>("NIST_PQC");
   const [shelfLife, setShelfLife] = useState(10);
 
-  // API Key creation & browser key override
+  // API Key creation
   const [keyName, setKeyName] = useState("");
   const [keyRole, setKeyRole] = useState<WorkspaceRole>("developer");
   const [createdToken, setCreatedToken] = useState<string | null>(null);
-  const [browserKeyInput, setBrowserKeyInput] = useState(() => getStoredApiKey());
 
   // Monitored TLS endpoint form
   const [tlsDomain, setTlsDomain] = useState("");
@@ -1123,33 +1122,6 @@ export function PortfolioView() {
                   </div>
                 ))}
               </div>
-
-              {/* Active Browser Key Override */}
-              <div className="mt-5 rounded-md border border-abyss-3 bg-abyss-2/40 p-3">
-                <label className="block text-xs text-mist">
-                  Active Browser `X-API-Key` (optional — leave blank for local default workspace)
-                </label>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <input
-                    type="password"
-                    value={browserKeyInput}
-                    onChange={(e) => setBrowserKeyInput(e.target.value)}
-                    placeholder="qp_..."
-                    className="flex-1 rounded border border-abyss-3 bg-abyss px-2.5 py-1 font-mono text-xs text-vellum outline-none focus:border-lattice"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoredApiKey(browserKeyInput);
-                      invalidateAll();
-                      toast.success(browserKeyInput.trim() ? "Active API key saved" : "Cleared browser API key");
-                    }}
-                    className="rounded border border-lattice/40 px-3 py-1 text-xs text-lattice hover:bg-lattice/10"
-                  >
-                    Apply
-                  </button>
-                </div>
-              </div>
             </div>
 
             {/* Provision New Tenant Workspace */}
@@ -1158,7 +1130,7 @@ export function PortfolioView() {
                 <Building2 className="size-4 text-seaglass" /> Provision New Tenant Workspace
               </h3>
               <p className="mt-0.5 text-xs text-mist">
-                Create an isolated organization tenant with its own repository inventory, scans, suppressions, and bootstrap owner key.
+                Create an isolated organization tenant with its own repository inventory, scans, and suppressions.
               </p>
               <form
                 onSubmit={(e) => {
@@ -1210,23 +1182,12 @@ export function PortfolioView() {
                     <div className="font-medium text-vellum">
                       {provisionedOrg.organization.name} ({provisionedOrg.organization.slug})
                     </div>
-                    <div className="font-mono text-seaglass">
-                      Owner Key: {provisionedOrg.api_key.token}
-                    </div>
+                    {provisionedOrg.api_key && (
+                      <div className="font-mono text-seaglass">
+                        Owner Key: {provisionedOrg.api_key.token}
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const tok = provisionedOrg.api_key.token;
-                      setBrowserKeyInput(tok);
-                      setStoredApiKey(tok);
-                      invalidateAll();
-                      toast.success(`Switched active workspace to ${provisionedOrg.organization.name}`);
-                    }}
-                    className="rounded border border-seaglass/50 bg-seaglass/20 px-3 py-1 font-medium text-seaglass hover:bg-seaglass/30"
-                  >
-                    Switch to Workspace →
-                  </button>
                 </div>
               )}
             </div>

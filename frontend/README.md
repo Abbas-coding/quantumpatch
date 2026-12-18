@@ -13,18 +13,22 @@ cp .env.example .env.local     # Windows: copy .env.example .env.local
 npm run dev                    # http://localhost:3000
 ```
 
-By default the app runs on **mock data** and needs no backend. To use a real backend, set in `.env.local`:
+The browser calls `/api/*` on the frontend origin. Next.js forwards those requests,
+including session cookies and live scan events, to `QP_BACKEND_URL` (default
+`http://127.0.0.1:8000`). Set this server URL before running `npm run build`
+or starting the dev server. Restart development after editing `.env.local`.
 
-```
-NEXT_PUBLIC_USE_MOCK=false
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
+Set the backend's `QP_PUBLIC_URL` to the browser-facing origin, such as
+`http://localhost:3000`. For local HTTP development only, set `QP_COOKIE_SECURE=false`
+in the backend. Keep secure cookies enabled on HTTPS deployments.
 
-Restart `npm run dev` after editing `.env.local` (`NEXT_PUBLIC_*` values are inlined at build time).
+To work without a backend, set `NEXT_PUBLIC_USE_MOCK=true` in development.
+Production builds always use the live API.
 
 Other commands:
 
 ```bash
+node --test tests/*.test.mjs  # transport tests (Node 24+)
 npx tsc --noEmit    # typecheck
 npm run lint        # ESLint
 npm run build       # production build
@@ -44,7 +48,8 @@ npm run build       # production build
 | Path | What |
 |---|---|
 | `src/types.ts` | API contracts — mirrors `backend/app/schemas.py`. **Keep in sync.** |
-| `src/lib/api.ts` | The only module that talks to the backend; mock/live switch; SSE + polling trace |
+| `src/lib/api.ts` | Mock/live switch, API methods and SSE + polling trace |
+| `src/lib/http.ts` | Same-origin requests, CSRF and API errors |
 | `src/lib/mockData.ts` | Mock scan, trace, fix, CBOM and PR data |
 | `src/app/providers.tsx` | TanStack Query + sonner; `toastError()` for `{detail, code}` errors |
 | `src/app/globals.css` | Palette tokens: brass, lattice, breach, seaglass, abyss, vellum, mist |
