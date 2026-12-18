@@ -1,0 +1,24 @@
+# Repositories the scanner is measured against, each pinned to an exact commit so results stay
+# comparable over time. Every scanner hit in these repos is labelled in labels/<name>.yaml.
+# Add repositories in languages the engine is learning (C/C++, Go, Java...) as support lands.
+
+repos:
+  - name: pygoat
+    url: https://github.com/adeyosemanputra/pygoat
+    commit: 2aa4cc14f251e4a780e94e200aed6b36a5b15c21
+    about: OWASP PyGoat, a deliberately vulnerable Django app (Python)
+
+  - name: nodegoat
+    url: https://github.com/OWASP/NodeGoat
+    commit: c5cb68a7084e4ae7dcc60e6a98768720a81841e8
+    about: OWASP NodeGoat, a deliberately vulnerable Express app (JavaScript)
+
+  - name: dvna
+    url: https://github.com/appsecco/dvna
+    commit: 9ba473add536f66ac9007966acb2a775dd31277a
+    about: Damn Vulnerable NodeJS Application (JavaScript)
+
+  - name: juice-shop
+    url: https://github.com/juice-shop/juice-shop
+    commit: ab1f9935be5aaaaab0e9f9cfe5daf6f237764f23
+    about: OWASP Juice Shop v20.5.0, a large vulnerable web shop (TypeScript/JavaScript)
