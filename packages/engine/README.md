@@ -30,7 +30,12 @@ for hit in scan_text("app.py", source, language, include_mentions=False):
 **A scanner hit (`Candidate`)** has, among others: `file_path` (relative, `/`-separated),
 `line_start`/`line_end`, `language`, `algorithm`, `detector` (`"ast"`, `"regex"` or
 `"mention"`: a low-confidence keyword in a comment or name), `in_comment`, `in_test_file`,
-`confidence`, `fix_tier`, `recommended_target`, `standard_ref` and `severity`.
+`likely_noise`, `confidence`, `fix_tier`, `recommended_target`, `standard_ref` and `severity`.
+
+`likely_noise` is true for hits in a comment (including `/* */` blocks and docstrings), in a test
+file, or that only mention an algorithm's name. Hide these by default: in the benchmark every one
+of them was noise. They stay in the results so a full inventory can still include them, and they
+rank after all other hits.
 `Candidate.to_finding(scan_id)` turns it into a `Finding`, the stored and reported form.
 
 **Rules for changing it** (enforced by `tests/test_public_api.py`):

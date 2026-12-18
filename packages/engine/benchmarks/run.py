@@ -132,29 +132,34 @@ def summarise(runs: list[RepoResult]) -> dict[str, dict[str, int]]:
 
     for run in runs:
         found = {run.key(c) for c in run.hits}
+        found_shown = {run.key(c) for c in run.hits if not c.likely_noise}
         in_top = {run.key(c) for c in run.top}
         for c in run.hits:
             v = run.verdict(c)
-            noise_flagged = int(v == "noise" and (c.in_comment or c.in_test_file or c.detector == "mention"))
+            shown = int(not c.likely_noise)
             for group in (f"repo:{run.name}", f"algo:{c.algorithm}", f"lang:{c.language}", "total"):
-                add(group, hits=1, real=int(v == "real"), noise=int(v == "noise"), flagged=noise_flagged)
+                add(group, hits=1, real=int(v == "real"), noise=int(v == "noise"),
+                    shown=shown, shown_real=shown * int(v == "real"))
         for key in run.real_labels:
             lang = detect_language(Path(key[0])) or "not scanned"  # a file type the engine skips
             for group in (f"repo:{run.name}", f"algo:{key[2]}", f"lang:{lang}", "total"):
-                add(group, real_total=1, found=int(key in found), found_top=int(key in in_top))
+                add(group, real_total=1, found=int(key in found), found_shown=int(key in found_shown),
+                    found_top=int(key in in_top))
     return rows
 
 
 def table(rows: dict[str, dict[str, int]], prefix: str, title: str) -> list[str]:
-    out = [f"| {title} | Hits | Real | Noise | Precision | Real uses | Found | Recall | Recall@15 | Noise flagged¹ |",
-           "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    out = [(f"| {title} | Hits | Real | Noise | Precision | Shown¹ | Precision shown | Real uses | Found | Recall "
+            "| Recall shown | Recall@15 |"),
+           "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     names = sorted(k for k in rows if k.startswith(prefix)) + (["total"] if prefix == "repo:" else [])
     for name in names:
         r = rows[name]
         label = "**Total**" if name == "total" else name.split(":", 1)[1]
         out.append(f"| {label} | {r['hits']} | {r['real']} | {r['noise']} | {ratio(r['real'], r['real'] + r['noise'])} "
+                   f"| {r['shown']} | {ratio(r['shown_real'], r['shown'])} "
                    f"| {r['real_total']} | {r['found']} | {ratio(r['found'], r['real_total'])} "
-                   f"| {ratio(r['found_top'], r['real_total'])} | {ratio(r['flagged'], r['noise'])} |")
+                   f"| {ratio(r['found_shown'], r['real_total'])} | {ratio(r['found_top'], r['real_total'])} |")
     return out
 
 
@@ -164,17 +169,18 @@ def report(runs: list[RepoResult], corpus: list[dict]) -> str:
     lines = [
         "# Scanner benchmark results",
         "",
-        f"_Generated {date.today().isoformat()} by `packages/engine/benchmarks/run.py`, "
-        f"engine {quantumpatch_engine.__version__}, deterministic scanner only (no LLM)._",
+        (f"_Generated {date.today().isoformat()} by `packages/engine/benchmarks/run.py`, "
+         f"engine {quantumpatch_engine.__version__}, deterministic scanner only (no LLM)._"),
         "",
-        "Precision = real hits / labelled hits. Recall = real uses found / real uses in the labels "
-        "(including ones found by manual review). Recall@15 counts only the top 15 hits the AI analyst sees. "
-        "What counts as real is defined in [README.md](README.md).",
+        ("Precision = real hits / labelled hits. Recall = real uses found / real uses in the labels "
+         "(including ones found by manual review). \"Shown\" columns count only hits that aren't marked "
+         "likely noise, which is what users see by default. Recall@15 counts only the top 15 hits the AI "
+         "analyst sees. What counts as real is defined in [README.md](README.md)."),
         "",
         *table(rows, "repo:", "Repository"),
         "",
-        "¹ Share of noise hits the scanner already marks as likely noise (in a comment, in a test file, or a "
-        "mention-only match), which helps the AI analyst dismiss them.",
+        ("¹ Hits not marked `likely_noise`. A hit is likely noise when it is in a comment, in a test file, or "
+         "only a mention of an algorithm name; those are hidden by default but kept for the full inventory."),
         "",
         "## By algorithm",
         "",

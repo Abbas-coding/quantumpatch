@@ -36,7 +36,7 @@ CONTRACT = {
 CANDIDATE_FIELDS = {
     "id", "file_path", "line_start", "line_end", "language", "algorithm", "category", "rule_id",
     "detector", "confidence", "matched_text", "code_snippet", "snippet_start_line", "in_comment",
-    "in_test_file", "fix_tier", "recommended_target", "standard_ref", "severity",
+    "in_test_file", "likely_noise", "fix_tier", "recommended_target", "standard_ref", "severity",
     "vulnerability_score", "quantum_threat", "rank_score",
 }
 FINDING_FIELDS = {

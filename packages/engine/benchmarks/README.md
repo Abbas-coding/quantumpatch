@@ -14,8 +14,9 @@ python packages/engine/benchmarks/run.py --update-results    # rewrite RESULTS.m
 - **Recall:** of the real uses listed in the labels, the share the scanner found. Low recall = weak
   crypto that slips through.
 - **Recall@15:** the same, counting only the top 15 hits, which is all the AI analyst is shown.
-- **Noise flagged:** the share of noise hits the scanner already marks as likely noise (comment, test
-  file, mention-only), which the AI analyst uses to dismiss them.
+- **Shown, Precision shown, Recall shown:** the same, counting only hits not marked `likely_noise`
+  (comment, test file, mention-only), which is what users see by default. If "Recall shown" drops
+  below "Recall", a real use is being hidden as noise.
 
 ## When the scanner changes
 
