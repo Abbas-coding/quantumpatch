@@ -25,6 +25,13 @@ from app.db.auth_sessions import (
     revoke_user_sessions,
     set_session_org,
 )
+from app.db.auth_tokens import (
+    PASSWORD_RESET,
+    VERIFY_EMAIL,
+    consume_auth_token,
+    create_auth_token,
+    peek_auth_token,
+)
 from app.db.events import (
     emit_event,
     list_trace_events,
@@ -34,6 +41,15 @@ from app.db.events import (
     unsubscribe,
 )
 from app.db.findings import get_finding, list_findings, save_findings, update_finding
+from app.db.invites import (
+    InviteRecord,
+    accept_invite,
+    accept_invite_as_new_user,
+    create_invite,
+    get_pending_invite,
+    list_pending_invites,
+    revoke_invite,
+)
 from app.db.jobs import (
     ClaimedJob,
     claim_job,
@@ -84,9 +100,11 @@ from app.db.tls import (
     upsert_tls_endpoint,
 )
 from app.db.users import (
+    MemberRecord,
     MembershipRecord,
     UserRecord,
     add_membership,
+    change_membership,
     count_users,
     create_first_admin,
     create_user,
@@ -94,6 +112,7 @@ from app.db.users import (
     get_membership,
     get_user,
     get_user_by_email,
+    list_members,
     list_memberships,
     mark_email_verified,
     record_login,
@@ -106,6 +125,21 @@ from app.db.vcs import (
 )
 
 __all__ = [
+    "PASSWORD_RESET",
+    "VERIFY_EMAIL",
+    "InviteRecord",
+    "MemberRecord",
+    "accept_invite",
+    "accept_invite_as_new_user",
+    "change_membership",
+    "consume_auth_token",
+    "create_auth_token",
+    "peek_auth_token",
+    "create_invite",
+    "get_pending_invite",
+    "list_members",
+    "list_pending_invites",
+    "revoke_invite",
     "SessionRecord",
     "count_recent_events",
     "count_recent_failures",

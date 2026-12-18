@@ -238,3 +238,62 @@ async def list_memberships(user_id: str) -> list[MembershipRecord]:
             )
         ).all()
     return [MembershipRecord(org_id=o.id, org_name=o.name, org_slug=o.slug, role=m.role) for m, o in rows]
+
+
+# --------------------------------------------------------------------------- members of an organization
+
+
+@dataclass(frozen=True)
+class MemberRecord:
+    user_id: str
+    email: str
+    name: str
+    role: str
+    is_active: bool
+    avatar_url: str | None
+    joined_at: str
+
+
+async def list_members(org_id: str) -> list[MemberRecord]:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        rows = (
+            await session.execute(
+                select(Membership, User)
+                .join(User, User.id == Membership.user_id)
+                .where(Membership.org_id == org_id)
+                .order_by(User.email)
+            )
+        ).all()
+    return [MemberRecord(user_id=u.id, email=u.email, name=u.name, role=m.role, is_active=bool(u.is_active),
+                         avatar_url=u.avatar_url, joined_at=m.created_at) for m, u in rows]
+
+
+# Serialises role changes within one process (SQLite); Postgres also row-locks the org's memberships.
+_membership_lock = asyncio.Lock()
+
+
+async def change_membership(org_id: str, user_id: str, new_role: str | None) -> str:
+    """Set a member's role, or remove them (new_role=None).
+
+    Returns "ok", "not_found", or "last_owner" (refused: the organization would have no owner).
+    The owner check and the change happen in one transaction with the org's memberships locked,
+    so two owners demoting each other at the same moment cannot leave it ownerless.
+    """
+    _, maker = _get_sessionmaker()
+    async with _membership_lock, maker() as session:
+        members = (
+            await session.execute(select(Membership).where(Membership.org_id == org_id).with_for_update())
+        ).scalars().all()
+        target = next((m for m in members if m.user_id == user_id), None)
+        if target is None:
+            return "not_found"
+        owners = sum(1 for m in members if m.role == "owner")
+        if target.role == "owner" and new_role != "owner" and owners <= 1:
+            return "last_owner"
+        if new_role is None:
+            await session.delete(target)
+        else:
+            target.role = new_role
+        await session.commit()
+    return "ok"

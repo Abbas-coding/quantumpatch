@@ -61,7 +61,7 @@ async def _login(c: httpx.AsyncClient, email: str, password: str = PASSWORD) -> 
 async def test_first_run_setup_creates_the_instance_admin_once(client) -> None:
     status_before = (await client.get("/api/auth/setup-status")).json()
     assert status_before == {"needs_setup": True, "signup_mode": "invite_only",
-                             "providers": {"password": True, "github": False}}
+                             "providers": {"password": True, "github": False}, "email_enabled": False}
 
     r = await client.post("/api/auth/setup", json=ADMIN)
     assert r.status_code == 201, r.text
