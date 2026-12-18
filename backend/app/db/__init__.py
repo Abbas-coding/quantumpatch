@@ -13,6 +13,17 @@ from app.db.api_keys import (
     list_api_keys,
     revoke_api_key,
 )
+from app.db.auth_sessions import (
+    SessionRecord,
+    count_recent_failures,
+    create_session,
+    get_session_by_token,
+    list_user_sessions,
+    record_auth_event,
+    revoke_session,
+    revoke_user_sessions,
+    set_session_org,
+)
 from app.db.events import (
     emit_event,
     list_trace_events,
@@ -71,6 +82,20 @@ from app.db.tls import (
     save_tls_probe,
     upsert_tls_endpoint,
 )
+from app.db.users import (
+    MembershipRecord,
+    UserRecord,
+    add_membership,
+    count_users,
+    create_user,
+    get_membership,
+    get_user,
+    get_user_by_email,
+    list_memberships,
+    mark_email_verified,
+    record_login,
+    update_user,
+)
 from app.db.vcs import (
     get_installation_by_github_id,
     list_vcs_installations,
@@ -78,6 +103,27 @@ from app.db.vcs import (
 )
 
 __all__ = [
+    "SessionRecord",
+    "count_recent_failures",
+    "create_session",
+    "get_session_by_token",
+    "list_user_sessions",
+    "record_auth_event",
+    "revoke_session",
+    "revoke_user_sessions",
+    "set_session_org",
+    "MembershipRecord",
+    "UserRecord",
+    "add_membership",
+    "count_users",
+    "create_user",
+    "get_membership",
+    "get_user",
+    "get_user_by_email",
+    "list_memberships",
+    "mark_email_verified",
+    "record_login",
+    "update_user",
     "ClaimedJob",
     "claim_job",
     "complete_job",

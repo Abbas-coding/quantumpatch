@@ -35,6 +35,17 @@ def _sqlite_additive_migrations(sync_conn) -> None:  # noqa: ANN001
             "org_id": "TEXT",
             "endpoint_id": "TEXT",
         },
+        "users": {
+            "password_hash": "TEXT",
+            "email_verified_at": "DATETIME",
+            "is_active": "BOOLEAN NOT NULL DEFAULT 1",
+            "is_instance_admin": "BOOLEAN NOT NULL DEFAULT 0",
+            "last_login_at": "DATETIME",
+        },
+        "api_keys": {
+            "created_by_user_id": "VARCHAR(64) REFERENCES users(id) ON DELETE SET NULL",
+            "expires_at": "DATETIME",
+        },
     }
     for table, cols_to_add in migrations.items():
         rows = sync_conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
