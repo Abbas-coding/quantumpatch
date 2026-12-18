@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
+from quantumpatch_engine.cbom import generate_cbom
+from quantumpatch_engine.scoring import compute_readiness_score
 
 from app import db
 from app.api.errors import api_error
-from app.auth import AuthContext, get_auth_context, require_role
+from app.auth import AuthContext, require_permission
 from app.models import compute_finding_fingerprint
-from quantumpatch_engine.cbom import generate_cbom
-from quantumpatch_engine.scoring import compute_readiness_score
 
 router = APIRouter()
 
@@ -31,7 +31,7 @@ class CreateSuppressionRequest(BaseModel):
 @router.get("/api/suppressions")
 async def get_org_suppressions(
     repo_id: str | None = Query(default=None),
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> list[dict[str, object]]:
     """List false-positive / risk-acceptance suppressions for the organization."""
     return await db.list_suppressions(ctx.org_id, repo_id=repo_id)
@@ -40,7 +40,7 @@ async def get_org_suppressions(
 @router.post("/api/suppressions", status_code=status.HTTP_201_CREATED)
 async def create_org_suppression(
     body: CreateSuppressionRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> dict[str, object]:
     """Create a finding suppression / risk-acceptance record and optionally rescore an active scan."""
     fp = body.fingerprint or compute_finding_fingerprint(body.file_path, body.algorithm, body.line_start)
@@ -97,7 +97,7 @@ async def create_org_suppression(
 @router.delete("/api/suppressions/{suppression_id}")
 async def remove_org_suppression(
     suppression_id: str,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> dict[str, object]:
     """Delete a suppression record."""
     deleted = await db.delete_suppression(ctx.org_id, suppression_id)

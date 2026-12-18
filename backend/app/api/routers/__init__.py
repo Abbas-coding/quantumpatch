@@ -1,8 +1,13 @@
 """API route modules, one per resource area. Registered in `app.main`."""
 
 from app.api.routers import (
+    account,
+    auth,
+    github_auth,
     health,
+    members,
     orgs,
+    password,
     remediation,
     repos,
     scan_events,
@@ -17,6 +22,11 @@ from app.api.routers import (
 # before `/api/scans/{scan_id}` within the same router.
 ALL_ROUTERS = [
     health.router,
+    auth.router,
+    github_auth.router,
+    password.router,
+    account.router,
+    members.router,
     scans.router,
     scan_events.router,
     remediation.router,

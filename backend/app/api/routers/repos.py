@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
+from quantumpatch_engine.scanner import validate_github_repo_url
 
 from app import db
 from app.api.errors import api_error
-from app.auth import AuthContext, get_auth_context, require_role
+from app.auth import AuthContext, require_permission
 from app.quotas import check_repo_quota, get_plan_limits
-from quantumpatch_engine.scanner import validate_github_repo_url
 
 router = APIRouter()
 
@@ -24,7 +24,7 @@ class OnboardRepoRequest(BaseModel):
 
 
 @router.get("/api/repos")
-async def get_org_repos(ctx: AuthContext = Depends(get_auth_context)) -> list[dict[str, object]]:
+async def get_org_repos(ctx: AuthContext = Depends(require_permission("org:read"))) -> list[dict[str, object]]:
     """List onboarded repositories for the active organization."""
     return await db.list_repositories(ctx.org_id)
 
@@ -32,7 +32,7 @@ async def get_org_repos(ctx: AuthContext = Depends(get_auth_context)) -> list[di
 @router.post("/api/repos", status_code=status.HTTP_201_CREATED)
 async def onboard_org_repo(
     body: OnboardRepoRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("repos:manage")),
 ) -> dict[str, object]:
     """Onboard a GitHub repository into the active workspace after validating plan quotas."""
     try:
@@ -57,7 +57,7 @@ async def onboard_org_repo(
 @router.delete("/api/repos/{repo_id}")
 async def remove_org_repo(
     repo_id: str,
-    ctx: AuthContext = Depends(require_role("owner", "admin")),
+    ctx: AuthContext = Depends(require_permission("repos:manage")),
 ) -> dict[str, object]:
     """Remove an onboarded repository from the organization portfolio."""
     deleted = await db.delete_repository(ctx.org_id, repo_id)
@@ -67,7 +67,7 @@ async def remove_org_repo(
 
 
 @router.get("/api/portfolio")
-async def get_org_portfolio(ctx: AuthContext = Depends(get_auth_context)) -> dict[str, object]:
+async def get_org_portfolio(ctx: AuthContext = Depends(require_permission("org:read"))) -> dict[str, object]:
     """Return aggregate PQC readiness portfolio metrics, wave counts, trends, and leaderboard."""
     summary = await db.get_portfolio_summary(ctx.org_id)
     org = summary.get("organization") or {}

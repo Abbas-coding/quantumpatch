@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app import db
 from app.api.deps import get_scan_or_404
-from app.auth import AuthContext, get_auth_context
+from app.auth import AuthContext, require_permission
 from app.schemas import ScanStatus, TraceEvent, TraceEventType
 
 router = APIRouter()
@@ -28,7 +28,7 @@ def _format_sse(event: TraceEvent) -> str:
 async def stream_scan_events(
     scan_id: str,
     request: Request,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> StreamingResponse:
     """Emit-and-Persist SSE stream: replays SQLite trace_events first, then streams live updates."""
     await get_scan_or_404(scan_id, ctx)
@@ -111,7 +111,7 @@ async def poll_scan_events(
     scan_id: str,
     response: Response,
     after_id: int = Query(0),
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> list[TraceEvent]:
     """Polled fallback for the SSE stream: persisted trace events with id > after_id, oldest first."""
     await get_scan_or_404(scan_id, ctx)

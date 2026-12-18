@@ -5,11 +5,13 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Query, status
+from quantumpatch_engine.scanner import validate_github_repo_url
+from quantumpatch_engine.scoring import compute_readiness_score, rescore_findings
 
 from app import db
 from app.api.deps import get_scan_or_404
 from app.api.errors import api_error
-from app.auth import AuthContext, get_auth_context, require_role
+from app.auth import AuthContext, require_permission
 from app.quotas import check_llm_budget
 from app.rate_limit import limit_requests
 from app.schemas import (
@@ -21,8 +23,6 @@ from app.schemas import (
     ScanSummary,
 )
 from app.services.jobs import dispatch_scan
-from quantumpatch_engine.scanner import validate_github_repo_url
-from quantumpatch_engine.scoring import compute_readiness_score, rescore_findings
 
 router = APIRouter()
 
@@ -35,7 +35,7 @@ router = APIRouter()
 )
 async def create_scan(
     body: ScanCreateRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> ScanCreateResponse:
     """Launch Graph 1 (Scan & Plan) asynchronously and return 202 {scan_id, status}."""
     try:
@@ -63,7 +63,7 @@ async def create_scan(
 
 
 @router.get("/api/scans", response_model=list[ScanSummary])
-async def get_scans(ctx: AuthContext = Depends(get_auth_context)) -> list[ScanSummary]:
+async def get_scans(ctx: AuthContext = Depends(require_permission("org:read"))) -> list[ScanSummary]:
     """Return scan history ordered newest-first for launcher & instant SQLite replay."""
     return await db.list_scans(limit=50, org_id=ctx.org_id)
 
@@ -73,7 +73,7 @@ async def get_scans(ctx: AuthContext = Depends(get_auth_context)) -> list[ScanSu
 async def compare_scans(
     a: str = Query(..., description="First scan_id"),
     b: str = Query(..., description="Second scan_id"),
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> dict[str, object]:
     """Compare two scans side-by-side (readiness scores, finding deltas, FP %, cost, latency)."""
     scan_a = await get_scan_or_404(a, ctx)
@@ -109,7 +109,7 @@ async def compare_scans(
 
 
 @router.get("/api/scans/{scan_id}", response_model=ScanDetail)
-async def get_scan(scan_id: str, ctx: AuthContext = Depends(get_auth_context)) -> ScanDetail:
+async def get_scan(scan_id: str, ctx: AuthContext = Depends(require_permission("org:read"))) -> ScanDetail:
     """Return full scan details, readiness scores, measured metrics, waves 1-3, and findings."""
     return await get_scan_or_404(scan_id, ctx)
 
@@ -118,7 +118,7 @@ async def get_scan(scan_id: str, ctx: AuthContext = Depends(get_auth_context)) -
 async def update_scan_profile(
     scan_id: str,
     body: ProfileUpdateRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> ScanDetail:
     """Live rescore findings & readiness score when switching NIST/CNSA/EU or shelf-life slider."""
     scan = await get_scan_or_404(scan_id, ctx)

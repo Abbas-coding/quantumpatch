@@ -7,22 +7,22 @@ import asyncio
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-
-from app import db
-from app.api.deps import get_scan_or_404
-from app.auth import AuthContext, get_auth_context
-from app.rate_limit import limit_requests
-from app.schemas import CBOMResponse, CIConfigResponse
 from quantumpatch_engine.cbom import generate_cbom
 from quantumpatch_engine.llm import CostTelemetry, LLMRouter
 from quantumpatch_engine.report import build_executive_report
 from quantumpatch_engine.scanner import audit_repo_dependencies
 
+from app import db
+from app.api.deps import get_scan_or_404
+from app.auth import AuthContext, require_permission
+from app.rate_limit import limit_requests
+from app.schemas import CBOMResponse, CIConfigResponse
+
 router = APIRouter()
 
 
 @router.get("/api/scans/{scan_id}/cbom", response_model=CBOMResponse)
-async def get_scan_cbom(scan_id: str, ctx: AuthContext = Depends(get_auth_context)) -> CBOMResponse:
+async def get_scan_cbom(scan_id: str, ctx: AuthContext = Depends(require_permission("org:read"))) -> CBOMResponse:
     """Return CycloneDX 1.6 CBOM JSON (with nistQuantumSecurityLevel)."""
     scan = await get_scan_or_404(scan_id, ctx)
     cbom = scan.cbom_json
@@ -33,7 +33,7 @@ async def get_scan_cbom(scan_id: str, ctx: AuthContext = Depends(get_auth_contex
 
 
 @router.get("/api/scans/{scan_id}/dependencies")
-async def get_scan_dependencies(scan_id: str, ctx: AuthContext = Depends(get_auth_context)) -> dict[str, object]:
+async def get_scan_dependencies(scan_id: str, ctx: AuthContext = Depends(require_permission("org:read"))) -> dict[str, object]:
     """Audit cryptographic manifests & lockfiles inside the scanned repo for PQC readiness."""
     scan = await get_scan_or_404(scan_id, ctx)
     return await asyncio.to_thread(audit_repo_dependencies, scan_id, scan.repo_local_path)
@@ -43,7 +43,7 @@ async def get_scan_dependencies(scan_id: str, ctx: AuthContext = Depends(get_aut
 async def get_scan_report(
     scan_id: str,
     format: str = Query(default="json", pattern="^(json|markdown)$"),
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> object:
     """Export Executive PQC Readiness & Mosca HNDL Report (JSON or downloadable Markdown)."""
     scan = await get_scan_or_404(scan_id, ctx)
@@ -69,7 +69,7 @@ class AskScanRequest(BaseModel):
 async def ask_scan_assistant(
     scan_id: str,
     body: AskScanRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> dict[str, object]:
     """Answer PQC readiness, HNDL, or migration priority questions grounded in the scan data."""
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -134,7 +134,7 @@ async def ask_scan_assistant(
 
 
 @router.get("/api/scans/{scan_id}/ci-config", response_model=CIConfigResponse)
-async def get_ci_config(scan_id: str, ctx: AuthContext = Depends(get_auth_context)) -> CIConfigResponse:
+async def get_ci_config(scan_id: str, ctx: AuthContext = Depends(require_permission("org:read"))) -> CIConfigResponse:
     """Return a ready-to-drop GitHub Actions PQC gate workflow + README readiness badge."""
     scan = await get_scan_or_404(scan_id, ctx)
 
