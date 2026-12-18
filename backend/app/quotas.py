@@ -54,7 +54,7 @@ PLAN_LIMITS: dict[str, dict[str, Any]] = {
             "Up to 50 private & public repositories",
             "$200/mo AI triage & remediation budget",
             "RBAC API keys & risk-acceptance suppressions",
-            "Dedicated Redis worker pool & TLS monitoring",
+            "Dedicated worker pool & TLS monitoring",
         ],
     },
     "enterprise": {

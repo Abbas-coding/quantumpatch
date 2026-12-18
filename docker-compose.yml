@@ -1,12 +1,41 @@
+# QuantumPatch self-hosted: the app (API + background worker) and PostgreSQL.
+#
+#   docker compose up --build                      # http://localhost:8000
+#
+# Configuration (optional): copy backend/.env.example to backend/.env for LLM keys, auth
+# and GitHub settings. Set POSTGRES_PASSWORD in a .env file next to this one to change
+# the database password (letters and digits only, since it is placed inside a URL).
+#
+# Scaling out: run jobs in separate worker containers instead of inside the app.
+#
+#   QP_MODE=api docker compose --profile workers up --build --scale worker=3
+
+x-backend: &backend
+  # One image for the app and the workers: built once, shared by both services.
+  image: quantumpatch-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  env_file:
+    - path: backend/.env
+      required: false
+  volumes:
+    # Cloned repositories, shared so a fix can run on a different container than its scan
+    - repos:/data/repos
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://quantumpatch:${POSTGRES_PASSWORD:-quantumpatch}@postgres:5432/quantumpatch
+  CLONE_ROOT: /data/repos
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: quantumpatch
-      POSTGRES_PASSWORD: quantumpatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quantumpatch}
       POSTGRES_DB: quantumpatch
-    ports:
-      - "5432:5432"
+    # Deliberately not published to the host: only the app containers can reach it.
+    # For a psql shell: docker compose exec postgres psql -U quantumpatch
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,51 +44,34 @@ services:
       timeout: 5s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  api:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
-    env_file:
-      - backend/.env
+  app:
+    <<: *backend
+    # Apply database migrations, then start the API (and, with QP_MODE=all, the worker).
+    command: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
     environment:
-      DATABASE_URL: postgresql+asyncpg://quantumpatch:quantumpatch@postgres:5432/quantumpatch
-      REDIS_URL: redis://redis:6379/0
-      EPHEMERAL_CLONES: "true"
+      <<: *backend-env
+      QP_MODE: ${QP_MODE:-all}
     ports:
       - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   worker:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    <<: *backend
+    profiles: ["workers"]
     command: python -m app.worker
-    env_file:
-      - backend/.env
     environment:
-      DATABASE_URL: postgresql+asyncpg://quantumpatch:quantumpatch@postgres:5432/quantumpatch
-      REDIS_URL: redis://redis:6379/0
-      EPHEMERAL_CLONES: "true"
+      <<: *backend-env
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      app:
+        condition: service_healthy  # migrations have been applied
 
 volumes:
   pgdata:
+  repos:
