@@ -18,6 +18,11 @@ including session cookies and live scan events, to `QP_BACKEND_URL` (default
 `http://127.0.0.1:8000`). Set this server URL before running `npm run build`
 or starting the dev server. Restart development after editing `.env.local`.
 
+This forwarding is for development. The Docker setup at the repository root puts Caddy in
+front instead: it sends `/api/*` straight to the backend and sets the visitor's real IP, which
+the backend's per-IP sign-in limits rely on. Don't expose `next start` with this forwarding
+directly to the internet: it passes a client-sent `X-Forwarded-For` through unchanged.
+
 Set the backend's `QP_PUBLIC_URL` to the browser-facing origin, such as
 `http://localhost:3000`. For local HTTP development only, set `QP_COOKIE_SECURE=false`
 in the backend. Keep secure cookies enabled on HTTPS deployments.
@@ -28,7 +33,7 @@ Production builds always use the live API.
 Other commands:
 
 ```bash
-node --test tests/*.test.mjs  # authentication and transport tests (Node 24+)
+npm test            # authentication and transport tests (Node 24+)
 npx tsc --noEmit    # typecheck
 npm run lint        # ESLint
 npm run build       # production build

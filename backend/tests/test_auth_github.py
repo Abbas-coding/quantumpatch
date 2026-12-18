@@ -413,3 +413,17 @@ async def test_github_invite_for_linked_account(instance, monkeypatch, case) -> 
             assert "qp_session" not in c.cookies
             if case == "mismatch":
                 assert await db.get_pending_invite(token) is not None
+
+
+async def test_a_preferred_org_is_only_used_if_the_user_is_a_member(instance) -> None:
+    """start_session's preferred org (used after accepting an invite) can't pick an org you're not in."""
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    from app.api.auth_common import start_session
+
+    member = await sign_in_new_user("member@example.com", db.DEFAULT_ORG_ID)
+    elsewhere = await db.create_org(name="Elsewhere", slug="elsewhere")
+    request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "client": ("127.0.0.1", 1)})
+    body = await start_session(request, Response(), member.user, preferred_org_id=elsewhere["id"])
+    assert body["active_org_id"] == db.DEFAULT_ORG_ID

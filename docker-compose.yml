@@ -1,6 +1,13 @@
-# QuantumPatch self-hosted: the app (API + background worker) and PostgreSQL.
+# QuantumPatch self-hosted: Caddy (the front door), the web app, the API (+ background worker)
+# and PostgreSQL.
 #
-#   docker compose up --build                      # http://localhost:8000
+#   docker compose up --build                      # http://localhost
+#
+# Only Caddy is published. It sends /api/* to the API and everything else to the web app, so the
+# browser, the CLI and the MCP server all use one address (API: http://localhost/api/...).
+# On a server with a domain, set QP_SITE_ADDRESS=qp.example.com and QP_PUBLIC_URL=https://qp.example.com
+# in .env: Caddy then gets an HTTPS certificate automatically. Changing the published port (e.g.
+# QP_HTTP_PORT=8080) also needs QP_PUBLIC_URL=http://localhost:8080.
 #
 # Required: create a .env file next to this one containing a secret key:
 #
@@ -31,6 +38,8 @@ x-backend-env: &backend-env
   CLONE_ROOT: /data/repos
   # Always off here, even if backend/.env (copied from .env.example) says otherwise
   QP_DEV_MODE: "false"
+  # The address people use (sign-in links, emails, allowed request origin). Must match Caddy's.
+  QP_PUBLIC_URL: ${QP_PUBLIC_URL:-http://localhost}
   QP_SECRET_KEY: "${QP_SECRET_KEY:?Set QP_SECRET_KEY in a .env file next to docker-compose.yml (generate one with: openssl rand -hex 32)}"
 
 services:
@@ -53,12 +62,13 @@ services:
   app:
     <<: *backend
     # Apply database migrations, then start the API (and, with QP_MODE=all, the worker).
-    command: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    # --forwarded-allow-ips '*': take the client IP from Caddy's X-Forwarded-For. Safe only because
+    # port 8000 is NOT published: Caddy (and the web app) are the only things that can reach it.
+    command: sh -c "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'"
     environment:
       <<: *backend-env
       QP_MODE: ${QP_MODE:-all}
-    ports:
-      - "8000:8000"
+    # Deliberately not published: reach the API through Caddy at http://localhost/api/...
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,6 +88,35 @@ services:
       app:
         condition: service_healthy  # migrations have been applied
 
+  frontend:
+    image: quantumpatch-frontend:local
+    build:
+      context: frontend
+      args:
+        QP_BACKEND_URL: http://app:8000
+        NEXT_PUBLIC_SITE_URL: ${QP_PUBLIC_URL:-http://localhost}
+    # Not published: Caddy serves it.
+    depends_on:
+      app:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "${QP_HTTP_PORT:-80}:80"
+      - "${QP_HTTPS_PORT:-443}:443"
+    environment:
+      QP_SITE_ADDRESS: ${QP_SITE_ADDRESS:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # HTTPS certificates
+      - caddy_config:/config
+    depends_on:
+      - app
+      - frontend
+
 volumes:
   pgdata:
   repos:
+  caddy_data:
+  caddy_config:
