@@ -20,7 +20,13 @@ findings:
     algorithm: RSA-Signature
     verdict: real
     found_by: review
-    why: the HTTPS certificate is RSA-1024 signed with SHA-1 (sha1WithRSAEncryption); certificate contents aren't parsed
+    why: the HTTPS certificate is RSA-1024 signed with SHA-1 (sha1WithRSAEncryption); certificates weren't parsed until the key parser
+
+  - file: artifacts/cert/server.crt
+    line: 1
+    algorithm: SHA-1
+    verdict: real
+    why: the same certificate is signed with SHA-1, which is collision-prone (forged certificates)
 
   # Not counted: Math.random for demo stock/fund numbers and dates (not secrets); bcrypt (fine);
   # aes256 in config/env/all.js is only used by the commented-out code above.

@@ -44,14 +44,14 @@ findings:
     algorithm: Weak-PRNG
     verdict: real
     found_by: review
-    why: generate_api_key() builds API keys with random.choices; the rule only fires when the result is assigned to a variable named like token/key
+    why: generate_api_key() builds API keys with random.choices; returned from a function named like a secret (caught since the py.random_secret return rule)
 
   - file: dockerized_labs/auth_failure_lab/app.py
     line: 213
     algorithm: Weak-KDF
     verdict: real
     found_by: review
-    why: passwords stored as unsalted SHA-256 (a fast hash, not a password KDF); no rule covers fast hashes used on passwords
+    why: passwords stored as unsalted SHA-256 (a fast hash, not a password KDF); caught since py.fast_hash_password
 
   # Not counted: random.choices for ticket codes in introduction/views.py:241 and
   # insecure_design_lab/app.py:34 (identifiers, not secrets). Code in templates/*.html is lesson text.

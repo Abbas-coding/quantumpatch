@@ -88,13 +88,15 @@ class RegexRule:
     confidence: float = 0.8
     unless: re.Pattern[str] | None = None   # skip the line if this also matches it
     check: Callable[[str, re.Match[str], str], bool] | None = None  # (line, match, language) -> keep?
+    requires: tuple[str, ...] = ()          # fast prefilter: skip files containing none of these strings
 
 
 def _r(rule_id: str, algorithm: str, pattern: str, languages: set[str] | None = None,
        confidence: float = 0.8, flags: int = re.IGNORECASE, unless: str | None = None,
-       check: Callable[[str, re.Match[str], str], bool] | None = None) -> RegexRule:
+       check: Callable[[str, re.Match[str], str], bool] | None = None,
+       requires: tuple[str, ...] = ()) -> RegexRule:
     return RegexRule(rule_id, algorithm, re.compile(pattern, flags), frozenset(languages or ()), confidence,
-                     re.compile(unless, re.IGNORECASE) if unless else None, check)
+                     re.compile(unless, re.IGNORECASE) if unless else None, check, requires)
 
 
 # ---------------------------------------------------------------- PBKDF2 iteration count
@@ -165,6 +167,9 @@ CODE = {"python", "javascript", "typescript", "java", "go", "csharp", "php", "ru
 JS = {"javascript", "typescript"}
 CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini", "env", "dockerfile"}
 
+# The COSE patterns have no literal prefix, so they're slow on big files: skip files without these.
+_COSE = ("COSE", "AlgorithmID", "alg:", "alg :", "alg\":", "alg\" :", "alg':", "alg' :")
+
 REGEX_RULES: list[RegexRule] = [
     # ---------------- hashes
     _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5)""", CODE, 0.9),
@@ -181,7 +186,8 @@ REGEX_RULES: list[RegexRule] = [
     _r("sym.aes_ecb", "AES-ECB", r"""(?:AES\.MODE_ECB|modes\.ECB\(|['"]aes-\d{3}-ecb['"]|Cipher\.getInstance\(\s*"AES(?:/ECB[^"]*)?"\s*\))""", CODE, 0.85),
     _r("sym.aes128", "AES-128", r"""(?:['"]aes-?128-(?:cbc|gcm|ctr|cfb|ofb)['"]|\bAES_128\b|aes128)""", CODE, 0.6),
     # ---------------- asymmetric / signatures
-    _r("asym.rsa_gen", "RSA", r"""(?:rsa\.generate_private_key|RSA\.generate\(|generateKeyPair(?:Sync)?\(\s*['"]rsa['"]|KeyPairGenerator\.getInstance\(\s*"RSA"|\brsa\.GenerateKey\b|new\s+RSACryptoServiceProvider|RSA\.importKey|PKCS1_OAEP|PKCS1_v1_5|padding\.OAEP|publicEncrypt\(|privateDecrypt\()""", CODE, 0.9),
+    _r("asym.rsa_gen", "RSA", r"""(?:rsa\.generate_private_key|RSA\.generate\(|generateKeyPair(?:Sync)?\(\s*['"]rsa['"]|KeyPairGenerator\.getInstance\(\s*"RSA"|\brsa\.GenerateKey\b|new\s+RSACryptoServiceProvider|RSA\.importKey|PKCS1_OAEP|PKCS1_v1_5|padding\.OAEP|publicEncrypt\(|privateDecrypt\()""", CODE, 0.9,
+       unless=r"COSEAlgorithm\w*\.RSASSA_PKCS1"),  # a passkey algorithm name: reported by cose.rsa
     _r("asym.rsa_sign", "RSA-Signature", r"""(?:SHA256withRSA|SHA1withRSA|\brsa\.SignPKCS1v15\b|\brsa\.SignPSS\b|padding\.PSS\(|pkcs1_15\.new|createSign\(\s*['"](?:RSA-)?SHA\d+['"])""", CODE, 0.85),
     _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA256withECDSA|\bSECP256[KR]1\b|prime256v1|\bP-256\b|elliptic\.P256\(\))""", CODE, 0.85),
     _r("asym.dsa", "DSA", r"""(?:dsa\.generate_private_key|\bDSA\.generate\(|KeyPairGenerator\.getInstance\(\s*"DSA"|generateKeyPair(?:Sync)?\(\s*['"]dsa['"]|SHA\d+withDSA)""", CODE, 0.9),
@@ -191,10 +197,22 @@ REGEX_RULES: list[RegexRule] = [
     # ---------------- JWT
     _r("jwt.rs256", "JWT-RS256", r"""['"](?:RS|PS)(?:256|384|512)['"]""", CODE | {"json", "yaml", "env", "properties"}, 0.85),
     _r("jwt.es256", "JWT-ES256", r"""['"]ES(?:256|384|512)['"]""", CODE | {"json", "yaml", "env", "properties"}, 0.85),
+    # ---------------- WebAuthn / passkeys: COSE algorithm identifiers (RFC 9053)
+    # Named constants (SimpleWebAuthn COSEALG, py_webauthn / java-webauthn COSEAlgorithmIdentifier) or the
+    # raw numbers in pubKeyCredParams / supportedAlgorithmIDs: -7/-35/-36 ECDSA, -8 EdDSA, -257.. RSA.
+    _r("cose.ecdsa", "ECDSA", r"""(?:\b(?:COSEALG|COSEAlgorithmIdentifier|COSEAlgorithm)\.(?:ES(?:256|384|512)K?|ECDSA_SHA_\d+)\b|\balg['"]?\s*:\s*-(?:7|35|36|47)\b|AlgorithmIDs?['"]?\s*[:=]\s*\[[^\]\n]*-(?:7|35|36|47)\b)""", CODE | {"json", "yaml"}, 0.85, 0,
+       requires=_COSE),
+    _r("cose.eddsa", "Ed25519", r"""(?:\b(?:COSEALG|COSEAlgorithmIdentifier|COSEAlgorithm)\.(?:EdDSA|EDDSA|Ed25519)\b|\balg['"]?\s*:\s*-(?:8|19)\b|AlgorithmIDs?['"]?\s*[:=]\s*\[[^\]\n]*-(?:8|19)\b)""", CODE | {"json", "yaml"}, 0.85, 0,
+       requires=_COSE),
+    _r("cose.rsa", "RSA-Signature", r"""(?:\b(?:COSEALG|COSEAlgorithmIdentifier|COSEAlgorithm)\.(?:RS|PS)(?:1|256|384|512)\b|\b(?:COSEAlgorithmIdentifier|COSEAlgorithm)\.RSASSA_\w+|\balg['"]?\s*:\s*-(?:257|258|259|37|38|39|65535)\b|AlgorithmIDs?['"]?\s*[:=]\s*\[[^\]\n]*-(?:257|258|259|37|38|39|65535)\b)""", CODE | {"json", "yaml"}, 0.85, 0,
+       requires=_COSE),
     # ---------------- PRNG / KDF
     _r("prng.math_random", "Weak-PRNG", r"""Math\.random\(\)\s*\.toString\(\s*36\s*\)|(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*[:=]\s*[^;\n]*Math\.random\(""", JS, 0.7),
     _r("prng.java_random", "Weak-PRNG", r"""new\s+java\.util\.Random\(|new\s+Random\(\)""", {"java"}, 0.55),
     _r("prng.py_random", "Weak-PRNG", r"""(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*=\s*[^\n]*\brandom\.(?:random|randint|choice|choices|getrandbits)\(""", {"python"}, 0.75),
+    # A fast hash (built for speed, so cheap to brute-force) applied to a password. MD5/SHA-1 already
+    # have their own rules; Python is handled by the AST (py.fast_hash_password).
+    _r("kdf.fast_hash_password", "Weak-KDF", r"""(?:createHash\(\s*['"]sha-?(?:224|256|384|512|3-\d+)['"]\s*\)\s*\.update\(\s*[\w.]*(?:passw|passphrase|pwd)|\bsha(?:256|512)\.Sum(?:224|256|384|512)?\(\s*\[\]byte\(\s*[\w.]*(?:passw|passphrase|pwd)|DigestUtils\.sha(?:256|384|512)Hex\(\s*[\w.]*(?:passw|passphrase|pwd)|CryptoJS\.SHA(?:256|384|512|3)\(\s*[\w.]*(?:passw|passphrase|pwd))""", CODE, 0.75),
     _r("kdf.low_iter", "Weak-KDF", r"""(?:\bpbkdf2\w*|\bpbkdf2\.Key|\bPBEKeySpec)\s*\(""", CODE, 0.6,
        check=_weak_kdf),
     # ---------------- key material
@@ -255,4 +273,10 @@ PY_ATTRS = {"PROTOCOL_TLSv1": "TLS-Legacy", "PROTOCOL_TLSv1_1": "TLS-Legacy", "P
 PY_WEAK_HASHERS = {"MD5PasswordHasher": "MD5", "UnsaltedMD5PasswordHasher": "MD5",
                    "SHA1PasswordHasher": "SHA-1", "UnsaltedSHA1PasswordHasher": "SHA-1"}
 PY_RANDOM_FUNCS = {"random", "randint", "choice", "choices", "getrandbits", "randrange", "sample"}
+# Fast hashes: fine for checksums, too fast for passwords (MD5/SHA-1 are reported as weak hashes anyway).
+PY_FAST_HASHES = {"sha224", "sha256", "sha384", "sha512", "sha3_224", "sha3_256", "sha3_384", "sha3_512",
+                  "blake2b", "blake2s"}
+PASSWORD_NAME = re.compile(r"(passw|passphrase|\bpwd\b|^pwd|pwd$)", re.IGNORECASE)
+# ...but not values derived from a password flow that are fine to hash fast (random reset tokens, links).
+NOT_PASSWORD_NAME = re.compile(r"(reset|token|url|link|hash|salt)", re.IGNORECASE)
 SENSITIVE_NAME = re.compile(r"(token|secret|passw|salt|nonce|otp|session|api_?key|csrf|reset|key)", re.I)

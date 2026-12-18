@@ -45,7 +45,7 @@ FINDING_FIELDS = {
     "is_false_positive", "ai_reasoning", "data_context", "base_urgency_score", "urgency_score",
     "exposure_score", "risk_score", "migration_wave", "patch_diff", "verification_json",
 }
-DETECTORS = {"ast", "regex", "mention"}
+DETECTORS = {"ast", "key", "regex", "mention"}
 
 
 def test_every_contract_name_is_public_and_importable() -> None:
