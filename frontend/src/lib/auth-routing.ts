@@ -1,8 +1,18 @@
 import type { Session, SetupStatus } from "./auth";
 
+export const personalSettings = [
+  { href: "/settings/account", label: "Account" },
+  { href: "/settings/security", label: "Security" },
+  { href: "/settings/sessions", label: "Sessions" },
+] as const;
+
+export function isPersonalSettings(path: string) {
+  return personalSettings.some(({ href }) => href === path);
+}
+
 /** Only return to known app routes. Never forward fragments containing invite/reset tokens. */
 export function safeNext(value: string | null): string {
-  if (value === "/settings/account" || value === "/verify-email") return value;
+  if (value && (isPersonalSettings(value) || value === "/verify-email")) return value;
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\s#]/.test(value)) return "/app";
   const url = new URL(value, "https://local.invalid");
   if (url.origin !== "https://local.invalid") return "/app";

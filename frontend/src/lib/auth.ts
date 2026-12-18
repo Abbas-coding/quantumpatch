@@ -128,3 +128,51 @@ export async function startGitHub(intent: GitHubIntent) {
   }
   return url.href;
 }
+
+export interface BrowserSession {
+  id: string;
+  current: boolean;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  ip_address: string | null;
+  user_agent: string | null;
+}
+
+export function listSessions(signal?: AbortSignal) {
+  return request<BrowserSession[]>("/api/account/sessions", { signal });
+}
+
+export function revokeSession(id: string) {
+  return request<{ id: string; current: boolean }>(
+    `/api/account/sessions/${encodeURIComponent(id)}`, { method: "DELETE" },
+  );
+}
+
+export function logoutAll() {
+  return request<{ ok: boolean; revoked: number }>("/api/auth/logout-all", { method: "POST" });
+}
+
+export function changePassword(form: FormData) {
+  return request<{ ok: boolean; other_sessions_revoked: number }>("/api/auth/password/change", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: form.get("current_password") ?? "",
+      new_password: form.get("new_password"),
+    }),
+  });
+}
+
+export function disconnectGitHub() {
+  return request<{ ok: boolean }>("/api/account/identities/github", { method: "DELETE" });
+}
+
+export async function switchOrganization(orgId: string) {
+  const result = await request<{ active_org: Membership }>("/api/orgs/switch", {
+    method: "POST",
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (result.active_org.id !== orgId) {
+    throw new ApiError("Couldn’t confirm the active organization.", "ORG_SWITCH_FAILED", 0);
+  }
+}

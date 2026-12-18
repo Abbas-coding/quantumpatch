@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/hooks/use-session";
 import { resendVerification, resetPassword, verifyEmail } from "@/lib/auth";
 import { useEmailToken } from "@/hooks/use-email-token";
+import { notifySessionChange } from "@/lib/session-events";
 import { ApiError } from "@/lib/http";
 import { AuthScreen, PasswordField, link } from "./AuthFields";
 import { RecoveryForm, RecoveryLink } from "./RecoveryForm";
@@ -57,6 +58,7 @@ export function EmailLink({ purpose }: { purpose: "reset" | "verify" }) {
     setToken(null);
     setDone(true);
     // Reset revokes all sessions for the account. Verification changes /me.
+    notifySessionChange();
     void client.resetQueries({ queryKey: ["auth", "session"] });
   }
 

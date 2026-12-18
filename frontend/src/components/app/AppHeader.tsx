@@ -7,7 +7,8 @@ import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown, History, LayoutGrid, Loader2, Radio } from "lucide-react";
 import { api, USE_MOCK } from "@/lib/api";
-import { CurrentSession, SignOutButton } from "@/components/auth/SessionGate";
+import { UserMenu } from "./UserMenu";
+import { CurrentSession } from "@/components/auth/SessionGate";
 import { fmtRelative, repoSlug, scoreColor, STATUS_LABEL } from "@/lib/format";
 import type { ScanStatus } from "@/types";
 
@@ -62,18 +63,24 @@ export function AppHeader({
   const session = useContext(CurrentSession);
   const router = useRouter();
   const pathname = usePathname();
-  const history = useQuery({ queryKey: ["scans"], queryFn: api.listScans, refetchInterval: 8000 });
+  const showHistory = !session || Boolean(session.active_org);
+  const history = useQuery({
+    queryKey: ["scans"],
+    queryFn: api.listScans,
+    refetchInterval: 8000,
+    enabled: showHistory,
+  });
 
   return (
     <header className="sticky top-0 z-30 border-b border-abyss-3 bg-abyss/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-3 px-4 sm:gap-5 sm:px-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+        <Link href="/" aria-label="QuantumPatch home" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
           <LogoMark />
-          <span className="hidden sm:inline">QuantumPatch</span>
+          <span className="hidden md:inline">QuantumPatch</span>
         </Link>
 
         {repoUrl && (
-          <div className="flex min-w-0 items-center gap-2.5 border-l border-abyss-3 pl-3 sm:pl-5">
+          <div className="hidden min-w-0 items-center gap-2.5 md:flex border-l border-abyss-3 pl-3 sm:pl-5">
             {status && <StatusDot status={status} />}
             <span className="truncate font-mono text-sm text-vellum/90">{repoSlug(repoUrl)}</span>
             {status && (
@@ -86,7 +93,7 @@ export function AppHeader({
 
         <div className="ml-auto flex items-center gap-2">
           <span
-            className={`hidden rounded-full border px-2.5 py-0.5 font-mono text-[11px] sm:inline ${
+            className={`hidden rounded-full border px-2.5 py-0.5 font-mono text-[11px] xl:inline ${
               USE_MOCK ? "border-brass/40 text-brass" : "border-seaglass/40 text-seaglass"
             }`}
             title={USE_MOCK ? "Running on mock data" : "Connected to live engine"}
@@ -95,6 +102,7 @@ export function AppHeader({
           </span>
 
           <Link
+            aria-label="Portfolio"
             href="/app"
             className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm outline-none transition-colors focus-visible:border-lattice ${
               pathname === "/app"
@@ -107,6 +115,7 @@ export function AppHeader({
           </Link>
 
           <Link
+            aria-label="TLS Probe"
             href="/tls"
             className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm outline-none transition-colors focus-visible:border-lattice ${
               pathname === "/tls"
@@ -118,8 +127,8 @@ export function AppHeader({
             <span className="hidden sm:inline">TLS Probe</span>
           </Link>
 
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger className="flex items-center gap-1.5 rounded-md border border-abyss-3 px-2.5 py-1.5 text-sm text-vellum/90 outline-none hover:border-lattice/50 focus-visible:border-lattice">
+          {showHistory && <DropdownMenu.Root>
+            <DropdownMenu.Trigger aria-label="Scan history" className="flex items-center gap-1.5 rounded-md border border-abyss-3 px-2.5 py-1.5 text-sm text-vellum/90 outline-none hover:border-lattice/50 focus-visible:border-lattice">
               <History className="size-4 text-mist" />
               <span className="hidden sm:inline">History</span>
               <ChevronDown className="size-3.5 text-mist" />
@@ -181,9 +190,8 @@ export function AppHeader({
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-          {session?.user && <Link href="/settings/account" className="text-sm text-lattice hover:underline">Account</Link>}
-          <div className="hidden sm:block"><SignOutButton /></div>
+          </DropdownMenu.Root>}
+          <UserMenu />
         </div>
       </div>
     </header>

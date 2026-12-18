@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useContext, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +37,7 @@ import type {
   PortfolioTrendPoint,
   WorkspaceRole,
 } from "@/types";
+import { SessionControls } from "@/components/auth/SessionGate";
 import { AppHeader } from "./AppHeader";
 
 type TabId = "repos" | "suppressions" | "tls";
@@ -137,6 +138,7 @@ function ReadinessTrendChart({
 export function PortfolioView() {
   const router = useRouter();
   const qc = useQueryClient();
+  const controls = useContext(SessionControls);
 
   const [tab, setTab] = useState<TabId>("repos");
   const [repoModalOpen, setRepoModalOpen] = useState(false);
@@ -340,6 +342,7 @@ export function PortfolioView() {
       }),
     onSuccess: (res) => {
       setProvisionedOrg(res);
+      void controls?.refresh();
       setNewOrgName("");
       setNewOrgSlug("");
       toast.success(`Provisioned organization "${res.organization.name}"`);

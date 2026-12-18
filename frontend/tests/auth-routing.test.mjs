@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { githubError, allowedEntry, authDestination, safeNext, sessionScope } from "../src/lib/auth-routing.ts";
+import { isPersonalSettings, githubError, allowedEntry, authDestination, safeNext, sessionScope } from "../src/lib/auth-routing.ts";
 
 test("first-run and sign-in redirects preserve the protected destination", () => {
   const next = "/scan/scn_123-4?tab=report&view=all";
@@ -47,4 +47,15 @@ test("account linking has a safe return path and only known callback errors are 
     assert.ok(githubError(code));
   }
   assert.equal(githubError("arbitrary input"), undefined);
+});
+
+test("only personal settings can be accessed without an active organization", () => {
+  for (const page of ["account", "security", "sessions"]) {
+    const path = "/settings/" + page;
+    assert.equal(isPersonalSettings(path), true);
+    assert.equal(safeNext(path), path);
+  }
+  for (const path of ["/app", "/settings/members", "/settings/account/extra", "/settings/api-keys"]) {
+    assert.equal(isPersonalSettings(path), false);
+  }
 });

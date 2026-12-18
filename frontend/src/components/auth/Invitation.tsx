@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useLogout, useSession, useSetupStatus } from "@/hooks/use-session";
 import { acceptInvite, authenticate, previewInvite, type InvitePreview } from "@/lib/auth";
 import { useEmailToken } from "@/hooks/use-email-token";
+import { notifySessionChange } from "@/lib/session-events";
 import { ApiError } from "@/lib/http";
 import { AuthScreen, PasswordField, field, link } from "./AuthFields";
 import { GitHubButton } from "./GitHubButton";
@@ -88,6 +89,7 @@ export function Invitation() {
         ? { name: String(form.get("name")).trim(), password: String(form.get("password")) }
         : undefined;
       if (await acceptInvite(token, account)) {
+        notifySessionChange();
         window.location.replace("/app");
       } else {
         setAccepted(true);

@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { AuthScreen, EmailField, PasswordField, SubmitButton, field, link } from "./AuthFields";
 import { authenticate } from "@/lib/auth";
 import { githubError, safeNext, type AuthEntry } from "@/lib/auth-routing";
+import { notifySessionChange } from "@/lib/session-events";
 import { ApiError } from "@/lib/http";
 import { GitHubButton } from "./GitHubButton";
 import { AuthOptions } from "./SessionGate";
@@ -50,6 +51,7 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
     try {
       await authenticate(entry, form);
       // Discard any cached pages from the previous account.
+      notifySessionChange();
       window.location.replace(next);
       return;
     } catch (err) {

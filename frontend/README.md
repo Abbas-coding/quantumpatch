@@ -28,7 +28,7 @@ Production builds always use the live API.
 Other commands:
 
 ```bash
-node --test tests/*.test.mjs  # transport and session routing tests (Node 24+)
+node --test tests/*.test.mjs  # authentication and transport tests (Node 24+)
 npx tsc --noEmit    # typecheck
 npm run lint        # ESLint
 npm run build       # production build
@@ -52,7 +52,9 @@ they need an invitation. The backend enforces permissions on every request.
 | `/reset-password` | Set a new password using the latest emailed link |
 | `/verify-email` | Confirm an email address or request another link while signed in |
 | `/invite` | Preview an invitation and join with a password, a current session or GitHub |
-| `/settings/account` | View the signed-in account and connect GitHub |
+| `/settings/account` | View account details, verify email and connect or disconnect GitHub |
+| `/settings/security` | Set a first password or change an existing password |
+| `/settings/sessions` | Review signed-in browsers, revoke one session or sign out everywhere |
 | `/scan/[id]` | Live trace, readiness report, findings, auto-fix, CBOM, PR |
 | `/tls` | Live TLS 1.3 / hybrid post-quantum key-exchange probe |
 | `/app` | Organization portfolio: repos, API keys, suppressions, TLS endpoints |
@@ -61,6 +63,17 @@ Reset and verification links carry a single-use token in the URL fragment.
 The page removes it from browser history on load. If you refresh before
 submitting, reopen the latest link in your email. A password reset signs the
 account out on every device.
+
+## Switching organizations
+
+Use the organization menu in the header to switch to another membership.
+The current scan closes and the new organization's portfolio opens. The active
+organization belongs to the browser session. Tabs sharing that session recheck
+it when notified or when they regain focus.
+
+Personal settings stay accessible without an active organization. Changing a
+password signs out other browsers. Set a password before disconnecting GitHub
+if it is your only sign-in method.
 
 ## GitHub sign-in
 

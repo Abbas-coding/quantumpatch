@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSession, getSetupStatus, logout } from "@/lib/auth";
+import { notifySessionChange, onSessionChange } from "@/lib/session-events";
 import { SESSION_INVALID } from "@/lib/http";
 
 const sessionKey = ["auth", "session"] as const;
@@ -13,7 +14,11 @@ export function useSession() {
     // Recheck the cookie instead of trusting a late 401 from an older request.
     const reset = () => void client.resetQueries({ queryKey: sessionKey });
     window.addEventListener(SESSION_INVALID, reset);
-    return () => window.removeEventListener(SESSION_INVALID, reset);
+    const unsubscribe = onSessionChange(reset);
+    return () => {
+      window.removeEventListener(SESSION_INVALID, reset);
+      unsubscribe();
+    };
   }, [client]);
 
   return useQuery({
@@ -49,6 +54,7 @@ export function useLogout() {
     onSuccess: async () => {
       await client.cancelQueries({ queryKey: sessionKey });
       client.setQueryData(sessionKey, null);
+      notifySessionChange();
     },
   });
 }

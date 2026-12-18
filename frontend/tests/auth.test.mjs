@@ -14,6 +14,7 @@ const hooks = registerHooks({
 const {
   authenticate, requestPasswordReset, resetPassword, verifyEmail, resendVerification,
   previewInvite, acceptInvite, startGitHub,
+  listSessions, revokeSession, logoutAll, changePassword, disconnectGitHub, switchOrganization,
 } = await import("../src/lib/auth.ts");
 hooks.deregister();
 
@@ -176,4 +177,55 @@ test("revoked and mismatched invitations preserve backend errors", async (t) => 
   fetch.mock.mockImplementation(async () => Response.json({ code: "INVITE_EMAIL_MISMATCH" }, { status: 403 }));
   await assert.rejects(acceptInvite("mismatch"), { code: "INVITE_EMAIL_MISMATCH" });
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("organization switch requires the requested membership and a CSRF-protected POST", async (t) => {
+  globalThis.document = { cookie: "qp_csrf=sample" };
+  t.after(() => { delete globalThis.document; });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ active_org: { id: "new" } }));
+  await switchOrganization("new");
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/api/orgs/switch");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers.get("X-CSRF-Token"), "sample");
+  assert.deepEqual(JSON.parse(init.body), { org_id: "new" });
+  await assert.rejects(switchOrganization("different"), { code: "ORG_SWITCH_FAILED" });
+  fetch.mock.mockImplementation(async () => Response.json({ code: "ORG_NOT_FOUND" }, { status: 404 }));
+  await assert.rejects(switchOrganization("removed"), { code: "ORG_NOT_FOUND" });
+});
+
+test("the current session, one device and all devices use the account endpoints", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ current: true }));
+  await listSessions();
+  assert.equal((await revokeSession("id/1")).current, true);
+  await logoutAll();
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [url, init] }) => [url, init.method ?? "GET"]), [
+    ["/api/account/sessions", "GET"],
+    ["/api/account/sessions/id%2F1", "DELETE"],
+    ["/api/auth/logout-all", "POST"],
+  ]);
+});
+
+test("setting a first password and changing one preserve spaces and omit unrelated inputs", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ other_sessions_revoked: 2 }));
+  const data = new FormData();
+  data.set("email", "ignored@example.org");
+  data.set("new_password", " new password ");
+  for (const current of ["", " old password "]) {
+    if (current) data.set("current_password", current);
+    assert.equal((await changePassword(data)).other_sessions_revoked, 2);
+    const [url, init] = fetch.mock.calls.at(-1).arguments;
+    assert.equal(url, "/api/auth/password/change");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { current_password: current, new_password: " new password " });
+  }
+});
+
+test("GitHub disconnection preserves the server's last sign-in method guard", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ code: "LAST_SIGN_IN_METHOD" }, { status: 409 }));
+  await assert.rejects(disconnectGitHub(), { code: "LAST_SIGN_IN_METHOD" });
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/api/account/identities/github");
+  assert.equal(init.method, "DELETE");
 });
