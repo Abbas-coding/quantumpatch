@@ -3,7 +3,7 @@
 import { useId, useLayoutEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { LoaderCircle } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { PRESET_REPOS } from "@/lib/mockData";
 import { toastError } from "@/app/providers";
 
@@ -39,7 +39,8 @@ export function Launcher({ inputId, submitLabel = "Scan repo", compact = false }
       const { scan_id } = await api.createScan({ repo_url: repoUrl });
       router.push(`/scan/${scan_id}`);
     } catch (err) {
-      toastError(err);
+      if (err instanceof ApiError && err.status === 401) router.push("/login?next=/app");
+      else toastError(err);
       setPending(null);
     }
   }

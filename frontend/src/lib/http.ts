@@ -1,5 +1,7 @@
 import type { APIError } from "@/types";
 
+export const SESSION_INVALID = "qp:session-invalid";
+
 export class ApiError extends Error implements APIError {
   readonly detail: string;
   readonly code: string;
@@ -45,6 +47,10 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     throw new ApiError("Could not reach the backend.", "NETWORK", 0);
   }
   if (!res.ok) {
+    // Include direct requests and trace polling, but never loop on /me or failed logins.
+    if (res.status === 401 && !path.startsWith("/api/auth/") && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(SESSION_INVALID));
+    }
     const body = await res.json().catch(() => null);
     throw new ApiError(
       typeof body?.detail === "string" ? body.detail : res.statusText || "Request failed",

@@ -21,6 +21,15 @@ export function Providers({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  return (
+    <QueryScope>
+      {children}
+      <Toaster theme="dark" position="bottom-right" richColors />
+    </QueryScope>
+  );
+}
+
+export function QueryScope({ children }: { children: ReactNode }) {
   const [client] = useState(
     () =>
       new QueryClient({
@@ -30,10 +39,5 @@ export function Providers({ children }: { children: ReactNode }) {
         },
       }),
   );
-  return (
-    <QueryClientProvider client={client}>
-      {children}
-      <Toaster theme="dark" position="bottom-right" richColors />
-    </QueryClientProvider>
-  );
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

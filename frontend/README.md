@@ -28,13 +28,18 @@ Production builds always use the live API.
 Other commands:
 
 ```bash
-node --test tests/*.test.mjs  # transport tests (Node 24+)
+node --test tests/*.test.mjs  # transport and session routing tests (Node 24+)
 npx tsc --noEmit    # typecheck
 npm run lint        # ESLint
 npm run build       # production build
 ```
 
 ## Routes
+
+The landing page is public. Before mounting the portfolio, scan report or TLS probe,
+the app checks `/api/auth/me`. A 401 triggers a setup check and a redirect to
+`/setup` or `/login`. Until the forms are available, use an existing session or
+the backend’s local-only development mode. The backend enforces permissions on every request.
 
 | Route | What |
 |---|---|

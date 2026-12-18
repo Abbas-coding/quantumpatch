@@ -39,3 +39,22 @@ test("preserves backend errors and handles non-JSON proxy failures", async (t) =
   fetch.mock.mockImplementation(async () => new Response("Bad gateway", { status: 502 }));
   await assert.rejects(request("/api/example"), { code: "HTTP_502", status: 502 });
 });
+
+test("only protected 401s signal a session recheck", async (t) => {
+  globalThis.window = new EventTarget();
+  t.after(() => { delete globalThis.window; });
+  const recheck = t.mock.fn();
+  window.addEventListener("qp:session-invalid", recheck);
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  for (const path of ["/api/auth/me", "/api/auth/login"]) {
+    await assert.rejects(request(path), { status: 401 });
+  }
+  assert.equal(recheck.mock.callCount(), 0);
+  await assert.rejects(request("/api/scans/1/events?after_id=0"), { status: 401 });
+  assert.equal(recheck.mock.callCount(), 1);
+  for (const status of [403, 503]) {
+    fetch.mock.mockImplementation(async () => new Response(null, { status }));
+    await assert.rejects(request("/api/scans"), { status });
+  }
+  assert.equal(recheck.mock.callCount(), 1);
+});
