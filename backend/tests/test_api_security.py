@@ -135,7 +135,8 @@ async def test_async_fix_202_head_anchored_and_idempotent_profile(tmp_path: Path
     await db.save_findings(scan_id, [finding])
     await db.update_scan(scan_id, status=ScanStatus.DONE, repo_local_path=str(repo_dir), before_score=55.0)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    # Run the app's startup/shutdown so jobs execute as in production (embedded worker on PostgreSQL)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         # 1. Profile toggle repeated 3x must stay idempotent
         r_p1 = await client.patch(f"/api/scans/{scan_id}/profile", json={"compliance_profile": "CNSA_2_0", "data_shelf_life_years": 20})
         r_p2 = await client.patch(f"/api/scans/{scan_id}/profile", json={"compliance_profile": "CNSA_2_0", "data_shelf_life_years": 20})
