@@ -55,9 +55,12 @@ they need an invitation. The backend enforces permissions on every request.
 | `/settings/account` | View account details, verify email and connect or disconnect GitHub |
 | `/settings/security` | Set a first password or change an existing password |
 | `/settings/sessions` | Review signed-in browsers, revoke one session or sign out everywhere |
+| `/settings/members` | View members, manage roles, remove members or leave the organization |
+| `/settings/invites` | Create invitations and revoke pending links |
+| `/settings/api-keys` | Create integration keys, review usage and revoke access |
 | `/scan/[id]` | Live trace, readiness report, findings, auto-fix, CBOM, PR |
 | `/tls` | Live TLS 1.3 / hybrid post-quantum key-exchange probe |
-| `/app` | Organization portfolio: repos, API keys, suppressions, TLS endpoints |
+| `/app` | Organization portfolio, repositories, suppressions and TLS endpoints |
 
 Reset and verification links carry a single-use token in the URL fragment.
 The page removes it from browser history on load. If you refresh before
@@ -74,6 +77,18 @@ it when notified or when they regain focus.
 Personal settings stay accessible without an active organization. Changing a
 password signs out other browsers. Set a password before disconnecting GitHub
 if it is your only sign-in method.
+
+## Organization administration
+
+Open the user menu and select **Members**, **Invitations** or **API keys**.
+Every member can view the member list. Owners and admins can manage members,
+invitations and API keys. Only owners can grant ownership or change another
+owner’s role. An organization must keep at least one owner.
+
+Copy the API key or invitation link before closing the dialog. If email
+delivery is disabled, share the link privately with the intended recipient.
+Creating another invitation for that address invalidates the previous link.
+If you lose an API key, revoke it and create a replacement.
 
 ## GitHub sign-in
 

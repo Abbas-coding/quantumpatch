@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Building2, Check, ChevronDown, LogOut } from "lucide-react";
 import { DropdownMenu as Menu } from "radix-ui";
 import { CurrentSession, SessionControls } from "@/components/auth/SessionGate";
-import { personalSettings } from "@/lib/auth-routing";
+import { organizationSettings, personalSettings } from "@/lib/auth-routing";
 
 const panel = "z-50 w-[min(90vw,18rem)] rounded-lg border border-abyss-3 bg-abyss-2 p-1.5 shadow-xl shadow-black/40";
 const row = "flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm outline-none data-[highlighted]:bg-abyss-3 data-[disabled]:opacity-60";
@@ -60,7 +60,7 @@ export function UserMenu() {
               {org && <span className="mt-1 block text-xs text-lattice">{org.name} · {org.role}</span>}
             </Menu.Label>
             <Menu.Separator className="my-1 h-px bg-abyss-3" />
-            {personalSettings.map(({ href, label }) => (
+            {[...personalSettings, ...organizationSettings(org?.role)].map(({ href, label }) => (
               <Menu.Item key={href} asChild><Link className={row} href={href}>{label}</Link></Menu.Item>
             ))}
             <Menu.Separator className="my-1 h-px bg-abyss-3" />

@@ -1,3 +1,4 @@
+import type { WorkspaceRole } from "@/types";
 import type { Session, SetupStatus } from "./auth";
 
 export const personalSettings = [
@@ -10,9 +11,32 @@ export function isPersonalSettings(path: string) {
   return personalSettings.some(({ href }) => href === path);
 }
 
+const organizationPages = [
+  { href: "/settings/members", label: "Members" },
+  { href: "/settings/invites", label: "Invitations" },
+  { href: "/settings/api-keys", label: "API keys" },
+] as const;
+
+export function organizationSettings(role?: WorkspaceRole) {
+  if (!role) return [];
+  return role === "owner" || role === "admin" ? organizationPages : organizationPages.slice(0, 1);
+}
+
+// Match backend/app/security/permissions.py. The server enforces each write.
+export function grantableRoles(role: WorkspaceRole): WorkspaceRole[] {
+  if (role === "owner") return ["owner", "admin", "developer", "viewer"];
+  if (role === "admin") return ["admin", "developer", "viewer"];
+  return [];
+}
+
+export function canManageMember(actor: WorkspaceRole, target: WorkspaceRole, ownerCount: number) {
+  return grantableRoles(actor).includes(target) && (target !== "owner" || ownerCount > 1);
+}
+
 /** Only return to known app routes. Never forward fragments containing invite/reset tokens. */
 export function safeNext(value: string | null): string {
   if (value && (isPersonalSettings(value) || value === "/verify-email")) return value;
+  if (value && organizationPages.some(({ href }) => href === value)) return value;
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\s#]/.test(value)) return "/app";
   const url = new URL(value, "https://local.invalid");
   if (url.origin !== "https://local.invalid") return "/app";

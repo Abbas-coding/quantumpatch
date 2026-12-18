@@ -691,7 +691,7 @@ export const api = {
         token: `qp_owner99_${Math.random().toString(36).slice(2, 14)}`,
       };
       mockOrgState = createdOrg;
-      mockApiKeys = [apiKey];
+      mockApiKeys = [maskedKey(apiKey)];
       return clone({ organization: createdOrg, limits, api_key: apiKey });
     }
     return request<CreateOrgResponse>("/api/orgs", {
@@ -723,7 +723,7 @@ export const api = {
       await sleep(140);
       return clone(mockApiKeys);
     }
-    return request<APIKeyInfo[]>("/api/api-keys");
+    return (await request<APIKeyInfo[]>("/api/api-keys")).map(maskedKey);
   },
 
   async createApiKey(body: { name: string; role: WorkspaceRole; scopes?: string[] }): Promise<APIKeyCreated> {
@@ -741,7 +741,7 @@ export const api = {
         created_at: new Date().toISOString(),
         token: `qp_mock1234_${Math.random().toString(36).slice(2, 14)}`,
       };
-      mockApiKeys.unshift(created);
+      mockApiKeys.unshift(maskedKey(created));
       return clone(created);
     }
     return request<APIKeyCreated>("/api/api-keys", {
@@ -1010,6 +1010,11 @@ let mockOrgState: WorkspaceCurrentResponse["organization"] = {
   monthly_llm_budget_usd: 50.0,
   created_at: new Date().toISOString(),
 };
+
+function maskedKey(key: APIKeyInfo): APIKeyInfo {
+  const { id, org_id, name, key_prefix, role, scopes, last_used_at, revoked_at, created_at } = key;
+  return { id, org_id, name, key_prefix, role, scopes, last_used_at, revoked_at, created_at };
+}
 
 let mockApiKeys: APIKeyInfo[] = [
   {

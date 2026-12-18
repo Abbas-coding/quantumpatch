@@ -10,7 +10,6 @@ import {
   ArrowUpRight,
   Building2,
   Check,
-  Copy,
   FolderGit2,
   KeyRound,
   Layers,
@@ -27,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, USE_MOCK } from "@/lib/api";
 import { fmtRelative, repoSlug, scoreColor } from "@/lib/format";
 import { toastError } from "@/app/providers";
 import type {
@@ -35,9 +34,8 @@ import type {
   CreateOrgResponse,
   PlanTier,
   PortfolioTrendPoint,
-  WorkspaceRole,
 } from "@/types";
-import { SessionControls } from "@/components/auth/SessionGate";
+import { CurrentSession, SessionControls } from "@/components/auth/SessionGate";
 import { AppHeader } from "./AppHeader";
 
 type TabId = "repos" | "suppressions" | "tls";
@@ -139,6 +137,7 @@ export function PortfolioView() {
   const router = useRouter();
   const qc = useQueryClient();
   const controls = useContext(SessionControls);
+  const role = useContext(CurrentSession)?.active_org?.role;
 
   const [tab, setTab] = useState<TabId>("repos");
   const [repoModalOpen, setRepoModalOpen] = useState(false);
@@ -150,11 +149,6 @@ export function PortfolioView() {
   const [isPrivate, setIsPrivate] = useState(false);
   const [profile, setProfile] = useState<ComplianceProfile>("NIST_PQC");
   const [shelfLife, setShelfLife] = useState(10);
-
-  // API Key creation
-  const [keyName, setKeyName] = useState("");
-  const [keyRole, setKeyRole] = useState<WorkspaceRole>("developer");
-  const [createdToken, setCreatedToken] = useState<string | null>(null);
 
   // Monitored TLS endpoint form
   const [tlsDomain, setTlsDomain] = useState("");
@@ -192,12 +186,6 @@ export function PortfolioView() {
     queryKey: ["tls-endpoints"],
     queryFn: () => api.listTlsEndpoints(),
   });
-  const apiKeysQ = useQuery({
-    queryKey: ["api-keys"],
-    queryFn: () => api.listApiKeys(),
-    enabled: workspaceModalOpen,
-  });
-
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ["portfolio"] });
     qc.invalidateQueries({ queryKey: ["current-org"] });
@@ -251,26 +239,6 @@ export function PortfolioView() {
     onSuccess: (res) => {
       toast.success(`Workspace switched to ${res.organization.plan.toUpperCase()} plan`);
       invalidateAll();
-    },
-    onError: toastError,
-  });
-
-  const createKeyMut = useMutation({
-    mutationFn: () => api.createApiKey({ name: keyName.trim(), role: keyRole }),
-    onSuccess: (res) => {
-      setCreatedToken(res.token);
-      setKeyName("");
-      toast.success(`API key "${res.name}" created`);
-      qc.invalidateQueries({ queryKey: ["api-keys"] });
-    },
-    onError: toastError,
-  });
-
-  const revokeKeyMut = useMutation({
-    mutationFn: (keyId: string) => api.revokeApiKey(keyId),
-    onSuccess: () => {
-      toast.success("API key revoked");
-      qc.invalidateQueries({ queryKey: ["api-keys"] });
     },
     onError: toastError,
   });
@@ -413,7 +381,7 @@ export function PortfolioView() {
               className="inline-flex items-center gap-1.5 rounded-md border border-abyss-3 bg-abyss px-3.5 py-2 text-sm text-vellum/90 transition-colors hover:border-lattice/50"
             >
               <SlidersHorizontal className="size-4 text-lattice" />
-              Plan & API Keys
+              Workspace plan
             </button>
             <button
               type="button"
@@ -978,7 +946,7 @@ export function PortfolioView() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Modal 2: Workspace Plan & RBAC API Keys */}
+      {/* Modal 2: Workspace plan */}
       <Dialog.Root open={workspaceModalOpen} onOpenChange={setWorkspaceModalOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]" />
@@ -988,7 +956,7 @@ export function PortfolioView() {
           >
             <div className="flex items-center justify-between border-b border-abyss-3 pb-3">
               <Dialog.Title className="font-display text-lg font-semibold text-vellum">
-                Workspace Plan & RBAC API Keys
+                Workspace plan
               </Dialog.Title>
               <Dialog.Close className="rounded p-1 text-mist hover:bg-abyss-3 hover:text-vellum">
                 <X className="size-4" />
@@ -1043,89 +1011,11 @@ export function PortfolioView() {
               </div>
             </div>
 
-            {/* API Keys */}
-            <div className="mt-7 border-t border-abyss-3 pt-5">
-              <h3 className="flex items-center gap-1.5 text-sm font-medium text-vellum">
-                <KeyRound className="size-4 text-lattice" /> RBAC API Keys
-              </h3>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (keyName.trim()) createKeyMut.mutate();
-                }}
-                className="mt-3 flex flex-wrap items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={keyName}
-                  onChange={(e) => setKeyName(e.target.value)}
-                  placeholder="Key label (e.g. GitHub Actions CI)"
-                  className="min-w-[200px] flex-1 rounded-md border border-abyss-3 bg-abyss-2 px-3 py-1.5 text-sm text-vellum outline-none focus:border-lattice"
-                />
-                <select
-                  value={keyRole}
-                  onChange={(e) => setKeyRole(e.target.value as WorkspaceRole)}
-                  className="rounded-md border border-abyss-3 bg-abyss-2 px-2.5 py-1.5 text-sm text-vellum outline-none focus:border-lattice"
-                >
-                  <option value="owner">owner</option>
-                  <option value="admin">admin</option>
-                  <option value="developer">developer</option>
-                  <option value="viewer">viewer</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={createKeyMut.isPending || !keyName.trim()}
-                  className="rounded-md bg-lattice px-3.5 py-1.5 text-sm font-medium text-abyss disabled:opacity-50"
-                >
-                  Mint Key
-                </button>
-              </form>
-
-              {createdToken && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-seaglass/40 bg-seaglass/10 px-3 py-2 text-xs">
-                  <span className="font-mono text-seaglass">One-time token: {createdToken}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(createdToken);
-                      toast.success("Copied API token");
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-seaglass/40 px-2 py-0.5 text-seaglass hover:bg-seaglass/20"
-                  >
-                    <Copy className="size-3" /> Copy
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-3 space-y-2">
-                {(apiKeysQ.data ?? []).map((k) => (
-                  <div
-                    key={k.id}
-                    className="flex items-center justify-between rounded-md border border-abyss-3 bg-abyss-2/50 px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-medium text-vellum">{k.name}</span>
-                      <span className="ml-2 font-mono text-mist">{k.key_prefix}…</span>
-                      <span className="ml-2 rounded border border-abyss-3 px-1.5 py-0.5 font-mono text-[11px] text-lattice">
-                        {k.role}
-                      </span>
-                      {k.revoked_at && (
-                        <span className="ml-2 text-breach">revoked</span>
-                      )}
-                    </div>
-                    {!k.revoked_at && (
-                      <button
-                        type="button"
-                        onClick={() => revokeKeyMut.mutate(k.id)}
-                        className="rounded border border-abyss-3 px-2 py-1 text-mist hover:border-breach/40 hover:text-breach"
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+            {(USE_MOCK || role === "owner" || role === "admin") && (
+              <Link href="/settings/api-keys" onClick={() => setWorkspaceModalOpen(false)} className="mt-6 inline-flex items-center gap-2 text-sm text-lattice hover:underline">
+                <KeyRound size={16} /> Manage API keys
+              </Link>
+            )}
 
             {/* Provision New Tenant Workspace */}
             <div className="mt-7 border-t border-abyss-3 pt-5">
