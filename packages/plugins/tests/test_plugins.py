@@ -1,0 +1,302 @@
+"""Validation and parity tests for the QuantumPatch multi-agent plugins (Claude Code, Codex, Antigravity)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+PLUGINS_ROOT = Path(__file__).resolve().parents[1]
+AGENTS = ("claude", "codex", "antigravity")
+EXPECTED_SKILLS = ("pqc-audit", "pqc-fix", "pqc-review-pr", "cbom")
+MCP_TOOL_NAMES = (
+    "scan_workspace",
+    "scan_file",
+    "scan_git_diff",
+    "suggest_and_verify_fix",
+    "generate_cbom",
+    "audit_crypto_dependencies",
+    "probe_tls_endpoint",
+)
+ANTIGRAVITY_ALLOWED_MANIFEST_KEYS = {
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "logo",
+    "suggestedPrompts",
+    "disabled",
+}
+ANTIGRAVITY_ALLOWED_MCP_KEYS = {
+    "command",
+    "args",
+    "env",
+    "cwd",
+    "url",
+    "headers",
+    "disabled",
+    "variables",
+}
+CLAUDE_ONLY_SKILL_KEYS = {"allowed-tools", "disable-model-invocation", "context", "argument-hint"}
+
+
+def _parse_frontmatter(text: str) -> tuple[dict, str]:
+    assert text.startswith("---\n"), "Markdown file must start with YAML frontmatter '---'"
+    parts = text.split("---\n", 2)
+    assert len(parts) == 3, "YAML frontmatter must be closed with '---'"
+    meta = yaml.safe_load(parts[1])
+    assert isinstance(meta, dict), "YAML frontmatter must parse to a mapping"
+    return meta, parts[2].strip()
+
+
+def test_shared_assets_in_sync() -> None:
+    res = subprocess.run(
+        [sys.executable, str(PLUGINS_ROOT / "scripts" / "sync_shared.py"), "--check"],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_common_bundle_completeness(agent: str) -> None:
+    root = PLUGINS_ROOT / agent
+    assert (root / "LICENSE").is_file()
+    assert (root / "README.md").is_file()
+    assert (root / "hooks" / "post_edit_scan.py").is_file()
+    assert (root / "references" / "pqc-migration-guide.md").is_file()
+
+    skills_dir = root / "skills"
+    found = sorted(p.name for p in skills_dir.iterdir() if p.is_dir())
+    assert found == sorted(EXPECTED_SKILLS)
+
+    for skill_name in EXPECTED_SKILLS:
+        skill_file = skills_dir / skill_name / "SKILL.md"
+        assert skill_file.is_file()
+        meta, body = _parse_frontmatter(skill_file.read_text(encoding="utf-8"))
+        assert meta.get("name") == skill_name
+        assert isinstance(meta.get("description"), str) and len(meta["description"]) >= 20
+        assert len(body) >= 100
+        assert any(tool in body for tool in MCP_TOOL_NAMES)
+
+
+# ---------------------------------------------------------------------------
+# Claude Code tailored assertions
+# ---------------------------------------------------------------------------
+
+
+def test_claude_plugin_tailored_structure() -> None:
+    root = PLUGINS_ROOT / "claude"
+
+    manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "quantumpatch"
+    assert manifest["license"] == "Apache-2.0"
+    assert isinstance(manifest["version"], str) and manifest["version"]
+
+    mcp = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
+    assert mcp["mcpServers"]["quantumpatch"]["command"] == "quantumpatch-mcp"
+
+    # Dedicated read-only auditor subagent
+    agent_meta, agent_body = _parse_frontmatter((root / "agents" / "pqc-auditor.md").read_text(encoding="utf-8"))
+    assert agent_meta["name"] == "pqc-auditor"
+    assert "Write" not in str(agent_meta.get("tools", ""))
+    assert "Edit" not in str(agent_meta.get("tools", ""))
+    assert "Bash" not in str(agent_meta.get("tools", ""))
+    assert len(agent_body) >= 50
+
+    # Claude-specific skill frontmatter tailoring
+    fix_meta, _ = _parse_frontmatter((root / "skills" / "pqc-fix" / "SKILL.md").read_text(encoding="utf-8"))
+    assert fix_meta.get("disable-model-invocation") is True
+    assert fix_meta.get("argument-hint")
+
+    audit_meta, _ = _parse_frontmatter((root / "skills" / "pqc-audit" / "SKILL.md").read_text(encoding="utf-8"))
+    assert "Write" not in (audit_meta.get("allowed-tools") or [])
+    assert "Edit" not in (audit_meta.get("allowed-tools") or [])
+
+    pr_meta, _ = _parse_frontmatter((root / "skills" / "pqc-review-pr" / "SKILL.md").read_text(encoding="utf-8"))
+    assert pr_meta.get("context") == "fork"
+    assert "Write" not in (pr_meta.get("allowed-tools") or [])
+
+    hooks = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    entry = hooks["hooks"]["PostToolUse"][0]
+    assert entry["matcher"] == "Edit|Write"
+    assert "${CLAUDE_PLUGIN_ROOT}/hooks/post_edit_scan.py" in entry["hooks"][0]["command"]
+    assert "--agent claude" in entry["hooks"][0]["command"]
+
+
+# ---------------------------------------------------------------------------
+# OpenAI Codex tailored assertions
+# ---------------------------------------------------------------------------
+
+
+def test_codex_plugin_tailored_structure() -> None:
+    root = PLUGINS_ROOT / "codex"
+
+    manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "quantumpatch"
+    assert manifest["skills"] == "./skills/"
+    assert manifest["mcpServers"] == "./.mcp.json"
+    iface = manifest["extensions"]["com.openai"]["interface"]
+    assert iface["displayName"] == "QuantumPatch"
+    assert iface["category"] == "Security"
+    assert isinstance(iface["defaultPrompt"], list) and len(iface["defaultPrompt"]) == 3
+
+    compat = json.loads((root / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert compat["name"] == manifest["name"]
+    assert compat["version"] == manifest["version"]
+
+    mcp = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
+    assert mcp["mcpServers"]["quantumpatch"]["command"] == "quantumpatch-mcp"
+
+    # Codex skills stay clean (no Claude-only frontmatter or tool-name prefixes)
+    for skill_name in EXPECTED_SKILLS:
+        text = (root / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
+        meta, body = _parse_frontmatter(text)
+        assert not (set(meta.keys()) & CLAUDE_ONLY_SKILL_KEYS)
+        assert "mcp__quantumpatch__" not in body
+
+    hooks = json.loads((root / "hooks.json").read_text(encoding="utf-8"))
+    entry = hooks["hooks"]["PostToolUse"][0]
+    assert entry["matcher"] == "Write|Edit"
+    assert "--agent codex" in entry["hooks"][0]["command"]
+
+
+# ---------------------------------------------------------------------------
+# Google Antigravity tailored assertions
+# ---------------------------------------------------------------------------
+
+
+def test_antigravity_plugin_tailored_structure() -> None:
+    root = PLUGINS_ROOT / "antigravity"
+
+    manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "quantumpatch"
+    assert manifest["displayName"] == "QuantumPatch"
+    unknown_keys = set(manifest.keys()) - ANTIGRAVITY_ALLOWED_MANIFEST_KEYS
+    assert not unknown_keys, f"Antigravity silently drops unknown keys: {unknown_keys}"
+    assert isinstance(manifest.get("suggestedPrompts"), list) and len(manifest["suggestedPrompts"]) == 3
+
+    mcp = json.loads((root / "mcp_config.json").read_text(encoding="utf-8"))
+    qp = mcp["mcpServers"]["quantumpatch"]
+    assert qp["command"] == "quantumpatch-mcp"
+    assert not (set(qp.keys()) - ANTIGRAVITY_ALLOWED_MCP_KEYS)
+
+    # Always-on plugin rule: plain markdown (no frontmatter) and well under 24 KB limit
+    rules_path = root / "rules" / "AGENTS.md"
+    assert rules_path.is_file()
+    rules_text = rules_path.read_text(encoding="utf-8")
+    assert not rules_text.startswith("---\n")
+    assert len(rules_text.encode("utf-8")) < 24_000
+
+    # Dedicated Antigravity subagent
+    agent_meta, _ = _parse_frontmatter((root / "agents" / "pqc-auditor.md").read_text(encoding="utf-8"))
+    assert agent_meta["name"] == "quantumpatch-auditor"
+    assert agent_meta["subagent"] is True
+    assert agent_meta["mainAgent"] is False
+    assert agent_meta["tools"] == ["read_file"]
+
+    # Antigravity skills: clean frontmatter, no Claude-only fields
+    for skill_name in EXPECTED_SKILLS:
+        text = (root / "skills" / skill_name / "SKILL.md").read_text(encoding="utf-8")
+        meta, body = _parse_frontmatter(text)
+        assert not (set(meta.keys()) & CLAUDE_ONLY_SKILL_KEYS)
+        assert "mcp__quantumpatch__" not in body
+
+    # Antigravity root hooks.json uses named-hook schema with native enabled: false
+    hooks = json.loads((root / "hooks.json").read_text(encoding="utf-8"))
+    assert "hooks" not in hooks
+    hook_def = hooks["quantumpatch-post-edit"]
+    assert hook_def["enabled"] is False
+    entry = hook_def["PostToolUse"][0]
+    assert entry["matcher"] == "edit_file|write_file"
+    assert "--agent antigravity" in entry["hooks"][0]["command"]
+
+
+# ---------------------------------------------------------------------------
+# Universal post-edit hook runtime tests (all 3 agent contracts)
+# ---------------------------------------------------------------------------
+
+
+def _run_hook(agent: str, payload: str, *, enabled: bool) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k != "QUANTUMPATCH_POST_EDIT_HOOK"}
+    if enabled:
+        env["QUANTUMPATCH_POST_EDIT_HOOK"] = "1"
+    return subprocess.run(
+        [sys.executable, str(PLUGINS_ROOT / "shared" / "post_edit_scan.py"), "--agent", agent],
+        input=payload,
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_hook_off_by_default_across_all_agents(tmp_path: Path) -> None:
+    vuln = tmp_path / "weak.py"
+    vuln.write_text("import hashlib\nd = hashlib.md5(b'data').hexdigest()\n", encoding="utf-8")
+
+    claude_res = _run_hook("claude", json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "weak.py"}}), enabled=False)
+    assert claude_res.returncode == 0 and claude_res.stdout.strip() == ""
+
+    codex_res = _run_hook("codex", json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "weak.py"}}), enabled=False)
+    assert codex_res.returncode == 0 and codex_res.stdout.strip() == ""
+
+    agy_payload = json.dumps({"cwd": str(tmp_path), "hookEventName": "PostToolUse", "toolCall": {"args": {"Path": str(vuln)}}})
+    agy_res = _run_hook("antigravity", agy_payload, enabled=False)
+    assert agy_res.returncode == 0 and json.loads(agy_res.stdout) == {}
+
+
+def test_hook_enabled_formats_output_per_agent(tmp_path: Path) -> None:
+    vuln = tmp_path / "weak.py"
+    vuln.write_text("import hashlib\nd = hashlib.md5(b'data').hexdigest()\n", encoding="utf-8")
+
+    # Claude Code contract
+    claude_res = _run_hook("claude", json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "weak.py"}}), enabled=True)
+    assert claude_res.returncode == 0
+    claude_out = json.loads(claude_res.stdout)
+    assert claude_out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert "MD5" in claude_out["hookSpecificOutput"]["additionalContext"]
+
+    # Codex contract
+    codex_res = _run_hook("codex", json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "weak.py"}}), enabled=True)
+    assert codex_res.returncode == 0
+    codex_out = json.loads(codex_res.stdout)
+    assert set(codex_out.keys()) == {"additionalContext"}
+    assert "MD5" in codex_out["additionalContext"]
+
+    # Antigravity strict protojson contract (camelCase stdin -> overwriteResult only)
+    agy_payload = json.dumps({
+        "cwd": str(tmp_path),
+        "hookEventName": "PostToolUse",
+        "toolCall": {"name": "edit_file", "args": {"Path": str(vuln)}},
+    })
+    agy_res = _run_hook("antigravity", agy_payload, enabled=True)
+    assert agy_res.returncode == 0
+    agy_out = json.loads(agy_res.stdout)
+    assert set(agy_out.keys()) == {"overwriteResult"}
+    assert "MD5" in agy_out["overwriteResult"]
+
+
+def test_hook_clean_file_and_malformed_input(tmp_path: Path) -> None:
+    clean = tmp_path / "clean.py"
+    clean.write_text("import hashlib\nd = hashlib.sha256(b'data').hexdigest()\n", encoding="utf-8")
+
+    for raw in (
+        json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "clean.py"}}),
+        json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "missing.py"}}),
+        "not json",
+        "",
+    ):
+        res_claude = _run_hook("claude", raw, enabled=True)
+        assert res_claude.returncode == 0 and res_claude.stdout.strip() == ""
+        res_agy = _run_hook("antigravity", raw, enabled=True)
+        assert res_agy.returncode == 0 and json.loads(res_agy.stdout) == {}

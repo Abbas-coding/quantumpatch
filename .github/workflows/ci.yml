@@ -48,6 +48,21 @@ jobs:
       - name: Run MCP pytest suite
         run: pytest -c packages/mcp/pyproject.toml packages/mcp/tests -v
 
+  agent-plugins-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install engine and test dependencies
+        run: pip install -e "./packages/engine[dev]"
+      - name: Check shared plugin asset parity
+        run: python packages/plugins/scripts/sync_shared.py --check
+      - name: Validate Claude Code, Codex, and Antigravity plugins
+        run: pytest packages/plugins/tests -v
+
   backend-test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
