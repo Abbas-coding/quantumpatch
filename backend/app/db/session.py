@@ -58,3 +58,15 @@ def _get_sessionmaker() -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     _engines[url] = (engine, maker)
     return engine, maker
+
+
+def is_postgres() -> bool:
+    """True when the configured database is PostgreSQL (production), False for SQLite (local dev)."""
+    return _database_url().startswith("postgresql")
+
+
+async def dispose_engines() -> None:
+    """Close every cached engine's connections (app shutdown, and between tests)."""
+    for engine, _ in list(_engines.values()):
+        await engine.dispose()
+    _engines.clear()
