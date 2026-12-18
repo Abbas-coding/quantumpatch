@@ -23,19 +23,23 @@ def hit(file: str, line: int, algorithm: str = "MD5", **extra) -> Candidate:
 
 
 def test_precision_recall_and_top15() -> None:
-    real_found, real_not_in_top, noise = hit("a.py", 1), hit("a.py", 2), hit("a.py", 3, in_comment=True)
+    real_found, real_not_in_top = hit("a.py", 1), hit("a.py", 2)
+    noise, real_hidden = hit("a.py", 3, likely_noise=True), hit("a.py", 4, likely_noise=True)
     labels = {
         ("a.py", 1, "MD5"): {"verdict": "real"},
         ("a.py", 2, "MD5"): {"verdict": "real"},
         ("a.py", 3, "MD5"): {"verdict": "noise"},
+        ("a.py", 4, "MD5"): {"verdict": "real"},  # a real use the scanner wrongly marks as noise
         ("b.py", 9, "MD5"): {"verdict": "real", "found_by": "review"},  # missed by the scanner
     }
     run = bench.RepoResult(name="demo", commit="0" * 40, files=2, seconds=0.1,
-                           hits=[real_found, real_not_in_top, noise], top=[real_found, noise], labels=labels)
+                           hits=[real_found, real_not_in_top, noise, real_hidden], top=[real_found, noise],
+                           labels=labels)
     total = bench.summarise([run])["total"]
-    assert (total["hits"], total["real"], total["noise"]) == (3, 2, 1)       # precision 2/3
-    assert (total["real_total"], total["found"], total["found_top"]) == (3, 2, 1)  # recall 2/3, @15 1/3
-    assert total["flagged"] == 1                                             # the noise hit is in a comment
+    assert (total["hits"], total["real"], total["noise"]) == (4, 3, 1)       # precision 3/4
+    assert (total["shown"], total["shown_real"]) == (2, 2)                    # precision shown 2/2
+    assert (total["real_total"], total["found"], total["found_top"]) == (4, 3, 1)  # recall 3/4, @15 1/4
+    assert total["found_shown"] == 2                                         # recall shown 2/4: line 4 is hidden
     assert bench.ratio(2, 3) == "67%" and bench.ratio(0, 0) == "n/a"
 
 

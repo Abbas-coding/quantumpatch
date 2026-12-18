@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.rules import (
     ALGOS,
     MENTION_RULES,
@@ -68,6 +69,9 @@ class Candidate(BaseModel):
     snippet_start_line: int
     in_comment: bool = False
     in_test_file: bool = False
+    # In a comment, in a test file, or only a mention of the name. The benchmark found every such hit
+    # to be noise, so consumers hide these by default; they stay in the results for a full inventory.
+    likely_noise: bool = False
     fix_tier: str
     recommended_target: str
     standard_ref: str
@@ -108,15 +112,6 @@ def detect_language(path: Path) -> str | None:
     return EXT_LANG.get(path.suffix.lower())
 
 
-def _is_comment(line: str, language: str) -> bool:
-    s = line.strip()
-    if language == "python":
-        return s.startswith("#")
-    if language in {"yaml", "ini", "toml", "env", "nginx", "config", "properties", "dockerfile"}:
-        return s.startswith(("#", ";"))
-    return s.startswith(("//", "/*", "*", "<!--"))
-
-
 def _snippet(lines: list[str], start: int, end: int, ctx: int = 3) -> tuple[str, int]:
     lo = max(1, start - ctx)
     hi = min(len(lines), end + ctx)
@@ -125,12 +120,10 @@ def _snippet(lines: list[str], start: int, end: int, ctx: int = 3) -> tuple[str,
 
 def _make_candidate(rel: str, language: str, lines: list[str], line_start: int, line_end: int,
                     algorithm: str, rule_id: str, detector: str, confidence: float,
-                    matched: str) -> Candidate | None:
+                    matched: str, in_comment: bool = False) -> Candidate | None:
     info = ALGOS.get(algorithm)
     if info is None:
         return None
-    line_text = lines[line_start - 1] if 0 < line_start <= len(lines) else ""
-    in_comment = _is_comment(line_text, language)
     in_test = is_test_path(rel)
     snippet, snip_start = _snippet(lines, line_start, line_end)
     rank = info.vulnerability * confidence * (0.4 if in_comment else 1.0) * (0.7 if in_test else 1.0)
@@ -140,6 +133,7 @@ def _make_candidate(rel: str, language: str, lines: list[str], line_start: int, 
         algorithm=algorithm, category=info.category, rule_id=rule_id, detector=detector,
         confidence=round(confidence, 2), matched_text=matched.strip()[:200], code_snippet=snippet,
         snippet_start_line=snip_start, in_comment=in_comment, in_test_file=in_test,
+        likely_noise=in_comment or in_test or detector == "mention",
         fix_tier=info.fix_tier, recommended_target=info.recommended_target,
         standard_ref=info.standard_ref, severity=info.severity,
         vulnerability_score=info.vulnerability, quantum_threat=info.quantum_threat,
@@ -239,6 +233,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     language = language or detect_language(Path(rel_path)) or "unknown"
     lines = text.splitlines()
     found: dict[tuple[int, str], Candidate] = {}
+    comments: CommentMap | None = None  # built only when a regex rule hits
 
     if language == "python":
         for ls, le, algo, rule, matched in scan_python_ast(text) or []:
@@ -254,6 +249,8 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                   if (not r.languages or language in r.languages) and r.pattern.search(text)]
         if not active:
             continue
+        if comments is None:
+            comments = CommentMap(text, language)
         for idx, line in enumerate(lines, start=1):
             if len(line) > 2000:  # minified / data blobs
                 continue
@@ -264,11 +261,16 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                 if idx in hit_lines and (detector == "mention" or (
                         language == "python" and rule.algorithm not in {"JWT-RS256", "JWT-ES256"})):
                     continue
-                m = rule.pattern.search(line)
-                if not m:
+                if rule.unless and rule.unless.search(line):
                     continue
+                # Prefer a match in code over one in a comment on the same line.
+                matches = [m for m in rule.pattern.finditer(line)
+                           if not rule.check or rule.check(line, m, language)]
+                if not matches:
+                    continue
+                m = next((m for m in matches if not comments.in_comment(idx, m.start())), matches[0])
                 c = _make_candidate(rel_path, language, lines, idx, idx, rule.algorithm, rule.rule_id,
-                                    detector, rule.confidence, m.group(0))
+                                    detector, rule.confidence, m.group(0), comments.in_comment(idx, m.start()))
                 if c:
                     found[(idx, rule.algorithm)] = c
         hit_lines = {k[0] for k in found}
@@ -304,7 +306,11 @@ def _read_text(p: Path) -> str | None:
 
 
 def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm_cap: int = 4) -> ScanResult:
-    """Walk the repo, scan every supported file, rank, and keep the top-N diverse candidates."""
+    """Walk the repo, scan every supported file, rank, and keep the top-N diverse candidates.
+
+    Hits that aren't likely noise always rank above those that are, so the top-N only includes
+    likely noise when there aren't enough other hits.
+    """
     t0 = time.perf_counter()
     root = Path(root).resolve()
     all_cands: list[Candidate] = []
@@ -325,7 +331,7 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
         for c in all_cands
     ]
 
-    ranked = sorted(all_cands, key=lambda c: (-c.rank_score, c.file_path, c.line_start))
+    ranked = sorted(all_cands, key=lambda c: (c.likely_noise, -c.rank_score, c.file_path, c.line_start))
     top: list[Candidate] = []
     per_algo: defaultdict[str, int] = defaultdict(int)
     for c in ranked:

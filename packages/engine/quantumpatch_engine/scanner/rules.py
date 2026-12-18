@@ -11,6 +11,7 @@ SHA-256+ and git commit hashes are intentionally NOT flagged (Q&A Precision Rule
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -85,11 +86,79 @@ class RegexRule:
     pattern: re.Pattern[str]
     languages: frozenset[str] = field(default_factory=frozenset)  # empty = all
     confidence: float = 0.8
+    unless: re.Pattern[str] | None = None   # skip the line if this also matches it
+    check: Callable[[str, re.Match[str], str], bool] | None = None  # (line, match, language) -> keep?
 
 
 def _r(rule_id: str, algorithm: str, pattern: str, languages: set[str] | None = None,
-       confidence: float = 0.8, flags: int = re.IGNORECASE) -> RegexRule:
-    return RegexRule(rule_id, algorithm, re.compile(pattern, flags), frozenset(languages or ()), confidence)
+       confidence: float = 0.8, flags: int = re.IGNORECASE, unless: str | None = None,
+       check: Callable[[str, re.Match[str], str], bool] | None = None) -> RegexRule:
+    return RegexRule(rule_id, algorithm, re.compile(pattern, flags), frozenset(languages or ()), confidence,
+                     re.compile(unless, re.IGNORECASE) if unless else None, check)
+
+
+# ---------------------------------------------------------------- PBKDF2 iteration count
+
+MIN_KDF_ITERATIONS = 10_000
+_ITER_KEYWORD = re.compile(r"^(?:iterations?|iter|count|rounds|c)\s*[=:]\s*(.+)$", re.IGNORECASE)
+_INT_LITERAL = re.compile(r"^\d+(?:_\d+)*$")  # int() accepts the underscores
+
+
+def call_args(line: str, open_paren: int) -> list[str]:
+    """Top-level arguments of the call whose `(` is at `open_paren`, as far as this line goes."""
+    args, depth, current, quote = [], 0, [], None
+    for ch in line[open_paren + 1:]:
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            args.append("".join(current).strip())
+            current = []
+            continue
+        current.append(ch)
+    tail = "".join(current).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def pbkdf2_iterations(line: str, match: re.Match[str], language: str) -> int | None:
+    """The iteration count passed to a PBKDF2 call on this line, if it is a number literal.
+
+    Keyword arguments win (`iterations=`, `count=`...). Otherwise the position depends on the API:
+    Python's hashlib.pbkdf2_hmac(name, password, salt, iterations) and PyCryptodome's
+    PBKDF2(password, salt, dkLen, count) take it 4th; Node's pbkdf2(password, salt, iterations, ...),
+    Java's PBEKeySpec(password, salt, iterations, ...) and Go's pbkdf2.Key(...) take it 3rd.
+    """
+    args = call_args(line, match.end() - 1)
+    value = None
+    for arg in args:
+        kw = _ITER_KEYWORD.match(arg)
+        if kw:
+            value = kw.group(1).strip()
+            break
+    else:
+        index = 3 if language == "python" else 2
+        if len(args) > index and not re.match(r"^\w+\s*=", args[index]):
+            value = args[index]
+    if value is None or not _INT_LITERAL.match(value):
+        return None
+    return int(value)
+
+
+def _weak_kdf(line: str, match: re.Match[str], language: str) -> bool:
+    iterations = pbkdf2_iterations(line, match, language)
+    return iterations is not None and iterations < MIN_KDF_ITERATIONS
 
 
 CODE = {"python", "javascript", "typescript", "java", "go", "csharp", "php", "ruby"}
@@ -99,7 +168,8 @@ CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini",
 REGEX_RULES: list[RegexRule] = [
     # ---------------- hashes
     _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5)""", CODE, 0.9),
-    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1|HmacSHA1)""", CODE, 0.85),
+    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1)""", CODE, 0.85,
+       unless=r"hmac"),  # HMAC-SHA1 is still secure: SHA-1 collisions don't break HMAC
     _r("hash.sha224", "SHA-224", r"""(?:hashlib\.sha224|createHash\(\s*['"]sha224['"]|"SHA-224"|sha256\.New224)""", CODE, 0.8),
     # ---------------- symmetric
     _r("hash.django_md5", "MD5", r"""(?:Unsalted)?MD5PasswordHasher""", None, 0.9, 0),
@@ -125,7 +195,8 @@ REGEX_RULES: list[RegexRule] = [
     _r("prng.math_random", "Weak-PRNG", r"""Math\.random\(\)\s*\.toString\(\s*36\s*\)|(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*[:=]\s*[^;\n]*Math\.random\(""", JS, 0.7),
     _r("prng.java_random", "Weak-PRNG", r"""new\s+java\.util\.Random\(|new\s+Random\(\)""", {"java"}, 0.55),
     _r("prng.py_random", "Weak-PRNG", r"""(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*=\s*[^\n]*\brandom\.(?:random|randint|choice|choices|getrandbits)\(""", {"python"}, 0.75),
-    _r("kdf.low_iter", "Weak-KDF", r"""pbkdf2[^\n]{0,80}?[,(]\s*(?:[1-9]\d{0,3})\s*[,)]""", CODE, 0.6),
+    _r("kdf.low_iter", "Weak-KDF", r"""(?:\bpbkdf2\w*|\bpbkdf2\.Key|\bPBEKeySpec)\s*\(""", CODE, 0.6,
+       check=_weak_kdf),
     # ---------------- key material
     _r("pem.rsa_key", "RSA", r"""-----BEGIN RSA (?:PRIVATE|PUBLIC) KEY-----""", None, 0.9, 0),
     _r("pem.ec_key", "ECDSA", r"""-----BEGIN EC PRIVATE KEY-----""", None, 0.9, 0),
@@ -140,7 +211,7 @@ REGEX_RULES: list[RegexRule] = [
 # the AI analyst is expected to dismiss most of them as false positives with evidence.
 MENTION_RULES: list[RegexRule] = [
     _r("mention.md5", "MD5", r"\bMD5\b", CODE, 0.3, 0),
-    _r("mention.sha1", "SHA-1", r"\bSHA-?1\b", CODE, 0.3, 0),
+    _r("mention.sha1", "SHA-1", r"\bSHA-?1\b", CODE, 0.3, 0, unless=r"hmac"),
     _r("mention.rsa", "RSA", r"\bRSA\b", CODE, 0.3, 0),
     _r("mention.des", "DES", r"\b(?:3?DES)\b", CODE, 0.25, 0),
 ]
