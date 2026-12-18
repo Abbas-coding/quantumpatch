@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { allowedEntry, authDestination, safeNext, sessionScope } from "../src/lib/auth-routing.ts";
+
+test("first-run and sign-in redirects preserve the protected destination", () => {
+  const next = "/scan/scn_123-4?tab=report&view=all";
+  for (const [needsSetup, path] of [[true, "/setup"], [false, "/login"]]) {
+    const url = new URL(authDestination(needsSetup, next), "https://example.org");
+    assert.equal(url.pathname, path);
+    assert.equal(safeNext(url.searchParams.get("next")), next);
+  }
+  assert.equal(safeNext("/tls"), "/tls");
+});
+
+test("rejects foreign destinations, malformed URLs, auth loops and fragments", () => {
+  for (const bad of [
+    null, "", "https://example.org", "//example.org/tls", "//[", "/\\example.org",
+    "/%2fexample.org", "/login", "/setup", "/api/auth/me", "/tls#token=private",
+  ]) assert.equal(safeNext(bad), "/app");
+});
+
+test("the data cache changes with the user, organization, role or authentication method", () => {
+  const session = { auth_method: "session", user: { id: "a" }, active_org: { id: "1", role: "owner" } };
+  const key = sessionScope(session);
+  assert.equal(sessionScope(structuredClone(session)), key);
+  for (const change of [
+    { user: { id: "b" } }, { active_org: { id: "2", role: "owner" } },
+    { active_org: { id: "1", role: "viewer" } }, { active_org: null }, { auth_method: "dev" },
+  ]) assert.notEqual(sessionScope({ ...session, ...change }), key);
+});
+
+test("setup takes priority and registration requires explicit open signup", () => {
+  for (const entry of [undefined, "/login", "/setup", "/signup"]) {
+    for (const signup_mode of ["open", "invite_only"]) {
+      assert.equal(allowedEntry(entry, { needs_setup: true, signup_mode }), "/setup");
+      const expected = entry === "/signup" && signup_mode === "open" ? "/signup" : "/login";
+      assert.equal(allowedEntry(entry, { needs_setup: false, signup_mode }), expected);
+    }
+  }
+});

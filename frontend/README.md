@@ -13,18 +13,22 @@ cp .env.example .env.local     # Windows: copy .env.example .env.local
 npm run dev                    # http://localhost:3000
 ```
 
-By default the app runs on **mock data** and needs no backend. To use a real backend, set in `.env.local`:
+The browser calls `/api/*` on the frontend origin. Next.js forwards those requests,
+including session cookies and live scan events, to `QP_BACKEND_URL` (default
+`http://127.0.0.1:8000`). Set this server URL before running `npm run build`
+or starting the dev server. Restart development after editing `.env.local`.
 
-```
-NEXT_PUBLIC_USE_MOCK=false
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
+Set the backend's `QP_PUBLIC_URL` to the browser-facing origin, such as
+`http://localhost:3000`. For local HTTP development only, set `QP_COOKIE_SECURE=false`
+in the backend. Keep secure cookies enabled on HTTPS deployments.
 
-Restart `npm run dev` after editing `.env.local` (`NEXT_PUBLIC_*` values are inlined at build time).
+To work without a backend, set `NEXT_PUBLIC_USE_MOCK=true` in development.
+Production builds always use the live API.
 
 Other commands:
 
 ```bash
+node --test tests/*.test.mjs  # transport and session routing tests (Node 24+)
 npx tsc --noEmit    # typecheck
 npm run lint        # ESLint
 npm run build       # production build
@@ -32,19 +36,37 @@ npm run build       # production build
 
 ## Routes
 
+The landing page is public. Before mounting the portfolio, scan report or TLS probe,
+the app checks `/api/auth/me`. A 401 triggers a setup check and a redirect to
+`/setup` or `/login`. The first administrator can set up the instance once.
+New users can register when the backend has `QP_SIGNUP_MODE=open`. Otherwise,
+they need an invitation. The backend enforces permissions on every request.
+
 | Route | What |
 |---|---|
 | `/` | Landing page + scan launcher |
+| `/setup` | First administrator and default organization |
+| `/login` | Email and password sign-in |
+| `/signup` | Create an account and organization when registration is open |
+| `/forgot-password` | Request a reset email or get instructions when email is disabled |
+| `/reset-password` | Set a new password using the latest emailed link |
+| `/verify-email` | Confirm an email address or request another link while signed in |
 | `/scan/[id]` | Live trace, readiness report, findings, auto-fix, CBOM, PR |
 | `/tls` | Live TLS 1.3 / hybrid post-quantum key-exchange probe |
 | `/app` | Organization portfolio: repos, API keys, suppressions, TLS endpoints |
+
+Reset and verification links carry a single-use token in the URL fragment.
+The page removes it from browser history on load. If you refresh before
+submitting, reopen the latest link in your email. A password reset signs the
+account out on every device.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/types.ts` | API contracts — mirrors `backend/app/schemas.py`. **Keep in sync.** |
-| `src/lib/api.ts` | The only module that talks to the backend; mock/live switch; SSE + polling trace |
+| `src/lib/api.ts` | Mock/live switch, API methods and SSE + polling trace |
+| `src/lib/http.ts` | Same-origin requests, CSRF and API errors |
 | `src/lib/mockData.ts` | Mock scan, trace, fix, CBOM and PR data |
 | `src/app/providers.tsx` | TanStack Query + sonner; `toastError()` for `{detail, code}` errors |
 | `src/app/globals.css` | Palette tokens: brass, lattice, breach, seaglass, abyss, vellum, mist |

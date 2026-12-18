@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown, History, LayoutGrid, Loader2, Radio } from "lucide-react";
 import { api, USE_MOCK } from "@/lib/api";
+import { SignOutButton } from "@/components/auth/SessionGate";
 import { fmtRelative, repoSlug, scoreColor, STATUS_LABEL } from "@/lib/format";
 import type { ScanStatus } from "@/types";
 
@@ -179,6 +180,7 @@ export function AppHeader({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
+          <SignOutButton />
         </div>
       </div>
     </header>

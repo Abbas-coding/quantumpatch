@@ -76,7 +76,7 @@ alembic upgrade head && alembic check                         # "No new upgrade 
 ```bash
 cd frontend
 npm ci
-cp .env.example .env.local      # NEXT_PUBLIC_USE_MOCK=false + NEXT_PUBLIC_API_URL to use a real backend
+cp .env.example .env.local      # Set QP_BACKEND_URL if the backend runs elsewhere
 npm run dev                     # http://localhost:3000
 npx tsc --noEmit && npm run lint
 ```
