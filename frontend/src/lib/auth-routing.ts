@@ -2,6 +2,7 @@ import type { Session, SetupStatus } from "./auth";
 
 /** Only return to known app routes. Never forward fragments containing invite/reset tokens. */
 export function safeNext(value: string | null): string {
+  if (value === "/verify-email") return value;
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\s#]/.test(value)) return "/app";
   const url = new URL(value, "https://local.invalid");
   if (url.origin !== "https://local.invalid") return "/app";

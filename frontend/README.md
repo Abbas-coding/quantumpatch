@@ -48,9 +48,17 @@ they need an invitation. The backend enforces permissions on every request.
 | `/setup` | First administrator and default organization |
 | `/login` | Email and password sign-in |
 | `/signup` | Create an account and organization when registration is open |
+| `/forgot-password` | Request a reset email or get instructions when email is disabled |
+| `/reset-password` | Set a new password using the latest emailed link |
+| `/verify-email` | Confirm an email address or request another link while signed in |
 | `/scan/[id]` | Live trace, readiness report, findings, auto-fix, CBOM, PR |
 | `/tls` | Live TLS 1.3 / hybrid post-quantum key-exchange probe |
 | `/app` | Organization portfolio: repos, API keys, suppressions, TLS endpoints |
+
+Reset and verification links carry a single-use token in the URL fragment.
+The page removes it from browser history on load. If you refresh before
+submitting, reopen the latest link in your email. A password reset signs the
+account out on every device.
 
 ## Layout
 

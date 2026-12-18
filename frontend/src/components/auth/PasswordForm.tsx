@@ -3,8 +3,7 @@
 import { useContext, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
-import { LogoMark } from "@/components/app/AppHeader";
+import { AuthScreen, EmailField, PasswordField, SubmitButton, field, link } from "./AuthFields";
 import { authenticate } from "@/lib/auth";
 import { safeNext, type AuthEntry } from "@/lib/auth-routing";
 import { ApiError } from "@/lib/http";
@@ -28,16 +27,12 @@ const copy = {
   },
 };
 
-const field = "mt-2 block h-12 w-full rounded-md border border-mist/60 bg-abyss-2 px-3 text-base text-vellum caret-lattice outline-none focus:border-lattice focus:ring-1 focus:ring-lattice";
-const link = "font-medium text-lattice underline-offset-4 hover:underline";
-
 export function PasswordForm({ entry }: { entry: AuthEntry }) {
   const signupOpen = useContext(SignupOpen);
   const next = safeNext(useSearchParams().get("next"));
   const query = "?next=" + encodeURIComponent(next);
   const creating = entry !== "/login";
   const { heading, description, action } = copy[entry];
-  const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [showLogin, setShowLogin] = useState(false);
@@ -74,14 +69,7 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[30rem] flex-col justify-center px-6 py-10 sm:px-10">
-      <Link href="/" className="mb-10 flex w-fit items-center gap-2 text-lg font-semibold tracking-tight">
-        <LogoMark size={30} />
-        <span>Quantum<span className="text-lattice">Patch</span></span>
-      </Link>
-      <h1 className="text-3xl font-semibold tracking-tight">{heading}</h1>
-      <p className="mt-2 text-pretty text-mist">{description}</p>
-
+    <AuthScreen heading={heading} description={description}>
       <form method="post" onSubmit={submit} aria-busy={pending} className="mt-7">
         <fieldset disabled={pending} className="space-y-5 text-sm font-medium">
           {creating && (
@@ -96,52 +84,17 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
               </label>
             </>
           )}
-          <label className="block">
-            Email address
-            <input className={field} type="email" name="email" autoComplete="username"
-              autoCapitalize="none" spellCheck={false} required maxLength={320} />
-          </label>
-          <div>
-            <label htmlFor="password">Password</label>
-            <div className="relative">
-              <input
-                className={field + " pr-12"}
-                id="password"
-                name="password"
-                type={visible ? "text" : "password"}
-                required
-                minLength={creating ? 12 : undefined}
-                maxLength={creating ? 256 : 1024}
-                autoComplete={creating ? "new-password" : "current-password"}
-                autoCapitalize="none"
-                spellCheck={false}
-                aria-describedby={creating ? "password-help" : undefined}
-              />
-              <button
-                type="button"
-                onClick={() => setVisible(!visible)}
-                aria-label={visible ? "Hide password" : "Show password"}
-                className="absolute inset-y-0 right-0 grid w-12 place-items-center rounded-md text-mist hover:text-vellum"
-              >
-                {visible ? <EyeOff size={19} /> : <Eye size={19} />}
-              </button>
-            </div>
-            {creating && (
-              <p id="password-help" className="mt-2 font-normal text-mist">
-                Use 12–256 characters. Avoid common passwords and your email address.
-              </p>
-            )}
-          </div>
+          <EmailField />
+          <PasswordField
+            creating={creating}
+            helpLink={!creating && <Link className={link} href="/forgot-password">Forgot password?</Link>}
+          />
           {error && (
             <p role="alert" className="text-breach">
               {error} {showLogin && <Link className={link} href={"/login" + query}>Sign in</Link>}
             </p>
           )}
-          <button type="submit" className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-brass px-4 text-base font-semibold text-abyss hover:brightness-110 disabled:opacity-70">
-            {pending ? <LoaderCircle size={18} className="animate-spin motion-reduce:animate-none" /> : null}
-            {pending ? "Please wait…" : action}
-            {!pending && <ArrowRight size={18} />}
-          </button>
+          <SubmitButton pending={pending} action={action} />
         </fieldset>
       </form>
 
@@ -157,6 +110,6 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
           Already have an account? <Link className={link} href={"/login" + query}>Sign in</Link>
         </p>
       )}
-    </main>
+    </AuthScreen>
   );
 }

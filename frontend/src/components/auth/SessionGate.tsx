@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
+import Link from "next/link";
 import { redirect, usePathname, useSearchParams } from "next/navigation";
 import { QueryScope } from "@/app/providers";
 import { useLogout, useSession, useSetupStatus } from "@/hooks/use-session";
@@ -43,7 +44,8 @@ function LiveGate({ children, entry }: GateProps) {
   const pathname = usePathname();
   const params = useSearchParams();
   const session = useSession();
-  const setup = useSetupStatus(session.data === null);
+  const unverified = session.data?.user?.email_verified === false;
+  const setup = useSetupStatus(session.data === null || unverified);
   const logout = useLogout();
 
   if (session.isError || (session.data === null && setup.isError)) {
@@ -71,6 +73,12 @@ function LiveGate({ children, entry }: GateProps) {
   return (
     <SignOut.Provider value={session.data.auth_method === "session" ? logout : null}>
       <QueryScope key={sessionScope(session.data)}>
+        {unverified && setup.data?.email_enabled && (
+          <p className="bg-abyss-2 px-4 py-2 text-center text-sm">
+            Check your inbox to verify your email.{" "}
+            <Link href="/verify-email" className="text-lattice hover:underline">Request another link</Link>
+          </p>
+        )}
         {session.data.active_org ? children : (
           <main className="grid min-h-dvh place-content-center gap-4 text-center">
             <p>Ask an organization owner for an invitation to access this workspace.</p>

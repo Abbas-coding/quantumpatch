@@ -64,3 +64,30 @@ export async function authenticate(entry: AuthEntry, form: FormData) {
     throw new ApiError("Allow cookies for this site and sign in again.", "SESSION_NOT_SAVED", 0);
   }
 }
+
+export function requestPasswordReset(email: string) {
+  return request<{ ok: boolean; email_enabled: boolean }>("/api/auth/password/forgot", {
+    method: "POST",
+    body: JSON.stringify({ email: email.trim() }),
+  });
+}
+
+export function resetPassword(token: string, password: string) {
+  return request<{ ok: boolean }>("/api/auth/password/reset", {
+    method: "POST",
+    body: JSON.stringify({ token, password }),
+  });
+}
+
+export function verifyEmail(token: string) {
+  return request<{ ok: boolean }>("/api/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+export function resendVerification() {
+  return request<{ sent: boolean; already_verified: boolean }>("/api/auth/verify-email/resend", {
+    method: "POST",
+  });
+}
