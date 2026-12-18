@@ -45,8 +45,11 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Auth tests turn it off with monkeypatch.setenv("QP_DEV_MODE", "false").
     monkeypatch.setenv("QP_DEV_MODE", "true")
     monkeypatch.setenv("QP_SECRET_KEY", "test-secret-key-0123456789abcdef0123456789")
-    for legacy in ("AUTH_REQUIRED", "AUTH_JWT_SECRET"):
-        monkeypatch.delenv(legacy, raising=False)
+    # Settings from a developer's own backend/.env must not change test results
+    for var in ("AUTH_REQUIRED", "AUTH_JWT_SECRET", "QP_SIGNUP_MODE", "QP_ADMIN_EMAIL", "QP_ADMIN_PASSWORD",
+                "QP_PUBLIC_URL", "QP_COOKIE_SECURE", "SMTP_HOST", "SMTP_FROM", "GITHUB_OAUTH_CLIENT_ID",
+                "GITHUB_OAUTH_CLIENT_SECRET", "GITHUB_OAUTH_REDIRECT_URL"):
+        monkeypatch.delenv(var, raising=False)
 
     from app.rate_limit import rate_limiter
 

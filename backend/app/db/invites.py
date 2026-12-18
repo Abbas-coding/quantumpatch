@@ -13,7 +13,13 @@ from sqlalchemy import select, update
 
 from app.db._util import new_id, now_iso
 from app.db.session import _get_sessionmaker
-from app.db.users import UserRecord, _new_user_row
+from app.db.users import (
+    NewIdentity,
+    UserRecord,
+    _apply_identity_profile,
+    _identity_row,
+    _new_user_row,
+)
 from app.db.users import _to_record as _user_record
 from app.models import Invite, Membership, Organization
 from app.security import as_utc, hash_token, new_token, normalize_email, utcnow
@@ -129,18 +135,24 @@ async def accept_invite(invite: InviteRecord, user_id: str) -> bool:
     return True
 
 
-async def accept_invite_as_new_user(invite: InviteRecord, name: str, password_hash: str) -> UserRecord | None:
-    """Create the invited person's account and membership in one step. None if the invite is no
-    longer pending. Raises IntegrityError if an account with the email exists (nothing is changed).
-    The email counts as verified: the invite link reached it."""
+async def accept_invite_as_new_user(
+    invite: InviteRecord, name: str, password_hash: str | None, *, identity: NewIdentity | None = None
+) -> UserRecord | None:
+    """Create the invited person's account and membership in one step (with `identity`, signing in
+    through e.g. GitHub instead of a password). None if the invite is no longer pending. Raises
+    IntegrityError if the account or identity exists (nothing is changed). The email counts as
+    verified: the invite link reached it."""
     _, maker = _get_sessionmaker()
     async with maker() as session:
         if not await _claim(session, invite.id):
             return None
         row = _new_user_row(invite.email, name, password_hash, email_verified=True)
+        _apply_identity_profile(row, identity)
         session.add(row)
         await session.flush()
         await _ensure_membership(session, invite.org_id, row.id, invite.role)
+        if identity is not None:
+            session.add(_identity_row(row.id, identity))
         await session.commit()
     return _user_record(row)
 

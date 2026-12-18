@@ -35,6 +35,7 @@ from app.security import InvalidEmailError, needs_rehash, normalize_email
 from app.security.config import signup_mode
 from app.security.csrf import csrf_token_for
 from app.services import email as mail
+from app.services import github_oauth
 
 router = APIRouter()
 
@@ -74,7 +75,7 @@ async def setup_status() -> dict[str, object]:
     return {
         "needs_setup": await db.count_users() == 0,
         "signup_mode": signup_mode(),
-        "providers": {"password": True, "github": False},
+        "providers": {"password": True, "github": github_oauth.github_oauth_enabled()},
         "email_enabled": mail.email_enabled(),  # false: invites are shared as links, resets go via an admin
     }
 

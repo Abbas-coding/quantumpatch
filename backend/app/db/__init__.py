@@ -41,6 +41,14 @@ from app.db.events import (
     unsubscribe,
 )
 from app.db.findings import get_finding, list_findings, save_findings, update_finding
+from app.db.identities import (
+    IdentityRecord,
+    get_identity_owner,
+    link_identity,
+    list_identities,
+    sign_in_with_identity,
+    unlink_identity,
+)
 from app.db.invites import (
     InviteRecord,
     accept_invite,
@@ -102,6 +110,7 @@ from app.db.tls import (
 from app.db.users import (
     MemberRecord,
     MembershipRecord,
+    NewIdentity,
     UserRecord,
     add_membership,
     change_membership,
@@ -125,6 +134,13 @@ from app.db.vcs import (
 )
 
 __all__ = [
+    "IdentityRecord",
+    "get_identity_owner",
+    "NewIdentity",
+    "link_identity",
+    "list_identities",
+    "sign_in_with_identity",
+    "unlink_identity",
     "PASSWORD_RESET",
     "VERIFY_EMAIL",
     "InviteRecord",

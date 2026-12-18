@@ -97,7 +97,8 @@ On first start, open the app and create the admin account (or set `QP_ADMIN_EMAI
 in `backend/.env` to create it automatically). New people join by invitation unless you set
 `QP_SIGNUP_MODE=open`. Email (SMTP settings in `backend/.env.example`) is optional: without it, admins
 share invite links themselves, and a forgotten password is reset on the server with
-`docker compose exec app python -m app.cli reset-password EMAIL`. For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips
+`docker compose exec app python -m app.cli reset-password EMAIL`. "Continue with GitHub" appears once you set
+`GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` (see `backend/.env.example`). For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips
 sign-in. Never enable it on a server others can reach.
 
 That starts two containers: the app and PostgreSQL. PostgreSQL stores everything and is also the

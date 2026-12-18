@@ -12,7 +12,7 @@ from sqlalchemy import func, select, text, update
 from app.db._util import new_id, now_iso
 from app.db.orgs import DEFAULT_ORG_ID
 from app.db.session import _get_sessionmaker
-from app.models import Membership, Organization, User
+from app.models import Membership, Organization, User, UserIdentity
 from app.security import as_utc, normalize_email, utcnow
 
 
@@ -112,6 +112,30 @@ def _new_user_row(email: str, name: str, password_hash: str | None, **flags) -> 
     )
 
 
+@dataclass(frozen=True)
+class NewIdentity:
+    """An external sign-in to attach while creating an account (e.g. GitHub)."""
+
+    provider: str
+    provider_user_id: str
+    email: str | None = None
+    login: str | None = None
+    avatar_url: str | None = None
+
+
+def _identity_row(user_id: str, identity: NewIdentity) -> UserIdentity:
+    now = utcnow()
+    return UserIdentity(id=f"idn_{new_id()}", user_id=user_id, provider=identity.provider,
+                        provider_user_id=identity.provider_user_id, email=identity.email, created_at=now,
+                        last_used_at=now)
+
+
+def _apply_identity_profile(row: User, identity: NewIdentity | None) -> None:
+    if identity and identity.provider == "github":
+        row.github_login = identity.login
+        row.avatar_url = identity.avatar_url
+
+
 def _slug_for(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "workspace"
     return f"{base}-{new_id()[:6]}"
@@ -147,21 +171,33 @@ async def create_first_admin(email: str, name: str, password_hash: str, org_name
     return _to_record(row)
 
 
-async def create_user_with_org(email: str, name: str, password_hash: str, org_name: str) -> tuple[UserRecord, str]:
+async def create_user_with_org(
+    email: str,
+    name: str,
+    password_hash: str | None,
+    org_name: str,
+    *,
+    identity: NewIdentity | None = None,
+    email_verified: bool = False,
+) -> tuple[UserRecord, str]:
     """Self-service sign-up: a new user who owns a new organization. Returns (user, org id).
+    With `identity`, the external sign-in is attached in the same transaction.
 
-    Raises sqlalchemy IntegrityError if the email is already registered.
+    Raises sqlalchemy IntegrityError if the email (or identity) is already registered.
     """
     ts = now_iso()
     org_name = org_name.strip()[:200] or "My workspace"
     org = Organization(id=f"org_{new_id()}", name=org_name, slug=_slug_for(org_name), plan="free",
                        monthly_llm_budget_usd=5.0, created_at=ts, updated_at=ts)
-    row = _new_user_row(email, name, password_hash)
+    row = _new_user_row(email, name, password_hash, email_verified=email_verified)
+    _apply_identity_profile(row, identity)
     _, maker = _get_sessionmaker()
     async with maker() as session:
         session.add_all([org, row])
         await session.flush()
         session.add(Membership(id=f"mem_{new_id()}", org_id=org.id, user_id=row.id, role="owner", created_at=ts))
+        if identity is not None:
+            session.add(_identity_row(row.id, identity))
         await session.commit()
     return _to_record(row), org.id
 
