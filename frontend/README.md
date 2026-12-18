@@ -34,10 +34,23 @@ Other commands:
 
 ```bash
 npm test            # authentication and transport tests (Node 24+)
+npm run e2e         # end-to-end tests in Chromium (see below)
 npx tsc --noEmit    # typecheck
 npm run lint        # ESLint
 npm run build       # production build
 ```
+
+## End-to-end tests
+
+`npm run e2e` builds the app, starts the real backend (fresh SQLite database, sign-in required,
+no LLM keys) on port 8010 and the production web server on port 3010, then runs the Playwright
+tests in `e2e/`: first-run setup, sign-in and sign-out, a live scan of
+`github.com/octocat/Hello-World` (needs internet), one-time API key and invitation links, viewer
+restrictions and organization switching.
+
+First time on a machine: `npx playwright install chromium`, plus its system libraries
+(`sudo npx playwright install-deps chromium` on Linux or WSL). The backend runs with
+`backend/.venv/bin/python` if it exists; otherwise set `QP_E2E_PYTHON`.
 
 ## Routes
 
