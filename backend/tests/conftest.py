@@ -61,4 +61,7 @@ async def fresh_database(isolated_env):
             await conn.run_sync(Base.metadata.drop_all)
             await conn.run_sync(Base.metadata.create_all)
     yield
+    from app.event_broker import event_broker
+
+    await event_broker.aclose()
     await dispose_engines()

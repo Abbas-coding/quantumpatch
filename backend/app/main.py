@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.errors import register_exception_handlers
 from app.api.routers import ALL_ROUTERS
 from app.db import dispose_engines, init_db, is_postgres
+from app.event_broker import event_broker
 from app.services.jobs import shutdown_background_tasks
 from app.worker import run_worker
 
@@ -61,6 +62,7 @@ async def lifespan(_app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await worker_task
     await shutdown_background_tasks()  # stop in-process tasks before closing their connections
+    await event_broker.aclose()
     await dispose_engines()
 
 
