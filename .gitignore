@@ -42,6 +42,10 @@ Thumbs.db
 
 # Local-only notes, planning & roadmap (never published)
 .private/
+# Local agent instructions and project context (root only; frontend/AGENTS.md is tracked)
+/AGENTS.md
+/CLAUDE.md
+/CONTEXT.md
 
 # Extra Python / tooling caches
 .venv*/
