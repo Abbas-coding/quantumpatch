@@ -89,7 +89,7 @@ A GitLab CI template lives in [`integrations/gitlab-ci/`](integrations/gitlab-ci
 ```bash
 echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env   # required: signs sessions and CSRF tokens
 cp backend/.env.example backend/.env                 # optional: LLM provider key(s), GitHub settings
-docker compose up --build                            # API on http://localhost:8000
+docker compose up --build                            # http://localhost
 ```
 
 Authentication is always on in this setup: browsers sign in, and the CLI, CI and MCP server use API keys.
@@ -101,8 +101,14 @@ share invite links themselves, and a forgotten password is reset on the server w
 `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` (see `backend/.env.example`). For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips
 sign-in. Never enable it on a server others can reach.
 
-That starts two containers: the app and PostgreSQL. PostgreSQL stores everything and is also the
-job queue and live-event channel, so nothing else is needed. Database migrations run automatically on start.
+That starts four containers: Caddy (the only one published), the web app, the API and PostgreSQL.
+Caddy sends `/api/*` to the API and everything else to the web app, so the browser, the CLI and the
+MCP server all use one address (the API is at `http://localhost/api/...`). PostgreSQL stores
+everything and is also the job queue and live-event channel. Database migrations run automatically.
+
+On a server with a domain, add `QP_SITE_ADDRESS=qp.example.com` and `QP_PUBLIC_URL=https://qp.example.com`
+to `.env`: Caddy then gets and renews an HTTPS certificate automatically. If port 80 is taken, set
+`QP_HTTP_PORT=8080` and `QP_PUBLIC_URL=http://localhost:8080`.
 
 To run background jobs in separate containers (e.g. on a busy instance):
 
@@ -110,8 +116,8 @@ To run background jobs in separate containers (e.g. on a busy instance):
 QP_MODE=api docker compose --profile workers up --build --scale worker=3
 ```
 
-Then run the web app from [`frontend/`](frontend/README.md) (live by default).
-For local development without Docker, see [CONTRIBUTING.md](CONTRIBUTING.md).
+For local development without Docker (the web app's dev server forwards `/api` to a local API),
+see [`frontend/`](frontend/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository layout
 

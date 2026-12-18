@@ -1,17 +1,32 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { QueryScope, toastError } from "@/app/providers";
 import Link from "next/link";
 import { redirect, usePathname, useSearchParams } from "next/navigation";
-import { QueryScope } from "@/app/providers";
+import { notifySessionChange } from "@/lib/session-events";
 import { useLogout, useSession, useSetupStatus } from "@/hooks/use-session";
 import { USE_MOCK } from "@/lib/api";
-import { allowedEntry, authDestination, safeNext, sessionScope, type AuthEntry } from "@/lib/auth-routing";
+import { switchOrganization, type Session, type SetupStatus } from "@/lib/auth";
+import {
+  allowedEntry,
+  authDestination,
+  githubError,
+  isPersonalSettings,
+  safeNext,
+  sessionScope,
+  type AuthEntry,
+} from "@/lib/auth-routing";
 
-const SignOut = createContext<ReturnType<typeof useLogout> | null>(null);
+export const SessionControls = createContext<{
+  logout: ReturnType<typeof useLogout>;
+  refresh: () => Promise<void>;
+  switchTo: (id: string) => Promise<void>;
+} | null>(null);
 
 export function SignOutButton() {
-  const logout = useContext(SignOut);
+  const logout = useContext(SessionControls)?.logout;
   if (!logout) return null;
   return (
     <button
@@ -28,7 +43,8 @@ export function SessionPending() {
   return <main className="grid min-h-dvh place-items-center text-mist" role="status">Checking session…</main>;
 }
 
-export const SignupOpen = createContext(false);
+export const AuthOptions = createContext<SetupStatus | null>(null);
+export const CurrentSession = createContext<Session | null>(null);
 
 type GateProps = { children: ReactNode; entry?: AuthEntry };
 
@@ -47,6 +63,29 @@ function LiveGate({ children, entry }: GateProps) {
   const unverified = session.data?.user?.email_verified === false;
   const setup = useSetupStatus(session.data === null || unverified);
   const logout = useLogout();
+  const [switching, setSwitching] = useState(false);
+
+  async function refresh() {
+    await session.refetch();
+  }
+
+  async function switchTo(id: string) {
+    if (switching || id === session.data?.active_org?.id) return;
+    // Unmount the old query client and live streams before changing the shared cookie session.
+    flushSync(() => setSwitching(true));
+    try {
+      await switchOrganization(id);
+      notifySessionChange();
+      window.location.replace("/app");
+    } catch (error) {
+      // A lost response doesn't tell us whether the server committed the switch.
+      await refresh();
+      setSwitching(false);
+      toastError(error);
+    }
+  }
+
+  if (switching) return <main role="status" className="m-auto text-mist">Switching organization…</main>;
 
   if (session.isError || (session.data === null && setup.isError)) {
     const failed = session.isError ? session : setup;
@@ -64,14 +103,20 @@ function LiveGate({ children, entry }: GateProps) {
     if (!setup.data) return <SessionPending />;
     const next = entry ? safeNext(params.get("next")) : pathname + (params.size ? "?" + params : "");
     if (entry !== allowedEntry(entry, setup.data)) {
-      redirect(authDestination(setup.data.needs_setup, next));
+      const error = params.get("error");
+      const suffix = error && githubError(error) ? "&error=" + encodeURIComponent(error) : "";
+      redirect(authDestination(setup.data.needs_setup, next) + suffix);
     }
-    return <SignupOpen.Provider value={setup.data.signup_mode === "open"}>{children}</SignupOpen.Provider>;
+    return <AuthOptions.Provider value={setup.data}>{children}</AuthOptions.Provider>;
   }
-  if (entry) redirect(safeNext(params.get("next")));
+  if (entry) {
+    const error = params.get("error");
+    if (error && githubError(error)) redirect("/settings/account?error=" + encodeURIComponent(error));
+    redirect(safeNext(params.get("next")));
+  }
 
   return (
-    <SignOut.Provider value={session.data.auth_method === "session" ? logout : null}>
+    <SessionControls.Provider value={session.data.auth_method === "session" ? { logout, refresh, switchTo } : null}>
       <QueryScope key={sessionScope(session.data)}>
         {unverified && setup.data?.email_enabled && (
           <p className="bg-abyss-2 px-4 py-2 text-center text-sm">
@@ -79,13 +124,16 @@ function LiveGate({ children, entry }: GateProps) {
             <Link href="/verify-email" className="text-lattice hover:underline">Request another link</Link>
           </p>
         )}
-        {session.data.active_org ? children : (
+        {session.data.active_org || isPersonalSettings(pathname) ? (
+          <CurrentSession.Provider value={session.data}>{children}</CurrentSession.Provider>
+        ) : (
           <main className="grid min-h-dvh place-content-center gap-4 text-center">
             <p>Ask an organization owner for an invitation to access this workspace.</p>
+            <Link className="text-lattice" href="/settings/account">Account settings</Link>
             <SignOutButton />
           </main>
         )}
       </QueryScope>
-    </SignOut.Provider>
+    </SessionControls.Provider>
   );
 }

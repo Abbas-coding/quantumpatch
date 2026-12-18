@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allowedEntry, authDestination, safeNext, sessionScope } from "../src/lib/auth-routing.ts";
+import { isPersonalSettings, githubError, allowedEntry, authDestination, safeNext, sessionScope } from "../src/lib/auth-routing.ts";
 
 test("first-run and sign-in redirects preserve the protected destination", () => {
   const next = "/scan/scn_123-4?tab=report&view=all";
@@ -36,5 +36,26 @@ test("setup takes priority and registration requires explicit open signup", () =
       const expected = entry === "/signup" && signup_mode === "open" ? "/signup" : "/login";
       assert.equal(allowedEntry(entry, { needs_setup: false, signup_mode }), expected);
     }
+  }
+});
+
+test("account linking has a safe return path and only known callback errors are displayed", () => {
+  assert.equal(safeNext("/settings/account"), "/settings/account");
+  assert.equal(safeNext("/settings/account?next=//example.org"), "/app");
+  for (const code of ["github_cancelled", "github_state_mismatch", "github_not_linked",
+    "github_link_signed_out", "github_linked_elsewhere", "invite_email_mismatch", "invite_invalid"]) {
+    assert.ok(githubError(code));
+  }
+  assert.equal(githubError("arbitrary input"), undefined);
+});
+
+test("only personal settings can be accessed without an active organization", () => {
+  for (const page of ["account", "security", "sessions"]) {
+    const path = "/settings/" + page;
+    assert.equal(isPersonalSettings(path), true);
+    assert.equal(safeNext(path), path);
+  }
+  for (const path of ["/app", "/settings/members", "/settings/account/extra", "/settings/api-keys"]) {
+    assert.equal(isPersonalSettings(path), false);
   }
 });

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/hooks/use-session";
 import { resendVerification, resetPassword, verifyEmail } from "@/lib/auth";
-import { takeEmailToken } from "@/lib/email-link";
+import { useEmailToken } from "@/hooks/use-email-token";
+import { notifySessionChange } from "@/lib/session-events";
 import { ApiError } from "@/lib/http";
 import { AuthScreen, PasswordField, link } from "./AuthFields";
 import { RecoveryForm, RecoveryLink } from "./RecoveryForm";
@@ -16,21 +17,11 @@ export function EmailLink({ purpose }: { purpose: "reset" | "verify" }) {
   const [invalid, setInvalid] = useState(false);
   const reset = purpose === "reset";
 
-  useEffect(() => {
-    let active = true;
-    function readLink() {
-      setDone(false);
-      setInvalid(false);
-      setToken(takeEmailToken(window));
-    }
-    // Only the active mount may remove the fragment, including in React Strict Mode.
-    queueMicrotask(() => { if (active) readLink(); });
-    window.addEventListener("hashchange", readLink);
-    return () => {
-      active = false;
-      window.removeEventListener("hashchange", readLink);
-    };
-  }, []);
+  useEmailToken((value) => {
+    setDone(false);
+    setInvalid(false);
+    setToken(value);
+  });
 
   if (token === undefined) return <p role="status" className="m-auto">Opening link…</p>;
   if (done) {
@@ -67,6 +58,7 @@ export function EmailLink({ purpose }: { purpose: "reset" | "verify" }) {
     setToken(null);
     setDone(true);
     // Reset revokes all sessions for the account. Verification changes /me.
+    notifySessionChange();
     void client.resetQueries({ queryKey: ["auth", "session"] });
   }
 

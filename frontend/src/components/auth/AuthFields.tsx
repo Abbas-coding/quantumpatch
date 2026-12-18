@@ -19,8 +19,8 @@ export function AuthScreen({ heading, description, children }: {
         <LogoMark size={30} />
         <span>Quantum<span className="text-lattice">Patch</span></span>
       </Link>
-      <h1 className="text-3xl font-semibold tracking-tight">{heading}</h1>
-      <p className="mt-2 text-pretty text-mist">{description}</p>
+      <h1 className="break-words text-3xl font-semibold tracking-tight">{heading}</h1>
+      <p className="mt-2 text-pretty break-words text-mist">{description}</p>
 
       {children}
     </main>
@@ -37,23 +37,24 @@ export function EmailField() {
   );
 }
 
-export function PasswordField({ creating, label = "Password", helpLink }: {
+export function PasswordField({ creating, label = "Password", name = "password", helpLink }: {
   creating: boolean;
   label?: string;
+  name?: string;
   helpLink?: ReactNode;
 }) {
   const [visible, setVisible] = useState(false);
   return (
     <div>
       <div className="flex flex-wrap justify-between gap-2">
-        <label htmlFor="password">{label}</label>
+        <label htmlFor={name}>{label}</label>
         {helpLink}
       </div>
       <div className="relative">
         <input
           className={field + " pr-12"}
-          id="password"
-          name="password"
+          id={name}
+          name={name}
           type={visible ? "text" : "password"}
           required
           minLength={creating ? 12 : undefined}
@@ -66,7 +67,7 @@ export function PasswordField({ creating, label = "Password", helpLink }: {
         <button
           type="button"
           onClick={() => setVisible(!visible)}
-          aria-label={visible ? "Hide password" : "Show password"}
+          aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`}
           className="absolute inset-y-0 right-0 grid w-12 place-items-center rounded-md text-mist hover:text-vellum"
         >
           {visible ? <EyeOff size={19} /> : <Eye size={19} />}

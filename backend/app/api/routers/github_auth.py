@@ -183,9 +183,13 @@ async def _sign_in(request: Request, flow: dict, profile: github_oauth.GitHubPro
             await db.record_auth_event("login", False, user_id=user.id, email=user.email, ip_address=ip,
                                        detail="github inactive")
             return _fail("account_disabled")
-        if invite is not None and invite.email == user.email:
-            await db.accept_invite(invite, user.id)
-        return await _signed_in(request, user, flow, event="login")
+        if invite is not None:
+            if invite.email != user.email:
+                return _fail("invite_email_mismatch")
+            if not await db.accept_invite(invite, user.id):
+                return _fail("invite_invalid")
+        return await _signed_in(request, user, flow, event="login",
+                                preferred_org_id=invite.org_id if invite else None)
 
     # No account is linked to this GitHub account yet.
     if await db.count_users() == 0:
@@ -221,9 +225,11 @@ async def _sign_in(request: Request, flow: dict, profile: github_oauth.GitHubPro
     return await _signed_in(request, user, flow, event="signup")
 
 
-async def _signed_in(request: Request, user: db.UserRecord, flow: dict, *, event: str) -> RedirectResponse:
+async def _signed_in(
+    request: Request, user: db.UserRecord, flow: dict, *, event: str, preferred_org_id: str | None = None,
+) -> RedirectResponse:
     await db.record_auth_event(event, True, user_id=user.id, email=user.email, ip_address=client_ip(request),
                                user_agent=request.headers.get("user-agent"), detail="github")
     response = _go(_safe_next(flow.get("next")))
-    await start_session(request, response, user)
+    await start_session(request, response, user, preferred_org_id=preferred_org_id)
     return response

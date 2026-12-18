@@ -1,0 +1,24 @@
+# QuantumPatch front door (used by docker-compose.yml): one address for the web app and the API.
+#
+#   /api/*  -> backend (app:8000)     everything else -> web app (frontend:3000)
+#
+# QP_SITE_ADDRESS
+#   Default ":80" serves plain HTTP on any host name (fine on your own machine: browsers treat
+#   http://localhost as secure). Set it to your domain, e.g. qp.example.com, and Caddy gets and
+#   renews an HTTPS certificate automatically (ports 80 and 443 must be reachable).
+#
+# Client IPs: Caddy ignores any X-Forwarded-For a visitor sends and sets it to the visitor's real
+# address (Caddy only trusts incoming forwarding headers from proxies listed in trusted_proxies,
+# and none are). The backend trusts this header because only Caddy can reach it. If you put
+# another proxy or load balancer in front of Caddy, add its addresses with trusted_proxies.
+
+{$QP_SITE_ADDRESS::80} {
+	handle /api/* {
+		# No compression here: it would hold back live scan events (server-sent events)
+		reverse_proxy app:8000
+	}
+	handle {
+		encode zstd gzip
+		reverse_proxy frontend:3000
+	}
+}

@@ -91,3 +91,88 @@ export function resendVerification() {
     method: "POST",
   });
 }
+
+export interface InvitePreview {
+  org_name: string;
+  email: string;
+  role: WorkspaceRole;
+  expires_at: string;
+  account_exists: boolean;
+}
+
+export function previewInvite(token: string, signal?: AbortSignal) {
+  return request<InvitePreview>("/api/invites/preview", {
+    method: "POST", body: JSON.stringify({ token }), signal,
+  });
+}
+
+export async function acceptInvite(token: string, account?: { name: string; password: string }) {
+  const result = await request<{ org_id: string }>("/api/invites/accept", {
+    method: "POST", body: JSON.stringify({ token, ...account }),
+  });
+  // The invitation has been consumed even if the session check fails. Never submit it twice.
+  const session = await getSession().catch(() => null);
+  return session?.auth_method === "session" && session.active_org?.id === result.org_id;
+}
+
+export type GitHubIntent = { intent: "link" } | { intent: "invite"; invite_token: string };
+
+export async function startGitHub(intent: GitHubIntent) {
+  const next = intent.intent === "link" ? "/settings/account" : "/app";
+  const { authorize_url } = await request<{ authorize_url: string }>("/api/auth/github/start", {
+    method: "POST", body: JSON.stringify({ ...intent, next }),
+  });
+  const url = new URL(authorize_url);
+  if (url.origin !== "https://github.com" || url.pathname !== "/login/oauth/authorize") {
+    throw new ApiError("Couldn’t start GitHub sign-in. Try again.", "INVALID_PROVIDER_URL", 0);
+  }
+  return url.href;
+}
+
+export interface BrowserSession {
+  id: string;
+  current: boolean;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  ip_address: string | null;
+  user_agent: string | null;
+}
+
+export function listSessions(signal?: AbortSignal) {
+  return request<BrowserSession[]>("/api/account/sessions", { signal });
+}
+
+export function revokeSession(id: string) {
+  return request<{ id: string; current: boolean }>(
+    `/api/account/sessions/${encodeURIComponent(id)}`, { method: "DELETE" },
+  );
+}
+
+export function logoutAll() {
+  return request<{ ok: boolean; revoked: number }>("/api/auth/logout-all", { method: "POST" });
+}
+
+export function changePassword(form: FormData) {
+  return request<{ ok: boolean; other_sessions_revoked: number }>("/api/auth/password/change", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: form.get("current_password") ?? "",
+      new_password: form.get("new_password"),
+    }),
+  });
+}
+
+export function disconnectGitHub() {
+  return request<{ ok: boolean }>("/api/account/identities/github", { method: "DELETE" });
+}
+
+export async function switchOrganization(orgId: string) {
+  const result = await request<{ active_org: Membership }>("/api/orgs/switch", {
+    method: "POST",
+    body: JSON.stringify({ org_id: orgId }),
+  });
+  if (result.active_org.id !== orgId) {
+    throw new ApiError("Couldn’t confirm the active organization.", "ORG_SWITCH_FAILED", 0);
+  }
+}
