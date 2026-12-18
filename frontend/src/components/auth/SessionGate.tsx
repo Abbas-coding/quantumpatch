@@ -6,7 +6,8 @@ import { redirect, usePathname, useSearchParams } from "next/navigation";
 import { QueryScope } from "@/app/providers";
 import { useLogout, useSession, useSetupStatus } from "@/hooks/use-session";
 import { USE_MOCK } from "@/lib/api";
-import { allowedEntry, authDestination, safeNext, sessionScope, type AuthEntry } from "@/lib/auth-routing";
+import type { Session, SetupStatus } from "@/lib/auth";
+import { githubError, allowedEntry, authDestination, safeNext, sessionScope, type AuthEntry } from "@/lib/auth-routing";
 
 const SignOut = createContext<ReturnType<typeof useLogout> | null>(null);
 
@@ -28,7 +29,8 @@ export function SessionPending() {
   return <main className="grid min-h-dvh place-items-center text-mist" role="status">Checking session…</main>;
 }
 
-export const SignupOpen = createContext(false);
+export const AuthOptions = createContext<SetupStatus | null>(null);
+export const CurrentSession = createContext<Session | null>(null);
 
 type GateProps = { children: ReactNode; entry?: AuthEntry };
 
@@ -64,11 +66,17 @@ function LiveGate({ children, entry }: GateProps) {
     if (!setup.data) return <SessionPending />;
     const next = entry ? safeNext(params.get("next")) : pathname + (params.size ? "?" + params : "");
     if (entry !== allowedEntry(entry, setup.data)) {
-      redirect(authDestination(setup.data.needs_setup, next));
+      const error = params.get("error");
+      const suffix = error && githubError(error) ? "&error=" + encodeURIComponent(error) : "";
+      redirect(authDestination(setup.data.needs_setup, next) + suffix);
     }
-    return <SignupOpen.Provider value={setup.data.signup_mode === "open"}>{children}</SignupOpen.Provider>;
+    return <AuthOptions.Provider value={setup.data}>{children}</AuthOptions.Provider>;
   }
-  if (entry) redirect(safeNext(params.get("next")));
+  if (entry) {
+    const error = params.get("error");
+    if (error && githubError(error)) redirect("/settings/account?error=" + encodeURIComponent(error));
+    redirect(safeNext(params.get("next")));
+  }
 
   return (
     <SignOut.Provider value={session.data.auth_method === "session" ? logout : null}>
@@ -79,7 +87,9 @@ function LiveGate({ children, entry }: GateProps) {
             <Link href="/verify-email" className="text-lattice hover:underline">Request another link</Link>
           </p>
         )}
-        {session.data.active_org ? children : (
+        {session.data.active_org || pathname === "/settings/account" ? (
+          <CurrentSession.Provider value={session.data}>{children}</CurrentSession.Provider>
+        ) : (
           <main className="grid min-h-dvh place-content-center gap-4 text-center">
             <p>Ask an organization owner for an invitation to access this workspace.</p>
             <SignOutButton />

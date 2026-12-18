@@ -65,13 +65,17 @@ def checked_credentials(email: str, password: str) -> str:
     return normalized
 
 
-async def start_session(request: Request, response: Response, user: db.UserRecord) -> dict[str, object]:
+async def start_session(
+    request: Request, response: Response, user: db.UserRecord, *, preferred_org_id: str | None = None,
+) -> dict[str, object]:
     """Sign `user` in: replace any session this browser had, set cookies, describe the result."""
     if old_token := request.cookies.get(SESSION_COOKIE):
         if old := await db.get_session_by_token(old_token):
             await db.revoke_session(old.id)  # never reuse a session across sign-ins
     memberships = await db.list_memberships(user.id)
     active_org_id = memberships[0].org_id if memberships else None
+    if preferred_org_id and any(m.org_id == preferred_org_id for m in memberships):
+        active_org_id = preferred_org_id
     token, session = await db.create_session(
         user.id, active_org_id, ip_address=client_ip(request), user_agent=request.headers.get("user-agent")
     )

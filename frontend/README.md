@@ -51,6 +51,8 @@ they need an invitation. The backend enforces permissions on every request.
 | `/forgot-password` | Request a reset email or get instructions when email is disabled |
 | `/reset-password` | Set a new password using the latest emailed link |
 | `/verify-email` | Confirm an email address or request another link while signed in |
+| `/invite` | Preview an invitation and join with a password, a current session or GitHub |
+| `/settings/account` | View the signed-in account and connect GitHub |
 | `/scan/[id]` | Live trace, readiness report, findings, auto-fix, CBOM, PR |
 | `/tls` | Live TLS 1.3 / hybrid post-quantum key-exchange probe |
 | `/app` | Organization portfolio: repos, API keys, suppressions, TLS endpoints |
@@ -59,6 +61,21 @@ Reset and verification links carry a single-use token in the URL fragment.
 The page removes it from browser history on load. If you refresh before
 submitting, reopen the latest link in your email. A password reset signs the
 account out on every device.
+
+## GitHub sign-in
+
+Register a GitHub OAuth App with the callback URL
+`{QP_PUBLIC_URL}/api/auth/github/callback`. Set `GITHUB_OAUTH_CLIENT_ID`
+and `GITHUB_OAUTH_CLIENT_SECRET` on the backend only. Restart the backend
+and use the frontend origin for the entire sign-in flow. For password login
+and OAuth testing, turn off `QP_DEV_MODE` and frontend mocks.
+
+Existing users connect GitHub from **Account** after signing in. Matching
+email addresses never link accounts automatically. The sign-in integration
+requests profile and email access only. It does not authorize repository access.
+
+Invitation links carry the token in `/invite#token=…`. Reopen the original
+email if you cancel GitHub authorization or reload before accepting.
 
 ## Layout
 

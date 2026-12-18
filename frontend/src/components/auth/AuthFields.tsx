@@ -19,8 +19,8 @@ export function AuthScreen({ heading, description, children }: {
         <LogoMark size={30} />
         <span>Quantum<span className="text-lattice">Patch</span></span>
       </Link>
-      <h1 className="text-3xl font-semibold tracking-tight">{heading}</h1>
-      <p className="mt-2 text-pretty text-mist">{description}</p>
+      <h1 className="break-words text-3xl font-semibold tracking-tight">{heading}</h1>
+      <p className="mt-2 text-pretty break-words text-mist">{description}</p>
 
       {children}
     </main>

@@ -2,7 +2,7 @@ import type { Session, SetupStatus } from "./auth";
 
 /** Only return to known app routes. Never forward fragments containing invite/reset tokens. */
 export function safeNext(value: string | null): string {
-  if (value === "/verify-email") return value;
+  if (value === "/settings/account" || value === "/verify-email") return value;
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\s#]/.test(value)) return "/app";
   const url = new URL(value, "https://local.invalid");
   if (url.origin !== "https://local.invalid") return "/app";
@@ -35,4 +35,26 @@ export function allowedEntry(
   if (status.needs_setup) return "/setup";
   if (entry === "/signup" && status.signup_mode === "open") return "/signup";
   return "/login";
+}
+
+const githubErrors = new Map([
+  ["github_disabled", "GitHub sign-in is disabled on this server."],
+  ["github_state_mismatch", "This GitHub request expired or started in another browser. Try again here."],
+  ["github_cancelled", "GitHub authorization was cancelled."],
+  ["github_failed", "GitHub couldn’t confirm your identity. Try again."],
+  ["github_not_linked", "Sign in with your password, then connect GitHub in Account. If invited, reopen the invitation after signing in."],
+  ["github_no_verified_email", "Verify your primary email on GitHub before continuing."],
+  ["github_link_signed_out", "Your session changed. Sign in to the original account and try again."],
+  ["github_linked_elsewhere", "This GitHub account is connected to another QuantumPatch account."],
+  ["github_other_account_linked", "A different GitHub account is already connected."],
+  ["invite_invalid", "The invitation expired, was revoked or was already used. Ask for a new link."],
+  ["invite_email_mismatch", "Reopen the invitation and use the account that matches the invited email."],
+  ["signup_invite_only", "Ask an administrator for an invitation before signing up with GitHub."],
+  ["account_disabled", "Your account is disabled. Contact an administrator."],
+  ["setup_required", "Create the first administrator with a password before using GitHub."],
+  ["too_many_attempts", "Too many attempts. Try again later."],
+]);
+
+export function githubError(code: string | null) {
+  return code ? githubErrors.get(code) : undefined;
 }

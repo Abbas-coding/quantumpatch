@@ -1,12 +1,13 @@
 "use client";
 
+import { useContext } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown, History, LayoutGrid, Loader2, Radio } from "lucide-react";
 import { api, USE_MOCK } from "@/lib/api";
-import { SignOutButton } from "@/components/auth/SessionGate";
+import { CurrentSession, SignOutButton } from "@/components/auth/SessionGate";
 import { fmtRelative, repoSlug, scoreColor, STATUS_LABEL } from "@/lib/format";
 import type { ScanStatus } from "@/types";
 
@@ -58,6 +59,7 @@ export function AppHeader({
   status?: ScanStatus;
   scanId?: string;
 }) {
+  const session = useContext(CurrentSession);
   const router = useRouter();
   const pathname = usePathname();
   const history = useQuery({ queryKey: ["scans"], queryFn: api.listScans, refetchInterval: 8000 });
@@ -180,7 +182,8 @@ export function AppHeader({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
-          <SignOutButton />
+          {session?.user && <Link href="/settings/account" className="text-sm text-lattice hover:underline">Account</Link>}
+          <div className="hidden sm:block"><SignOutButton /></div>
         </div>
       </div>
     </header>

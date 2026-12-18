@@ -372,3 +372,44 @@ async def test_invite_via_github_needs_the_invited_email_verified_there(instance
         assert landed(result) == "/login?error=invite_email_mismatch"
     assert await db.get_user_by_email("work@example.com") is None
     assert await db.get_pending_invite(token) is not None  # still usable
+
+
+@pytest.mark.parametrize("case", ["join", "mismatch", "claimed"])
+async def test_github_invite_for_linked_account(instance, monkeypatch, case) -> None:
+    """A linked user must join the invited org, even when another org sorts first."""
+    user = await sign_in_new_user("alice@example.com", db.DEFAULT_ORG_ID)
+    await db.link_identity(user.user.id, db.NewIdentity("github", "42", login="alice"))
+    org = await db.create_org("Zebra", "zebra")
+    email = "bob@example.com" if case == "mismatch" else user.user.email
+    token, _ = await db.create_invite(org["id"], email, "developer", None)
+
+    if case == "claimed":
+        # Another tab accepts after the callback has checked the invitation.
+        original = db.sign_in_with_identity
+
+        async def race(identity):
+            invite = await db.get_pending_invite(token)
+            assert await db.accept_invite(invite, user.user.id)
+            return await original(identity)
+
+        monkeypatch.setattr(db, "sign_in_with_identity", race)
+
+    async def profile(code, verifier):
+        return github_oauth.GitHubProfile("42", "alice", "Alice", user.user.email, None, (user.user.email,))
+
+    monkeypatch.setattr(github_oauth, "authorization_url", lambda state, verifier: f"https://example.com/?state={state}")
+    monkeypatch.setattr(github_oauth, "fetch_profile", profile)
+    async with browser() as c:
+        r = await c.post("/api/auth/github/start", json={"intent": "invite", "invite_token": token, "next": "/app"})
+        state = parse_qs(urlparse(r.json()["authorize_url"]).query)["state"][0]
+        result = await c.get("/api/auth/github/callback", params={"code": "test", "state": state})
+        if case == "join":
+            assert landed(result) == "/app"
+            assert (await c.get("/api/auth/me")).json()["active_org"]["id"] == org["id"]
+            assert await db.get_pending_invite(token) is None
+        else:
+            error = "invite_email_mismatch" if case == "mismatch" else "invite_invalid"
+            assert landed(result) == f"/login?error={error}"
+            assert "qp_session" not in c.cookies
+            if case == "mismatch":
+                assert await db.get_pending_invite(token) is not None

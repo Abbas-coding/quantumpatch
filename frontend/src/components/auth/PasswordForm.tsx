@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthScreen, EmailField, PasswordField, SubmitButton, field, link } from "./AuthFields";
 import { authenticate } from "@/lib/auth";
-import { safeNext, type AuthEntry } from "@/lib/auth-routing";
+import { githubError, safeNext, type AuthEntry } from "@/lib/auth-routing";
 import { ApiError } from "@/lib/http";
-import { SignupOpen } from "./SessionGate";
+import { GitHubButton } from "./GitHubButton";
+import { AuthOptions } from "./SessionGate";
 
 const copy = {
   "/setup": {
@@ -28,8 +29,10 @@ const copy = {
 };
 
 export function PasswordForm({ entry }: { entry: AuthEntry }) {
-  const signupOpen = useContext(SignupOpen);
-  const next = safeNext(useSearchParams().get("next"));
+  const options = useContext(AuthOptions);
+  const params = useSearchParams();
+  const callbackError = githubError(params.get("error"));
+  const next = params.get("error") === "github_not_linked" ? "/settings/account" : safeNext(params.get("next"));
   const query = "?next=" + encodeURIComponent(next);
   const creating = entry !== "/login";
   const { heading, description, action } = copy[entry];
@@ -70,6 +73,8 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
 
   return (
     <AuthScreen heading={heading} description={description}>
+      {callbackError && <p role="alert" className="mt-4 text-sm text-breach">{callbackError}</p>}
+      {entry !== "/setup" && options?.providers?.github && <GitHubButton intent="login" next={next} />}
       <form method="post" onSubmit={submit} aria-busy={pending} className="mt-7">
         <fieldset disabled={pending} className="space-y-5 text-sm font-medium">
           {creating && (
@@ -100,7 +105,7 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
 
       {entry === "/login" && (
         <p className="mt-6 text-center text-sm text-mist">
-          {signupOpen ? (
+          {options?.signup_mode === "open" ? (
             <>New to QuantumPatch? <Link className={link} href={"/signup" + query}>Create an account</Link></>
           ) : "Need access? Ask an administrator for an invitation."}
         </p>

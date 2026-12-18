@@ -91,3 +91,40 @@ export function resendVerification() {
     method: "POST",
   });
 }
+
+export interface InvitePreview {
+  org_name: string;
+  email: string;
+  role: WorkspaceRole;
+  expires_at: string;
+  account_exists: boolean;
+}
+
+export function previewInvite(token: string, signal?: AbortSignal) {
+  return request<InvitePreview>("/api/invites/preview", {
+    method: "POST", body: JSON.stringify({ token }), signal,
+  });
+}
+
+export async function acceptInvite(token: string, account?: { name: string; password: string }) {
+  const result = await request<{ org_id: string }>("/api/invites/accept", {
+    method: "POST", body: JSON.stringify({ token, ...account }),
+  });
+  // The invitation has been consumed even if the session check fails. Never submit it twice.
+  const session = await getSession().catch(() => null);
+  return session?.auth_method === "session" && session.active_org?.id === result.org_id;
+}
+
+export type GitHubIntent = { intent: "link" } | { intent: "invite"; invite_token: string };
+
+export async function startGitHub(intent: GitHubIntent) {
+  const next = intent.intent === "link" ? "/settings/account" : "/app";
+  const { authorize_url } = await request<{ authorize_url: string }>("/api/auth/github/start", {
+    method: "POST", body: JSON.stringify({ ...intent, next }),
+  });
+  const url = new URL(authorize_url);
+  if (url.origin !== "https://github.com" || url.pathname !== "/login/oauth/authorize") {
+    throw new ApiError("Couldn’t start GitHub sign-in. Try again.", "INVALID_PROVIDER_URL", 0);
+  }
+  return url.href;
+}
