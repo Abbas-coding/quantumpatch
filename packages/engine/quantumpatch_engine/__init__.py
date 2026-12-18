@@ -1,4 +1,9 @@
-"""Pure Post-Quantum Cryptography scanning, scoring, policy, CBOM, SARIF, TLS probe, and verification engine."""
+"""Pure Post-Quantum Cryptography scanning, scoring, policy, CBOM, SARIF, TLS probe, and verification engine.
+
+Everything exported here (``__all__``) is the engine's public API: the CLI, the MCP server and
+the agent plugins import only from ``quantumpatch_engine``. Submodules are internal and may
+change between releases. See "Public API" in the README and tests/test_public_api.py.
+"""
 
 from quantumpatch_engine.cbom import build_cbom, generate_cbom
 from quantumpatch_engine.codemod import apply_deterministic_tier1_fix
@@ -16,24 +21,48 @@ from quantumpatch_engine.policy import (
 from quantumpatch_engine.report import build_executive_report
 from quantumpatch_engine.sarif import build_sarif
 from quantumpatch_engine.scanner import (
+    Candidate,
+    ScanResult,
     audit_repo_dependencies,
+    detect_language,
     scan_repo,
     scan_repo_detailed,
     scan_text,
     validate_github_repo_url,
 )
+from quantumpatch_engine.scanner.rules import ALGOS
+from quantumpatch_engine.schemas import (
+    Finding,
+    FixTier,
+    ScanDetail,
+    ScanMetrics,
+    ScanStatus,
+    Severity,
+)
 from quantumpatch_engine.scoring import compute_readiness_score, rescore_findings
-from quantumpatch_engine.tls import probe_tls, probe_tls_sync
-from quantumpatch_engine.verifier import verify_file, verify_patch
+from quantumpatch_engine.targets import CRYPTO_TARGET_MATRIX
+from quantumpatch_engine.tls import TLSProbeError, probe_tls, probe_tls_sync
+from quantumpatch_engine.tools import safe_resolve_path
+from quantumpatch_engine.verifier import make_unified_diff, verify_file, verify_patch
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "ALGOS",
+    "Candidate",
+    "CRYPTO_TARGET_MATRIX",
+    "Finding",
+    "FixTier",
     "PolicyConfig",
     "PolicyGateResult",
     "PolicyGates",
     "PolicySuppression",
-    "__version__",
+    "ScanDetail",
+    "ScanMetrics",
+    "ScanResult",
+    "ScanStatus",
+    "Severity",
+    "TLSProbeError",
     "apply_deterministic_tier1_fix",
     "apply_policy",
     "audit_repo_dependencies",
@@ -41,14 +70,17 @@ __all__ = [
     "build_executive_report",
     "build_sarif",
     "compute_readiness_score",
+    "detect_language",
     "evaluate_gates",
     "generate_cbom",
     "get_git_diff_changed_lines",
     "load_policy",
+    "make_unified_diff",
     "probe_tls",
     "probe_tls_sync",
     "render_starter_policy_yaml",
     "rescore_findings",
+    "safe_resolve_path",
     "scan_git_diff",
     "scan_repo",
     "scan_repo_detailed",
@@ -56,4 +88,5 @@ __all__ = [
     "validate_github_repo_url",
     "verify_file",
     "verify_patch",
+    "__version__",
 ]
