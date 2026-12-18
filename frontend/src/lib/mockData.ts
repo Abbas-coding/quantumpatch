@@ -14,19 +14,19 @@ import type {
 } from "@/types";
 
 export const MOCK_SCAN_ID = "scn_pygoat_7f3a";
-const REPO = "https://github.com/mubeen200/pygoat";
+const REPO = "https://github.com/adeyosemanputra/pygoat";
 
 /**
- * Preset demo repos for the launcher: forks the backend keeps in its
- * offline clone cache and the PR bot can push to.
- *   pygoat    → Tier-1 story (hash fixes, auto-fix + verify)
- *   pyjwt-rsa → Tier-2 story (RSA/JWT → ML-DSA diffs, AI-dismissed false positives)
- *   NodeGoat  → JavaScript
+ * Sample repositories for the launcher: upstream OWASP projects (the PR bot opens
+ * pull requests from its own fork). The backend can pre-cache them: python -m app.scanner.warm
+ *   PyGoat      → Tier-1 story (MD5/SHA-1 password hashes: auto-fix + verify)
+ *   Juice Shop  → Tier-2 story (RS256 login tokens and a hard-coded RSA key → ML-DSA plan)
+ *   NodeGoat    → JavaScript (RSA TLS key)
  */
 export const PRESET_REPOS = [
-  { label: "OWASP PyGoat", language: "Python · Django", url: "https://github.com/mubeen200/pygoat" },
-  { label: "pyjwt-rsa", language: "Python · RSA + JWT", url: "https://github.com/mubeen200/pyjwt-rsa" },
-  { label: "OWASP NodeGoat", language: "Node.js · Express", url: "https://github.com/mubeen200/NodeGoat" },
+  { label: "OWASP PyGoat", language: "Python · Django", url: "https://github.com/adeyosemanputra/pygoat" },
+  { label: "OWASP Juice Shop", language: "TypeScript · RSA + JWT", url: "https://github.com/juice-shop/juice-shop" },
+  { label: "OWASP NodeGoat", language: "Node.js · Express", url: "https://github.com/OWASP/NodeGoat" },
 ] as const;
 
 const t = (offsetSec: number) =>
@@ -388,14 +388,14 @@ export const MOCK_SCAN_HISTORY: ScanSummary[] = [
     before_score: 42,
     after_score: 78,
     metrics_json: MOCK_SCAN_DETAIL.metrics_json,
-    pr_url: "https://github.com/mubeen200/pygoat/pull/1",
+    pr_url: "https://github.com/adeyosemanputra/pygoat/pull/1",
     error_message: null,
     created_at: t(0),
     updated_at: t(120),
   },
   {
     id: "scn_nodegoat_2b91",
-    repo_url: "https://github.com/mubeen200/NodeGoat",
+    repo_url: "https://github.com/OWASP/NodeGoat",
     status: "done",
     compliance_profile: "CNSA_2_0",
     data_shelf_life_years: 15,
@@ -456,7 +456,7 @@ const ev = (
 
 const SEEDS: EvtSeed[] = [
   // Mirrors backend/app/graphs/scan_graph.py emits (stages, messages, payload keys).
-  ev("stage", "recon", "Starting shallow clone (--depth 1, <50 MB cap) for https://github.com/mubeen200/pygoat", 200, {
+  ev("stage", "recon", "Starting shallow clone (--depth 1, <50 MB cap) for https://github.com/adeyosemanputra/pygoat", 200, {
     payload_json: { repo_url: REPO },
   }),
   ev("tool_call", "recon", "Inspecting repository manifests and dependency stack", 500, { tool_name: "read_manifest" }),
@@ -609,7 +609,7 @@ export const MOCK_CBOM: CBOMResponse = {
 
 export const MOCK_PR_RESPONSE: GitHubPRResponse = {
   scan_id: MOCK_SCAN_ID,
-  pr_url: "https://github.com/mubeen200/pygoat/pull/1",
+  pr_url: "https://github.com/adeyosemanputra/pygoat/pull/1",
   branch_name: "quantumpatch/pqc-tier1-fixes",
   title: "QuantumPatch: migrate 4 Tier-1 crypto findings to quantum-safe primitives",
 };
