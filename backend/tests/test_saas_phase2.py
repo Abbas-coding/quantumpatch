@@ -13,8 +13,8 @@ import httpx
 import pytest
 
 from app import db
-from app.auth import mint_session_jwt
 from app.main import app
+from tests.auth_helpers import sign_in_new_user
 
 
 async def test_tenant_isolation_and_rbac_enforcement(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -31,10 +31,11 @@ async def test_tenant_isolation_and_rbac_enforcement(monkeypatch: pytest.MonkeyP
     scan_a = await db.create_scan("https://github.com/alpha/payments", org_id=org_a["id"])
     scan_b = await db.create_scan("https://github.com/beta/auth", org_id=org_b["id"])
 
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("QP_DEV_MODE", "false")
+    user_b = await sign_in_new_user("admin@beta.example.com", org_b["id"], role="admin")
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        # Unauthenticated request rejected when AUTH_REQUIRED=true
+        # Unauthenticated requests are rejected outside dev mode
         r_anon = await client.get("/api/scans")
         assert r_anon.status_code == 401
         assert r_anon.json()["code"] == "UNAUTHORIZED"
@@ -54,18 +55,17 @@ async def test_tenant_isolation_and_rbac_enforcement(monkeypatch: pytest.MonkeyP
         r_cross = await client.get(f"/api/scans/{scan_b}", headers={"X-API-Key": key_a_admin["token"]})
         assert r_cross.status_code == 404
 
-        # Viewer role cannot mutate (POST /api/repos or POST /api/suppressions) -> 403 FORBIDDEN_ROLE
+        # Viewer role cannot mutate (POST /api/repos or POST /api/suppressions) -> 403 FORBIDDEN
         r_view_mut = await client.post(
             "/api/repos",
             headers={"Authorization": f"Bearer {key_a_viewer['token']}"},
             json={"repo_url": "https://github.com/alpha/new-repo"},
         )
         assert r_view_mut.status_code == 403
-        assert r_view_mut.json()["code"] == "FORBIDDEN_ROLE"
+        assert r_view_mut.json()["code"] == "FORBIDDEN"
 
-        # JWT auth works cleanly for Tenant B
-        jwt_b = mint_session_jwt(org_id=org_b["id"], role="admin", plan="free", actor_id="user_b")
-        r_b = await client.get("/api/scans", headers={"Authorization": f"Bearer {jwt_b}"})
+        # A signed-in admin of Tenant B (session cookie) sees only Tenant B
+        r_b = await client.get("/api/scans", headers=user_b.headers(csrf=False))
         assert r_b.status_code == 200
         b_ids = {s["id"] for s in r_b.json()}
         assert scan_b in b_ids
@@ -74,7 +74,7 @@ async def test_tenant_isolation_and_rbac_enforcement(monkeypatch: pytest.MonkeyP
         # Revoking key immediately blocks further access
         del_key = await client.delete(
             f"/api/api-keys/{key_b_admin['id']}",
-            headers={"Authorization": f"Bearer {jwt_b}"},
+            headers=user_b.headers(),
         )
         assert del_key.status_code == 200
         r_revoked = await client.get("/api/scans", headers={"X-API-Key": key_b_admin["token"]})
@@ -136,7 +136,9 @@ async def test_suppressions_and_tls_endpoints_crud() -> None:
     await db.init_db()
     org = await db.create_org(name="SecOps Org", slug="secops-org", plan="team")
     dev_key = await db.create_api_key(org["id"], "Dev Key", role="developer", scopes=["*"])
+    admin_key = await db.create_api_key(org["id"], "Admin Key", role="admin", scopes=["*"])
     headers = {"X-API-Key": dev_key["token"]}
+    admin_headers = {"X-API-Key": admin_key["token"]}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         # Suppressions CRUD
@@ -163,9 +165,13 @@ async def test_suppressions_and_tls_endpoints_crud() -> None:
         assert del_s.status_code == 200
 
         # TLS endpoints CRUD
+        # Managing monitored endpoints needs tls:manage (admin+): a developer is refused
+        t_denied = await client.post("/api/tls-endpoints", headers=headers, json={"domain": "cloudflare.com"})
+        assert t_denied.status_code == 403 and t_denied.json()["code"] == "FORBIDDEN"
+
         t_resp = await client.post(
             "/api/tls-endpoints",
-            headers=headers,
+            headers=admin_headers,
             json={"domain": "cloudflare.com", "port": 443},
         )
         assert t_resp.status_code == 201
@@ -175,7 +181,7 @@ async def test_suppressions_and_tls_endpoints_crud() -> None:
         list_t = await client.get("/api/tls-endpoints", headers=headers)
         assert len(list_t.json()) == 1
 
-        del_t = await client.delete(f"/api/tls-endpoints/{ep['id']}", headers=headers)
+        del_t = await client.delete(f"/api/tls-endpoints/{ep['id']}", headers=admin_headers)
         assert del_t.status_code == 200
 
 
@@ -274,22 +280,25 @@ def rate_limiter_reset() -> None:
     rate_limiter.reset()
 
 
-async def test_sse_stream_query_auth_only_on_stream_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tokens_in_urls_are_rejected_and_stream_uses_the_session_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
     await db.init_db()
     org = await db.create_org(name="Stream Org", slug="stream-org", plan="pro")
     key = await db.create_api_key(org["id"], "SSE Key", role="developer", scopes=["*"])
+    viewer = await sign_in_new_user("viewer@stream.example.com", org["id"], role="viewer")
     scan_id = await db.create_scan("https://github.com/stream/repo", org_id=org["id"])
     await db.update_scan(scan_id, status="done", before_score=80.0)
     await db.emit_event(scan_id, "scan_complete", "planner", "done")
 
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
+    monkeypatch.setenv("QP_DEV_MODE", "false")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        # Query param api_key is REJECTED on standard REST endpoints
+        # Credentials in URLs end up in logs and browser history: never accepted, anywhere
         r_rest = await client.get(f"/api/scans?api_key={key['token']}")
         assert r_rest.status_code == 401
+        r_stream = await client.get(f"/api/scans/{scan_id}/stream?api_key={key['token']}")
+        assert r_stream.status_code == 401
 
-        # Query param api_key is ACCEPTED on /stream for native browser EventSource
-        async with client.stream("GET", f"/api/scans/{scan_id}/stream?api_key={key['token']}") as resp:
+        # The browser's EventSource sends the session cookie automatically
+        async with client.stream("GET", f"/api/scans/{scan_id}/stream", headers=viewer.headers(csrf=False)) as resp:
             assert resp.status_code == 200
             lines = [line async for line in resp.aiter_lines() if line.startswith("data: ")]
             assert any("done" in line for line in lines)
@@ -362,7 +371,9 @@ async def test_monitored_tls_endpoint_probe_updates_posture(monkeypatch: pytest.
     await db.init_db()
     org = await db.create_org(name="TLS Org", slug="tls-org", plan="pro")
     key = await db.create_api_key(org["id"], "TLS Key", role="developer", scopes=["*"])
+    admin_key = await db.create_api_key(org["id"], "TLS Admin", role="admin", scopes=["*"])
     headers = {"X-API-Key": key["token"]}
+    admin_headers = {"X-API-Key": admin_key["token"]}
 
     async def fake_pure_probe(domain: str, port: int = 443):
         return {
@@ -381,7 +392,7 @@ async def test_monitored_tls_endpoint_probe_updates_posture(monkeypatch: pytest.
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         r_ep = await client.post(
             "/api/tls-endpoints",
-            headers=headers,
+            headers=admin_headers,
             json={"domain": "pq.example.com", "port": 443},
         )
         assert r_ep.status_code == 201

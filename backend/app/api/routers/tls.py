@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.api.errors import api_error
-from app.auth import AuthContext, get_auth_context, require_role
+from app.auth import AuthContext, require_permission
 from app.quotas import get_plan_limits
 from app.rate_limit import limit_requests
 from app.schemas import TLSCheckRequest, TLSProbeResult
@@ -23,7 +23,7 @@ router = APIRouter()
 )
 async def tls_check(
     body: TLSCheckRequest,
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> TLSProbeResult:
     """Live TLS Probe (delegates to app.tls_probe backed by quantumpatch_engine.tls)."""
     try:
@@ -38,7 +38,7 @@ async def tls_check(
 @router.get("/api/tls-probes", response_model=list[TLSProbeResult])
 async def get_tls_probes(
     limit: int = Query(default=30, ge=1, le=100),
-    ctx: AuthContext = Depends(get_auth_context),
+    ctx: AuthContext = Depends(require_permission("org:read")),
 ) -> list[TLSProbeResult]:
     """Return recent persisted live TLS probes from SQLite tls_probes."""
     return await db.list_tls_probes(limit=limit, org_id=ctx.org_id)
@@ -50,7 +50,7 @@ class CreateTLSEndpointRequest(BaseModel):
 
 
 @router.get("/api/tls-endpoints")
-async def get_org_tls_endpoints(ctx: AuthContext = Depends(get_auth_context)) -> list[dict[str, object]]:
+async def get_org_tls_endpoints(ctx: AuthContext = Depends(require_permission("org:read"))) -> list[dict[str, object]]:
     """List monitored TLS domains for the active organization."""
     return await db.list_tls_endpoints(ctx.org_id)
 
@@ -58,7 +58,7 @@ async def get_org_tls_endpoints(ctx: AuthContext = Depends(get_auth_context)) ->
 @router.post("/api/tls-endpoints", status_code=status.HTTP_201_CREATED)
 async def add_org_tls_endpoint(
     body: CreateTLSEndpointRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("tls:manage")),
 ) -> dict[str, object]:
     """Register a TLS domain endpoint for ongoing PQC readiness monitoring."""
     limits = get_plan_limits(ctx.plan)
@@ -77,7 +77,7 @@ async def add_org_tls_endpoint(
 @router.delete("/api/tls-endpoints/{endpoint_id}")
 async def remove_org_tls_endpoint(
     endpoint_id: str,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("tls:manage")),
 ) -> dict[str, object]:
     """Remove a monitored TLS endpoint."""
     deleted = await db.delete_tls_endpoint(ctx.org_id, endpoint_id)
@@ -93,7 +93,7 @@ async def remove_org_tls_endpoint(
 )
 async def probe_org_tls_endpoint(
     endpoint_id: str,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> TLSProbeResult:
     """Trigger a live TLS 1.3 / PQC probe for a monitored workspace endpoint and update its posture."""
     ep = await db.get_tls_endpoint(ctx.org_id, endpoint_id)

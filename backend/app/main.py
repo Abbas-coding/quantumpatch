@@ -24,6 +24,7 @@ from app.api.errors import register_exception_handlers
 from app.api.routers import ALL_ROUTERS
 from app.db import dispose_engines, init_db, is_postgres
 from app.event_broker import event_broker
+from app.security.config import allowed_origins, check_security_config
 from app.services.jobs import shutdown_background_tasks
 from app.worker import run_worker
 
@@ -43,6 +44,7 @@ def _process_mode() -> str:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     mode = _process_mode()
+    check_security_config()  # refuse to start without QP_SECRET_KEY (unless dev mode)
     await init_db()
 
     stop_worker = asyncio.Event()
@@ -66,11 +68,6 @@ async def lifespan(_app: FastAPI):
     await dispose_engines()
 
 
-def _allowed_origins() -> list[str]:
-    raw = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-    return [origin.strip() for origin in raw.split(",") if origin.strip() and "*" not in origin]
-
-
 def create_app() -> FastAPI:
     application = FastAPI(
         title="QuantumPatch API",
@@ -80,7 +77,7 @@ def create_app() -> FastAPI:
     )
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=_allowed_origins(),
+        allow_origins=allowed_origins(),
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

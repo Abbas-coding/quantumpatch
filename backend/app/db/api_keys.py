@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -14,6 +15,7 @@ from app.models import (
     APIKey,
     Organization,
 )
+from app.security import as_utc, utcnow
 
 
 async def create_api_key(
@@ -21,6 +23,8 @@ async def create_api_key(
     name: str,
     role: str = "developer",
     scopes: list[str] | None = None,
+    created_by_user_id: str | None = None,
+    expires_at: datetime | None = None,
 ) -> dict[str, Any]:
     raw_token = f"qp_{secrets.token_urlsafe(24)}"
     key_id = f"key_{new_id()}"
@@ -34,6 +38,8 @@ async def create_api_key(
         role=role,
         scopes_json=json.dumps(scopes or ["*"]),
         created_at=ts,
+        created_by_user_id=created_by_user_id,
+        expires_at=expires_at,
     )
     _, maker = _get_sessionmaker()
     async with maker() as session:
@@ -48,6 +54,8 @@ async def create_api_key(
         "scopes": scopes or ["*"],
         "token": raw_token,
         "created_at": ts,
+        "created_by_user_id": created_by_user_id,
+        "expires_at": expires_at.isoformat() if expires_at else None,
     }
 
 
@@ -59,6 +67,8 @@ async def authenticate_api_key(raw_token: str) -> dict[str, Any] | None:
         res = await session.execute(stmt)
         key = res.scalar_one_or_none()
         if key is None or key.revoked_at is not None:
+            return None
+        if key.expires_at is not None and as_utc(key.expires_at) <= utcnow():
             return None
         org = await session.get(Organization, key.org_id)
         key.last_used_at = now_iso()

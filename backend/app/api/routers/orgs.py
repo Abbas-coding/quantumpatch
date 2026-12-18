@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.api.errors import api_error
-from app.auth import AuthContext, get_auth_context, require_role
+from app.auth import AuthContext, require_permission
 from app.quotas import get_plan_limits, list_plans
 
 router = APIRouter()
@@ -36,7 +36,7 @@ async def get_available_plans() -> list[dict[str, object]]:
 
 
 @router.get("/api/orgs/current")
-async def get_current_org(ctx: AuthContext = Depends(get_auth_context)) -> dict[str, object]:
+async def get_current_org(ctx: AuthContext = Depends(require_permission("org:read"))) -> dict[str, object]:
     """Return active organization metadata, plan limits, and monthly AI spend."""
     org = await db.get_org(ctx.org_id)
     if not org:
@@ -53,7 +53,7 @@ async def get_current_org(ctx: AuthContext = Depends(get_auth_context)) -> dict[
 @router.post("/api/orgs", status_code=status.HTTP_201_CREATED)
 async def create_organization(
     body: CreateOrgRequest,
-    _ctx: AuthContext = Depends(require_role("owner", "admin")),
+    _ctx: AuthContext = Depends(require_permission("orgs:create")),
 ) -> dict[str, object]:
     """Provision a new tenant organization and mint an initial owner API key."""
     if body.plan not in ("free", "pro", "team", "enterprise"):
@@ -80,7 +80,7 @@ async def create_organization(
 @router.patch("/api/orgs/current/plan")
 async def update_current_org_plan(
     body: UpdateOrgPlanRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin")),
+    ctx: AuthContext = Depends(require_permission("org:manage")),
 ) -> dict[str, object]:
     """Switch the active workspace plan tier and apply matching repository/budget quotas."""
     limits = get_plan_limits(body.plan)
@@ -96,7 +96,7 @@ async def update_current_org_plan(
 
 @router.get("/api/api-keys")
 async def list_org_api_keys(
-    ctx: AuthContext = Depends(require_role("owner", "admin")),
+    ctx: AuthContext = Depends(require_permission("api_keys:manage")),
 ) -> list[dict[str, object]]:
     """List masked API keys belonging to the current organization."""
     return await db.list_api_keys(ctx.org_id)
@@ -105,7 +105,7 @@ async def list_org_api_keys(
 @router.post("/api/api-keys", status_code=status.HTTP_201_CREATED)
 async def create_org_api_key(
     body: CreateAPIKeyRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin")),
+    ctx: AuthContext = Depends(require_permission("api_keys:manage")),
 ) -> dict[str, object]:
     """Create a scoped RBAC API key (plaintext token returned once at creation)."""
     limits = get_plan_limits(ctx.plan)
@@ -127,7 +127,7 @@ async def create_org_api_key(
 @router.delete("/api/api-keys/{key_id}")
 async def revoke_org_api_key(
     key_id: str,
-    ctx: AuthContext = Depends(require_role("owner", "admin")),
+    ctx: AuthContext = Depends(require_permission("api_keys:manage")),
 ) -> dict[str, object]:
     """Revoke an organization API key."""
     revoked = await db.revoke_api_key(ctx.org_id, key_id)

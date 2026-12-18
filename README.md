@@ -87,9 +87,14 @@ A GitLab CI template lives in [`integrations/gitlab-ci/`](integrations/gitlab-ci
 ### Self-hosted app
 
 ```bash
-cp backend/.env.example backend/.env     # optional: LLM provider key(s), AUTH_JWT_SECRET, GitHub settings
-docker compose up --build                # API on http://localhost:8000
+echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env   # required: signs sessions and CSRF tokens
+cp backend/.env.example backend/.env                 # optional: LLM provider key(s), GitHub settings
+docker compose up --build                            # API on http://localhost:8000
 ```
+
+Authentication is always on in this setup: browsers sign in, and the CLI, CI and MCP server use API keys.
+For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips sign-in. Never enable it
+on a server others can reach.
 
 That starts two containers: the app and PostgreSQL. PostgreSQL stores everything and is also the
 job queue and live-event channel, so nothing else is needed. Database migrations run automatically on start.

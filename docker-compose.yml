@@ -2,9 +2,12 @@
 #
 #   docker compose up --build                      # http://localhost:8000
 #
-# Configuration (optional): copy backend/.env.example to backend/.env for LLM keys, auth
-# and GitHub settings. Set POSTGRES_PASSWORD in a .env file next to this one to change
-# the database password (letters and digits only, since it is placed inside a URL).
+# Required: create a .env file next to this one containing a secret key:
+#
+#   echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env
+#
+# Optional: POSTGRES_PASSWORD in that same .env (letters and digits only, since it is placed
+# inside a URL), and backend/.env (copied from backend/.env.example) for LLM keys and GitHub.
 #
 # Scaling out: run jobs in separate worker containers instead of inside the app.
 #
@@ -26,6 +29,9 @@ x-backend: &backend
 x-backend-env: &backend-env
   DATABASE_URL: postgresql+asyncpg://quantumpatch:${POSTGRES_PASSWORD:-quantumpatch}@postgres:5432/quantumpatch
   CLONE_ROOT: /data/repos
+  # Always off here, even if backend/.env (copied from .env.example) says otherwise
+  QP_DEV_MODE: "false"
+  QP_SECRET_KEY: "${QP_SECRET_KEY:?Set QP_SECRET_KEY in a .env file next to docker-compose.yml (generate one with: openssl rand -hex 32)}"
 
 services:
   postgres:

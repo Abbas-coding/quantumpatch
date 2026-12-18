@@ -1,0 +1,37 @@
+"""Role -> permission table. Routes ask for a permission, never for a list of roles.
+
+| Permission       | owner | admin | developer | viewer |
+|------------------|:-----:|:-----:|:---------:|:------:|
+| org:read         |   x   |   x   |     x     |   x    |  view scans, findings, reports
+| scans:run        |   x   |   x   |     x     |        |  run scans/fixes, open PRs, suppress, probe TLS
+| repos:manage     |   x   |   x   |           |        |  onboard/remove repositories
+| tls:manage       |   x   |   x   |           |        |  add/remove monitored TLS endpoints
+| api_keys:manage  |   x   |   x   |           |        |
+| members:manage   |   x   |   x   |           |        |  invite, change roles, remove members
+| orgs:create      |   x   |   x   |           |        |
+| org:manage       |   x   |       |           |        |  plan and organization settings
+"""
+
+from __future__ import annotations
+
+ROLES = ("owner", "admin", "developer", "viewer")
+
+_VIEWER = {"org:read"}
+_DEVELOPER = _VIEWER | {"scans:run"}
+_ADMIN = _DEVELOPER | {"repos:manage", "tls:manage", "api_keys:manage", "members:manage", "orgs:create"}
+_OWNER = _ADMIN | {"org:manage"}
+
+ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
+    "owner": frozenset(_OWNER),
+    "admin": frozenset(_ADMIN),
+    "developer": frozenset(_DEVELOPER),
+    "viewer": frozenset(_VIEWER),
+}
+
+ALL_PERMISSIONS = frozenset(_OWNER)
+
+
+def has_permission(role: str, permission: str) -> bool:
+    if permission not in ALL_PERMISSIONS:
+        raise ValueError(f"Unknown permission: {permission}")  # catches typos in route definitions
+    return permission in ROLE_PERMISSIONS.get(role, frozenset())

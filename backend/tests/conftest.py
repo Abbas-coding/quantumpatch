@@ -41,6 +41,12 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LLM_FALLBACK_API_KEYS", " ")
     monkeypatch.setenv("LLM_FALLBACK_API_KEY", " ")
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    # Most tests exercise features, not sign-in, so they run in dev mode (anonymous admin).
+    # Auth tests turn it off with monkeypatch.setenv("QP_DEV_MODE", "false").
+    monkeypatch.setenv("QP_DEV_MODE", "true")
+    monkeypatch.setenv("QP_SECRET_KEY", "test-secret-key-0123456789abcdef0123456789")
+    for legacy in ("AUTH_REQUIRED", "AUTH_JWT_SECRET"):
+        monkeypatch.delenv(legacy, raising=False)
 
     from app.rate_limit import rate_limiter
 

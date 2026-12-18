@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, status
 from app import db
 from app.api.deps import get_scan_or_404
 from app.api.errors import api_error
-from app.auth import AuthContext, require_role
+from app.auth import AuthContext, require_permission
 from app.github_pr import create_pull_request
 from app.graphs import refine_finding_patch
 from app.rate_limit import limit_requests
@@ -37,7 +37,7 @@ router = APIRouter()
 )
 async def fix_scan(
     scan_id: str,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> FixAcceptedResponse:
     """Enqueue LangGraph Graph 2 (Remediate & Self-Verify) and return 202 {scan_id, status: fixing}."""
     scan = await get_scan_or_404(scan_id, ctx)
@@ -71,7 +71,7 @@ async def fix_scan(
 async def open_scan_pr(
     scan_id: str,
     body: GitHubPRRequest | None = None,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> GitHubPRResponse:
     """Open a real GitHub Pull Request with verified Tier-1 patches + CBOM summary."""
     scan = await get_scan_or_404(scan_id, ctx)
@@ -130,7 +130,7 @@ async def refine_finding(
     scan_id: str,
     finding_id: str,
     body: RefineFindingRequest,
-    ctx: AuthContext = Depends(require_role("owner", "admin", "developer")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> Finding:
     """Interactive AI Patch Refiner: updates a single finding's unified diff from user prompt."""
     scan = await get_scan_or_404(scan_id, ctx)
