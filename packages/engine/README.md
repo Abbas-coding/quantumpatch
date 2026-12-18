@@ -28,8 +28,8 @@ for hit in scan_text("app.py", source, language, include_mentions=False):
 | TLS | `probe_tls`, `probe_tls_sync`, `TLSProbeError` |
 
 **A scanner hit (`Candidate`)** has, among others: `file_path` (relative, `/`-separated),
-`line_start`/`line_end`, `language`, `algorithm`, `detector` (`"ast"`, `"regex"` or
-`"mention"`: a low-confidence keyword in a comment or name), `in_comment`, `in_test_file`,
+`line_start`/`line_end`, `language`, `algorithm`, `detector` (`"ast"`, `"key"` for a parsed key
+or certificate, `"regex"`, or `"mention"`: a low-confidence keyword in a comment or name), `in_comment`, `in_test_file`,
 `likely_noise`, `confidence`, `fix_tier`, `recommended_target`, `standard_ref` and `severity`.
 
 `likely_noise` is true for hits in a comment (including `/* */` blocks and docstrings), in a test
@@ -44,3 +44,21 @@ rank after all other hits.
   keep the old one working, or agree the change with whoever maintains the CLI, MCP and plugins.
 - `import quantumpatch_engine` must stay light (no LLM libraries), because hooks and the CLI
   import it on every run.
+
+## What the scanner finds
+
+- **Python:** parsed with `ast`. Weak hashes and ciphers, RSA/EC/DSA/DH key generation, JWT
+  algorithms, Django weak password hashers, legacy TLS constants, weak randomness that reaches a
+  secret (assigned to it, returned from a function named like one, or stored under a key named
+  like one), and fast hashes such as SHA-256 applied to a password.
+- **JS/TS, Java/Kotlin, Go, C#, PHP, Ruby:** regex rules for the same families, plus WebAuthn/passkey
+  algorithm lists (COSE identifiers) and PBKDF2 iteration counts.
+- **Keys and certificates** (`.pem`, `.key`, `.crt`, `.cer`, `.csr`, `.pub`, `id_rsa`, `authorized_keys`,
+  and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
+  type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
+  keys and post-quantum keys aren't reported.
+- **Configs:** TLS protocol and cipher settings (nginx and others).
+
+Comments (including `/* */` blocks and docstrings), test files and bare mentions of an algorithm's
+name are reported with `likely_noise` set. How well this works on real code is measured in
+[benchmarks/](benchmarks/README.md).

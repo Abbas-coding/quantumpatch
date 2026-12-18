@@ -13,11 +13,15 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from quantumpatch_engine.scanner.comments import CommentMap
+from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.rules import (
     ALGOS,
     MENTION_RULES,
+    NOT_PASSWORD_NAME,
+    PASSWORD_NAME,
     PY_ATTRS,
     PY_CALLS,
+    PY_FAST_HASHES,
     PY_HASHLIB_NEW,
     PY_RANDOM_FUNCS,
     PY_WEAK_HASHERS,
@@ -31,9 +35,11 @@ EXT_LANG = {
     ".ts": "typescript", ".tsx": "typescript", ".java": "java", ".kt": "java", ".go": "go", ".cs": "csharp",
     ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
     ".properties": "properties", ".conf": "nginx", ".cnf": "config", ".toml": "toml", ".ini": "ini",
-    ".cfg": "ini", ".env": "env", ".pem": "pem", ".key": "pem", ".crt": "pem",
+    ".cfg": "ini", ".env": "env", ".pem": "pem", ".key": "pem", ".crt": "pem", ".cer": "pem", ".pub": "pem",
+    ".csr": "pem",
 }
-NAME_LANG = {"Dockerfile": "dockerfile", ".env": "env", "nginx.conf": "nginx"}
+NAME_LANG = {"Dockerfile": "dockerfile", ".env": "env", "nginx.conf": "nginx", "authorized_keys": "pem",
+             "id_rsa": "pem", "id_dsa": "pem", "id_ecdsa": "pem", "id_ed25519": "pem"}
 SKIP_DIRS = {
     ".git", "node_modules", "vendor", "venv", ".venv", "env", "dist", "build", "__pycache__",
     "site-packages", ".tox", "coverage", "bower_components", ".next", "target", ".idea", ".vscode",
@@ -62,7 +68,7 @@ class Candidate(BaseModel):
     algorithm: str
     category: str
     rule_id: str
-    detector: str                       # "ast" | "regex"
+    detector: str                       # "ast" | "key" (parsed key/certificate) | "regex" | "mention"
     confidence: float
     matched_text: str
     code_snippet: str                   # +-3 lines of context
@@ -213,16 +219,71 @@ def scan_python_ast(source: str) -> list[tuple[int, int, str, str, str]] | None:
             for hasher, algo in PY_WEAK_HASHERS.items():
                 if node.value.endswith(hasher):
                     add(node, algo, "py.django_hasher", node.value)
+        # Weak randomness that ends up in a secret: assigned to it, returned from a function named
+        # like one (generate_api_key), or stored under a key named like one. (Keyword arguments such as
+        # reset_token=random.randint(...) are caught by the prng.py_random regex rule.)
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             names = _assigned_names(node)
-            if any(SENSITIVE_NAME.search(n) for n in names) and node.value is not None:
-                for sub in ast.walk(node.value):
-                    if isinstance(sub, ast.Call):
-                        fname = _dotted(sub.func)
-                        if fname.startswith("random.") and fname.split(".")[-1] in PY_RANDOM_FUNCS:
-                            add(node, "Weak-PRNG", "py.random_secret", f"{names[0]} = {fname}(...)")
-                            break
+            secret = next((n for n in names if SENSITIVE_NAME.search(n)), None)
+            fname = _random_call(node.value) if secret else None
+            if fname:
+                add(node, "Weak-PRNG", "py.random_secret", f"{secret} = {fname}(...)")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and SENSITIVE_NAME.search(node.name):
+            for ret in _own_returns(node):
+                fname = _random_call(ret.value)
+                if fname:
+                    add(ret, "Weak-PRNG", "py.random_secret", f"{node.name}() returns {fname}(...)")
+        elif isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values, strict=True):
+                if isinstance(k, ast.Constant) and isinstance(k.value, str) and SENSITIVE_NAME.search(k.value):
+                    fname = _random_call(v)
+                    if fname:
+                        add(v, "Weak-PRNG", "py.random_secret", f"{k.value!r}: {fname}(...)")
+        if isinstance(node, ast.Call):
+            # A fast hash over a password: hashlib.sha256(password.encode()), hashlib.new("sha256", pw)
+            name = _dotted(node.func)
+            fast = name.split(".")[-1] in PY_FAST_HASHES
+            if name in {"hashlib.new", "new"} and node.args and isinstance(node.args[0], ast.Constant):
+                fast = str(node.args[0].value).lower().replace("-", "_") in PY_FAST_HASHES
+            pw = _password_name(node.args) if fast else None
+            if pw:
+                add(node, "Weak-KDF", "py.fast_hash_password", f"{name}({pw}...)")
     return hits
+
+
+def _random_call(value: ast.AST | None) -> str | None:
+    """Name of a `random.*` call inside `value` (the `random` module, not SystemRandom/secrets)."""
+    if value is None:
+        return None
+    for sub in ast.walk(value):
+        if isinstance(sub, ast.Call):
+            fname = _dotted(sub.func)
+            if fname.startswith("random.") and fname.split(".")[-1] in PY_RANDOM_FUNCS:
+                return fname
+    return None
+
+
+def _own_returns(func: ast.AST) -> list[ast.Return]:
+    """Return statements of this function, not of functions nested inside it."""
+    out, stack = [], list(ast.iter_child_nodes(func))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.Return) and node.value is not None:
+            out.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return out
+
+
+def _password_name(args: list[ast.AST]) -> str | None:
+    """The first name like `password`/`user.pwd` used in these arguments."""
+    for arg in args:
+        for sub in ast.walk(arg):
+            name = sub.id if isinstance(sub, ast.Name) else sub.attr if isinstance(sub, ast.Attribute) else None
+            if name and PASSWORD_NAME.search(name) and not NOT_PASSWORD_NAME.search(name):
+                return name
+    return None
 
 
 # --------------------------------------------------------------------------- engine
@@ -233,7 +294,6 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     language = language or detect_language(Path(rel_path)) or "unknown"
     lines = text.splitlines()
     found: dict[tuple[int, str], Candidate] = {}
-    comments: CommentMap | None = None  # built only when a regex rule hits
 
     if language == "python":
         for ls, le, algo, rule, matched in scan_python_ast(text) or []:
@@ -241,12 +301,23 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if c:
                 found[(ls, algo)] = c
 
+    # Keys and certificates: parse what's inside the PEM block / SSH key, in any file type.
+    comments: CommentMap | None = None  # built only when needed
+    for hit in find_keys(text):
+        if comments is None:
+            comments = CommentMap(text, language)
+        c = _make_candidate(rel_path, language, lines, hit.line, hit.line, hit.algorithm, "key.parsed", "key",
+                            0.95, hit.detail, comments.in_comment(hit.line, hit.col))
+        if c:
+            found[(hit.line, hit.algorithm)] = c
+
     hit_lines = {k[0] for k in found}
     passes = [(REGEX_RULES, "regex")] + ([(MENTION_RULES, "mention")] if include_mentions else [])
     for rules, detector in passes:
         # whole-file prefilter: only run per-line matching for rules that hit somewhere in the file
         active = [r for r in rules
-                  if (not r.languages or language in r.languages) and r.pattern.search(text)]
+                  if (not r.languages or language in r.languages)
+                  and (not r.requires or any(t in text for t in r.requires)) and r.pattern.search(text)]
         if not active:
             continue
         if comments is None:

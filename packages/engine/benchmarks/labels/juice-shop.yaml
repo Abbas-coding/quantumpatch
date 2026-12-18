@@ -74,14 +74,26 @@ findings:
     algorithm: RSA
     verdict: real
     found_by: review
-    why: RSA public key that verifies every login token; only private-key PEM headers are recognised
+    why: RSA-1024 public key that verifies every login token (.pub files weren't scanned until the key parser)
 
   - file: routes/passkey.ts
     line: 38
     algorithm: ECDSA
     verdict: real
     found_by: review
-    why: passkeys accept ES256 (ECDSA P-256), plus EdDSA and RS256, via supportedAlgorithmIDs; COSE algorithm IDs aren't recognised
+    why: passkeys accept ES256 (ECDSA P-256) via supportedAlgorithmIDs (COSE algorithm IDs weren't recognised until the cose.* rules)
+
+  - file: routes/passkey.ts
+    line: 38
+    algorithm: Ed25519
+    verdict: real
+    why: passkeys also accept EdDSA (Ed25519), also quantum-vulnerable
+
+  - file: routes/passkey.ts
+    line: 38
+    algorithm: RSA-Signature
+    verdict: real
+    why: passkeys also accept RS256 (RSA signatures)
 
   # Not counted: Math.random in routes/captcha.ts (puzzle numbers, not secrets) and in frontend UI code;
   # hashids (ID obfuscation, not cryptography); HS256 ceremony tokens with a crypto.randomBytes secret (fine).
