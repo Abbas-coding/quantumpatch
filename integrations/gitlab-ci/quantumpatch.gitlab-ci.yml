@@ -1,16 +1,72 @@
 # Drop-in GitLab CI template for QuantumPatch PQC Gate
+# Include this file in your .gitlab-ci.yml and override any QP_* variable as needed.
 quantumpatch_pqc_scan:
   image: python:3.13-slim
   stage: test
+  variables:
+    GIT_DEPTH: "0"
+    QP_REF: "main"
+    QP_PATH: "."
+    QP_DIFF: ""
+    QP_CONFIG: ""
+    QP_PROFILE: ""
+    QP_SHELF_LIFE: ""
+    QP_MIN_SCORE: ""
+    QP_FAIL_ON_TIER1: "false"
+    QP_FAIL_ON_SEVERITY: ""
+    QP_FAIL_ON_WAVE: ""
+    QP_INCLUDE_NOISE: "false"
+    QP_SARIF_FILE: "quantumpatch-results.sarif"
+    QP_CBOM_FILE: "quantumpatch-cbom.json"
+    QP_METRICS_FILE: "quantumpatch-metrics.json"
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+    - pip install --quiet
+        "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git@${QP_REF}#subdirectory=packages/engine"
+        "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git@${QP_REF}#subdirectory=packages/cli"
   script:
-    - pip install --quiet "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
-    - quantumpatch scan . --format sarif --out quantumpatch-results.sarif --cbom-out quantumpatch-cbom.json
+    - |
+      set -- "$QP_PATH" \
+        --format sarif \
+        --out "$QP_SARIF_FILE" \
+        --cbom-out "$QP_CBOM_FILE" \
+        --metrics-out "$QP_METRICS_FILE"
+      if [ -n "${CI_PROJECT_URL:-}" ]; then
+        set -- "$@" --repo-url "$CI_PROJECT_URL"
+      fi
+      if [ -n "$QP_PROFILE" ]; then
+        set -- "$@" --profile "$QP_PROFILE"
+      fi
+      if [ -n "$QP_SHELF_LIFE" ]; then
+        set -- "$@" --shelf-life "$QP_SHELF_LIFE"
+      fi
+      if [ -n "$QP_DIFF" ]; then
+        set -- "$@" --diff "$QP_DIFF"
+      fi
+      if [ -n "$QP_CONFIG" ]; then
+        set -- "$@" --config "$QP_CONFIG"
+      fi
+      if [ -n "$QP_MIN_SCORE" ]; then
+        set -- "$@" --min-score "$QP_MIN_SCORE"
+      fi
+      if [ "$QP_FAIL_ON_TIER1" = "true" ]; then
+        set -- "$@" --fail-on-tier1
+      fi
+      if [ -n "$QP_FAIL_ON_SEVERITY" ]; then
+        set -- "$@" --fail-on-severity "$QP_FAIL_ON_SEVERITY"
+      fi
+      if [ -n "$QP_FAIL_ON_WAVE" ]; then
+        set -- "$@" --fail-on-wave "$QP_FAIL_ON_WAVE"
+      fi
+      if [ "$QP_INCLUDE_NOISE" = "true" ]; then
+        set -- "$@" --include-noise
+      fi
+      quantumpatch scan "$@"
   artifacts:
     when: always
     paths:
-      - quantumpatch-results.sarif
-      - quantumpatch-cbom.json
+      - $QP_SARIF_FILE
+      - $QP_CBOM_FILE
+      - $QP_METRICS_FILE
     reports:
-      sast: quantumpatch-results.sarif
+      sast: $QP_SARIF_FILE

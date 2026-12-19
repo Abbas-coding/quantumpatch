@@ -16,6 +16,7 @@ from quantumpatch_engine import (
     ScanDetail,
     ScanMetrics,
     ScanStatus,
+    Severity,
     TLSProbeError,
     apply_policy,
     audit_repo_dependencies,
@@ -33,6 +34,40 @@ from quantumpatch_engine import (
     scan_repo_detailed,
     verify_patch,
 )
+
+_SEVERITY_RANK: dict[str, int] = {
+    Severity.INFO.value: 0,
+    Severity.LOW.value: 1,
+    Severity.MEDIUM.value: 2,
+    Severity.HIGH.value: 3,
+    Severity.CRITICAL.value: 4,
+}
+
+
+def _evaluate_cli_extra_gates(
+    findings: list[Finding],
+    *,
+    fail_on_severity: str | None,
+    fail_on_wave: int | None,
+) -> list[str]:
+    active = [f for f in findings if not f.is_false_positive]
+    violations: list[str] = []
+    if fail_on_severity is not None:
+        threshold = _SEVERITY_RANK[fail_on_severity]
+        hits = [f for f in active if _SEVERITY_RANK.get(f.severity.value, 0) >= threshold]
+        if hits:
+            violations.append(
+                f"Found {len(hits)} active finding(s) at or above severity '{fail_on_severity}' "
+                f"(fail_on_severity={fail_on_severity})."
+            )
+    if fail_on_wave is not None:
+        hits = [f for f in active if f.migration_wave <= fail_on_wave]
+        if hits:
+            violations.append(
+                f"Found {len(hits)} active finding(s) in migration wave <= {fail_on_wave} "
+                f"(fail_on_wave={fail_on_wave})."
+            )
+    return violations
 
 
 def _write_or_echo(text: str, out_path: str | None) -> None:
@@ -221,8 +256,21 @@ def cli() -> None:
 @click.option("--out", "out_path", default=None, help="Write primary output to file instead of stdout.")
 @click.option("--cbom-out", default=None, help="Also write CycloneDX 1.6 CBOM JSON to this file.")
 @click.option("--markdown-summary", default=None, help="Write PR sticky summary Markdown to this file.")
+@click.option("--metrics-out", default=None, help="Also write JSON scan metrics and gate summary to this file.")
 @click.option("--min-score", type=float, default=None, help="Override minimum readiness score gate (0-100).")
 @click.option("--fail-on-tier1", is_flag=True, default=False, help="Fail gate if any active Tier-1 finding remains.")
+@click.option(
+    "--fail-on-severity",
+    type=click.Choice(["critical", "high", "medium", "low"], case_sensitive=False),
+    default=None,
+    help="Fail gate if any active finding is at or above this severity threshold.",
+)
+@click.option(
+    "--fail-on-wave",
+    type=click.IntRange(1, 3),
+    default=None,
+    help="Fail gate if any active finding is in migration wave <= N (1=urgent, 2=asymmetric, 3=all).",
+)
 @click.option("--include-noise", is_flag=True, default=False, help="Include likely_noise findings (hidden by default).")
 @click.option("--repo-url", default="", help="Optional repository URL for SARIF/CBOM metadata.")
 def scan_cmd(
@@ -235,8 +283,11 @@ def scan_cmd(
     out_path: str | None,
     cbom_out: str | None,
     markdown_summary: str | None,
+    metrics_out: str | None,
     min_score: float | None,
     fail_on_tier1: bool,
+    fail_on_severity: str | None,
+    fail_on_wave: int | None,
     include_noise: bool,
     repo_url: str,
 ) -> None:
@@ -280,6 +331,18 @@ def scan_cmd(
         is_diff_mode=is_diff,
         suppressed_count=len(suppressed),
     )
+    extra_violations = _evaluate_cli_extra_gates(
+        active_findings,
+        fail_on_severity=fail_on_severity.lower() if fail_on_severity else None,
+        fail_on_wave=fail_on_wave,
+    )
+    if extra_violations:
+        gate_res = gate_res.model_copy(
+            update={
+                "passed": False,
+                "violations": [*gate_res.violations, *extra_violations],
+            }
+        )
 
     confirmed = [f for f in active_findings if not f.is_false_positive]
     effective_url = repo_url or f"https://github.com/local/{root.name}"
@@ -294,6 +357,21 @@ def scan_cmd(
         total_candidates=scan_result.total_candidates,
         duration_ms=scan_result.duration_ms,
     )
+
+    json_payload = {
+        "readiness_score": readiness,
+        "compliance_profile": policy.compliance_profile,
+        "data_shelf_life_years": policy.data_shelf_life_years,
+        "files_scanned": scan_result.files_scanned,
+        "confirmed_count": len(confirmed),
+        "tier1_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_1_AUTO),
+        "tier2_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_2_REVIEW),
+        "suppressed_count": len(suppressed),
+        "noise_hidden_count": noise_hidden,
+        "test_paths": dict(scan_result.test_paths),
+        "gate": gate_res.model_dump(),
+        "findings": [f.model_dump(mode="json") for f in confirmed],
+    }
 
     if cbom_out:
         cbom = build_cbom(detail)
@@ -310,24 +388,13 @@ def scan_cmd(
         )
         _write_or_echo(pr_md, markdown_summary)
 
+    if metrics_out:
+        _write_or_echo(json.dumps(json_payload, indent=2) + "\n", metrics_out)
+
     if out_format == "sarif":
         rendered = json.dumps(build_sarif(active_findings, repo_url=repo_url), indent=2) + "\n"
     elif out_format == "json":
-        payload = {
-            "readiness_score": readiness,
-            "compliance_profile": policy.compliance_profile,
-            "data_shelf_life_years": policy.data_shelf_life_years,
-            "files_scanned": scan_result.files_scanned,
-            "confirmed_count": len(confirmed),
-            "tier1_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_1_AUTO),
-            "tier2_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_2_REVIEW),
-            "suppressed_count": len(suppressed),
-            "noise_hidden_count": noise_hidden,
-            "test_paths": dict(scan_result.test_paths),
-            "gate": gate_res.model_dump(),
-            "findings": [f.model_dump(mode="json") for f in confirmed],
-        }
-        rendered = json.dumps(payload, indent=2) + "\n"
+        rendered = json.dumps(json_payload, indent=2) + "\n"
     elif out_format == "markdown":
         deps = audit_repo_dependencies("cli", str(root))
         rendered = str(build_executive_report(detail, dep_audit=deps)["markdown"])
