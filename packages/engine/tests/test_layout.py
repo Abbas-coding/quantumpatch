@@ -176,3 +176,87 @@ def test_the_codemod_reports_product_callers_before_test_folders(tmp_path: Path)
     result = codemod_fix(helper, algorithm="MD5", language="javascript", line_start=2, file_path="lib/hash.js",
                          repo_root=root)
     assert "src/login.js:1" in result.reason
+
+
+def test_maven_custom_test_source_dirs_and_main_protection(tmp_path: Path) -> None:
+    pom = """<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <build>
+    <sourceDirectory>src/app</sourceDirectory>
+    <testSourceDirectory>src/it-java</testSourceDirectory>
+    <testResources>
+      <testResource><directory>src/it-res</directory></testResource>
+    </testResources>
+    <plugins>
+      <plugin>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <goals><goal>add-test-source</goal></goals>
+            <configuration>
+              <sources>
+                <source>src/extra-checks</source>
+                <source>src/app</source>
+                <source>src/main/java</source>
+              </sources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+"""
+    root = repo(tmp_path, {
+        "pom.xml": pom,
+        "src/app/Main.java": "",
+        "src/main/java/Prod.java": "",
+        "src/it-java/Check.java": "",
+        "src/it-res/data.txt": "",
+        "src/extra-checks/Extra.java": "",
+    })
+    got = detect_test_layout(root).reasons()
+    assert set(got) == {"src/it-java/", "src/it-res/", "src/extra-checks/"}
+    assert "Maven testSourceDirectory" in got["src/it-java/"]
+    assert "src/app/" not in got and "src/main/java/" not in got
+
+
+def test_gradle_groovy_and_kotlin_dsl_test_source_sets(tmp_path: Path) -> None:
+    groovy = """
+sourceSets {
+    main {
+        java.srcDirs = ['src/prod']
+    }
+    functionalTest {
+        java {
+            srcDir 'src/func'
+        }
+    }
+    integrationTest {
+        java.srcDirs += ['src/intg', 'src/prod', 'src/main/kotlin']
+    }
+}
+"""
+    kts = """
+sourceSets {
+    create("systemTest") {
+        java.srcDirs("src/sys")
+    }
+    named("main") {
+        java.srcDirs("src/core")
+    }
+}
+"""
+    root = repo(tmp_path, {
+        "svc-a/build.gradle": groovy,
+        "svc-a/src/prod/A.java": "",
+        "svc-a/src/func/F.java": "",
+        "svc-a/src/intg/I.java": "",
+        "svc-a/src/main/kotlin/M.kt": "",
+        "svc-b/build.gradle.kts": kts,
+        "svc-b/src/sys/S.kt": "",
+        "svc-b/src/core/C.kt": "",
+    })
+    got = detect_test_layout(root).reasons()
+    assert set(got) == {"svc-a/src/func/", "svc-a/src/intg/", "svc-b/src/sys/"}
+    assert "functionalTest" in got["svc-a/src/func/"]
+    assert "systemTest" in got["svc-b/src/sys/"]

@@ -69,6 +69,17 @@ CBOM as each occurrence's `bom-ref`.
   in a secret; and marks as mentions the strings that are only compared against (`alg === "RS256"`,
   `case "sha1":`), logged, thrown as error text, or used as a TypeScript type. These hits have
   detector `"ast"`. Without the parsers, or with `QP_PARSERS=off`, the regex rules run alone.
+- **Java/Kotlin with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each
+  `.java` and `.kt` file is also read as a Tree-sitter syntax tree (`scanner/jvm_ast.py`). That
+  follows imports, static imports, Kotlin `as` aliases, wildcards, constants (`final`, `const val`,
+  `companion object`, `?:` defaults) and enum entries; reads JCA factories and specs (`MessageDigest`,
+  `Cipher` without confusing `RSA/ECB` with `AES-ECB`, `Signature`, `KeyPairGenerator`, `KeyFactory`,
+  `KeyAgreement`, `KeyGenerator` `.init(128)`, `SecretKeyFactory`, `Mac` quieting `HmacSHA1`,
+  `SSLContext`, `PBEKeySpec`, `ECGenParameterSpec`, `setEnabledProtocols`); detects Apache
+  `DigestUtils`, Guava `Hashing`, Spring Security weak encoders, Auth0 `java-jwt`, JJWT, Nimbus,
+  BouncyCastle, OkHttp `TlsVersion` and Android `KeyProperties`; flags fast hashes over passwords
+  and weak PRNGs into secrets; and marks strings in comparisons, `switch`/`when` labels, logs,
+  exceptions and deprecation/suppression annotations as mentions.
 - **Keys and certificates** (`.pem`, `.key`, `.crt`, `.cer`, `.csr`, `.pub`, `id_rsa`, `authorized_keys`,
   and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
   type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
@@ -81,9 +92,11 @@ of an algorithm's name are reported with `likely_noise` set.
 **Which files are tests** comes from folder and file names (`test/`, `__tests__/`, `*.spec.ts`,
 `x_test.go`, Gradle's `androidTest/`...) and, for a whole repo, from its own test setup
 (`detect_test_layout`, scanner/layout.py): the folders and files that `package.json` test scripts run
-(found by script name or by the runner they call), pytest `testpaths`, and Playwright `testDir`. A
-folder a build, release or start script uses, that holds the package's entry points or that the main
-tsconfig compiles is never counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
+(found by script name or by the runner they call), pytest `testpaths`, Playwright `testDir`, Maven
+`pom.xml` test source/resource directories (`build-helper-maven-plugin` `add-test-source`), and
+Gradle `build.gradle` / `build.gradle.kts` custom test source sets. A folder a build, release or
+start script uses, that holds the package's entry points, that the main tsconfig compiles, or that
+is a Maven/Gradle `main` source directory is never counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
 what they found in `ScanResult.test_paths` (path -> reason); for a single file, pass
 `scan_text(..., test_layout=...)`. How well this works on real code is measured in
 [benchmarks/](benchmarks/README.md).

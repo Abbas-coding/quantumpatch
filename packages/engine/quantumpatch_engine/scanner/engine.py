@@ -1,4 +1,4 @@
-"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS when installed, regex for everything."""
+"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS and Java/Kotlin when installed, regex for everything."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from quantumpatch_engine.scanner import js_ast
+from quantumpatch_engine.scanner import js_ast, jvm_ast
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
@@ -34,7 +34,7 @@ from quantumpatch_engine.schemas import Finding, FixTier, Severity
 
 EXT_LANG = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
-    ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript", ".java": "java", ".kt": "java", ".go": "go", ".cs": "csharp",
+    ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript", ".java": "java", ".kt": "kotlin", ".go": "go", ".cs": "csharp",
     ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
     ".properties": "properties", ".conf": "nginx", ".cnf": "config", ".toml": "toml", ".ini": "ini",
     ".cfg": "ini", ".env": "env", ".pem": "pem", ".key": "pem", ".crt": "pem", ".cer": "pem", ".pub": "pem",
@@ -53,7 +53,9 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures
              "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata", "docs", "doc",
              # Gradle / Android source sets and Cypress (tool conventions)
              "androidtest", "integrationtest", "testfixtures", "cypress"}
-TEST_FILE_RE = re.compile(r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Test\.java$)")
+TEST_FILE_RE = re.compile(
+    r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Tests?\.(?:java|kt)$|.*Spec\.kt$)"
+)
 
 
 def compute_fingerprint(file_path: str, algorithm: str, line_text: str, occurrence: int = 0) -> str:
@@ -329,11 +331,15 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if c:
                 found[(ls, algo)] = c
 
-    # JS/TS syntax tree (optional Tree-sitter): its hits, and the strings where a regex hit is only a mention.
-    js = js_ast.analyze(text, rel_path, language) if language in {"javascript", "typescript"} else None
-    if js:
-        for ls, le, algo, rule, matched in js.hits:
-            conf = 0.85 if rule == "js.random_secret" else 0.95
+    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin): its hits, and strings that are only mentions.
+    ast_analysis = (
+        js_ast.analyze(text, rel_path, language) if language in {"javascript", "typescript"}
+        else jvm_ast.analyze(text, rel_path, language) if language in {"java", "kotlin"}
+        else None
+    )
+    if ast_analysis:
+        for ls, le, algo, rule, matched in ast_analysis.hits:
+            conf = 0.85 if rule.endswith(".random_secret") else 0.95
             c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", conf, matched, layout=test_layout)
             if c:
                 found[(ls, algo)] = c
@@ -379,7 +385,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                     continue
 
                 def quiet(m: re.Match[str], rule=rule, idx=idx, line=line) -> str | None:
-                    return js.quiet_reason(idx, m.start(), line, rule.algorithm) if js else None
+                    return ast_analysis.quiet_reason(idx, m.start(), line, rule.algorithm) if ast_analysis else None
 
                 m = next((m for m in matches if not comments.in_comment(idx, m.start()) and not quiet(m)),
                          next((m for m in matches if not comments.in_comment(idx, m.start())), matches[0]))
