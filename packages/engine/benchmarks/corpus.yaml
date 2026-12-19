@@ -102,3 +102,28 @@ repos:
     url: https://github.com/auth0/auth0.net
     commit: e9321067f3459701eb6cadd9e3f0122428bef287
     about: Auth0 .NET SDK (C#, IdentityModel/JWT/RSA/ECDSA); held out while the C# Tree-sitter analyzer was written
+
+  - name: hiredis
+    url: https://github.com/redis/hiredis
+    commit: 19a4db2a35f566e1d3f515b11d031020e090bd2f
+    about: Minimalistic C client library for Redis (C, OpenSSL TLS, CMake)
+
+  - name: jwt-cpp
+    url: https://github.com/Thalhammer/jwt-cpp
+    commit: c0aae33df51c81270f2fe89ce5345cabfcc29b04
+    about: Header-only C++ JSON Web Token library (C++, OpenSSL RSA/ECDSA/EdDSA, CMake)
+
+  - name: dvwa
+    url: https://github.com/digininja/DVWA
+    commit: 5c41a21910ff71d9aabfa356193c2fb9af035661
+    about: Damn Vulnerable Web Application (PHP, MD5 passwords and weak randomness)
+
+  - name: railsgoat
+    url: https://github.com/OWASP/railsgoat
+    commit: f5951f13089d85c979de09e7da3c8c0fb982f94a
+    about: OWASP RailsGoat, a deliberately vulnerable Ruby on Rails app (Ruby)
+
+  - name: paho-mqtt-c
+    url: https://github.com/eclipse-paho/paho.mqtt.c
+    commit: 3d4c01fa50d96e62f13e8a3634105d90379e79a5
+    about: Eclipse Paho MQTT C client (C, OpenSSL TLS and WebSocket SHA-1, CMake); held out while the C/C++ Tree-sitter analyzer was written

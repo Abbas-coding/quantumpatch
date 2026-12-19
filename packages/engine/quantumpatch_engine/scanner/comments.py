@@ -38,6 +38,8 @@ SYNTAX: dict[str, _Syntax] = {
     "java": _C_LIKE,
     "kotlin": _C_LIKE,
     "csharp": _C_LIKE,
+    "c": _C_LIKE,
+    "cpp": _C_LIKE,
     "go": _Syntax(line=("//",), block=(("/*", "*/"),), quotes="'\"`", multiline_quotes="`"),
     "php": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes="'\""),
     "ruby": _Syntax(line=("#",), quotes="'\""),

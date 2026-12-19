@@ -174,7 +174,7 @@ def _weak_kdf(line: str, match: re.Match[str], language: str) -> bool:
     return iterations is not None and iterations < MIN_KDF_ITERATIONS
 
 
-CODE = {"python", "javascript", "typescript", "java", "kotlin", "go", "csharp", "php", "ruby"}
+CODE = {"python", "javascript", "typescript", "java", "kotlin", "go", "csharp", "c", "cpp", "php", "ruby"}
 JS = {"javascript", "typescript"}
 JVM = {"java", "kotlin"}
 CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini", "env", "dockerfile"}
@@ -184,29 +184,29 @@ _COSE = ("COSE", "AlgorithmID", "alg:", "alg :", "alg\":", "alg\" :", "alg':", "
 
 REGEX_RULES: list[RegexRule] = [
     # ---------------- hashes
-    _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5|\bDigestUtils\.md5(?:Hex)?\(|['"`](?:RSA-)?MD5WithRSA(?:Encryption)?['"`]|['"`]RSA-MD5['"`])""", CODE, 0.9),
-    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1|\bDigestUtils\.sha1?(?:Hex)?\(|['"`](?:RSA|ECDSA|DSA)-SHA1['"`])""", CODE, 0.85,
+    _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5|\bDigestUtils\.md5(?:Hex)?\(|['"`](?:RSA-)?MD5WithRSA(?:Encryption)?['"`]|['"`]RSA-MD5['"`]|\b(?:EVP_md5|MD5_Init|CC_MD5)\s*\()""", CODE, 0.9),
+    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1|\bDigestUtils\.sha1?(?:Hex)?\(|['"`](?:RSA|ECDSA|DSA)-SHA1['"`]|\b(?:EVP_sha1|SHA1_Init|CC_SHA1)\s*\()""", CODE, 0.85,
        unless=r"hmac"),  # HMAC-SHA1 is still secure: SHA-1 collisions don't break HMAC
-    _r("hash.sha224", "SHA-224", r"""(?:hashlib\.sha224|createHash\(\s*['"]sha224['"]|"SHA-224"|sha256\.New224)""", CODE, 0.8),
+    _r("hash.sha224", "SHA-224", r"""(?:hashlib\.sha224|createHash\(\s*['"]sha224['"]|"SHA-224"|sha256\.New224|\bEVP_sha224\s*\()""", CODE, 0.8),
     # ---------------- symmetric
     _r("hash.django_md5", "MD5", r"""(?:Unsalted)?MD5PasswordHasher""", None, 0.9, 0),
     _r("hash.django_sha1", "SHA-1", r"""(?:Unsalted)?SHA1PasswordHasher""", None, 0.9, 0),
-    _r("sym.des", "DES", r"""(?:\bDES\.new\(|Cipher\.getInstance\(\s*"DES[/"]|createCipheriv\(\s*['"]des(?:-(?:cbc|ecb))?['"]|\bdes\.NewCipher\b)""", CODE, 0.9),
-    _r("sym.3des", "3DES", r"""(?:\bDES3\.new\(|TripleDES|\bdes\.NewTripleDESCipher\b|DESede|['"]des-ede3-cbc['"]|['"]3des['"])""", CODE, 0.9),
-    _r("sym.rc4", "RC4", r"""(?:\bARC4\.new\(|algorithms\.ARC4|['"](?:rc4|arcfour)['"]|\brc4\.NewCipher\b|Cipher\.getInstance\(\s*"(?:RC4|ARCFOUR)")""", None, 0.9),
-    _r("sym.blowfish", "Blowfish", r"""(?:\bBlowfish\.new\(|algorithms\.Blowfish|['"]bf-cbc['"]|Cipher\.getInstance\(\s*"Blowfish)""", CODE, 0.85),
-    _r("sym.aes_ecb", "AES-ECB", r"""(?:AES\.MODE_ECB|modes\.ECB\(|['"]aes-\d{3}-ecb['"]|Cipher\.getInstance\(\s*"AES(?:/ECB[^"]*)?"\s*\))""", CODE, 0.85),
-    _r("sym.aes128", "AES-128", r"""(?:['"]aes-?128-(?:cbc|gcm|ctr|cfb|ofb)['"]|\bAES_128\b|aes128)""", CODE, 0.6),
+    _r("sym.des", "DES", r"""(?:\bDES\.new\(|Cipher\.getInstance\(\s*"DES[/"]|createCipheriv\(\s*['"]des(?:-(?:cbc|ecb))?['"]|\bdes\.NewCipher\b|\b(?:EVP_des_(?:ecb|cbc|cfb|ofb)|DES_ecb_encrypt|DES_ncbc_encrypt)\s*\()""", CODE, 0.9),
+    _r("sym.3des", "3DES", r"""(?:\bDES3\.new\(|TripleDES|\bdes\.NewTripleDESCipher\b|DESede|['"]des-ede3-cbc['"]|['"]3des['"]|\bEVP_des_ede3?(?:_cbc|_ecb)?\s*\()""", CODE, 0.9),
+    _r("sym.rc4", "RC4", r"""(?:\bARC4\.new\(|algorithms\.ARC4|['"](?:rc4|arcfour)['"]|\brc4\.NewCipher\b|Cipher\.getInstance\(\s*"(?:RC4|ARCFOUR)"|\b(?:EVP_rc4|RC4_set_key)\s*\()""", None, 0.9),
+    _r("sym.blowfish", "Blowfish", r"""(?:\bBlowfish\.new\(|algorithms\.Blowfish|['"]bf-cbc['"]|Cipher\.getInstance\(\s*"Blowfish|\b(?:EVP_bf_(?:ecb|cbc|cfb|ofb)|BF_set_key)\s*\()""", CODE, 0.85),
+    _r("sym.aes_ecb", "AES-ECB", r"""(?:AES\.MODE_ECB|modes\.ECB\(|['"]aes-\d{3}-ecb['"]|Cipher\.getInstance\(\s*"AES(?:/ECB[^"]*)?"\s*\)|\bEVP_aes_(?:128|192|256)_ecb\s*\()""", CODE, 0.85),
+    _r("sym.aes128", "AES-128", r"""(?:['"]aes-?128-(?:cbc|gcm|ctr|cfb|ofb)['"]|\bAES_128\b|aes128|\bEVP_aes_128_(?:cbc|gcm|ctr|cfb|ofb)\s*\()""", CODE, 0.6),
     # ---------------- asymmetric / signatures
-    _r("asym.rsa_gen", "RSA", r"""(?:rsa\.generate_private_key|RSA\.generate\(|generateKeyPair(?:Sync)?\(\s*['"]rsa['"]|KeyPairGenerator\.getInstance\(\s*"RSA"|\brsa\.GenerateKey\b|new\s+RSACryptoServiceProvider|RSA\.importKey|PKCS1_OAEP|PKCS1_v1_5|padding\.OAEP|publicEncrypt\(|privateDecrypt\()""", CODE, 0.9,
+    _r("asym.rsa_gen", "RSA", r"""(?:rsa\.generate_private_key|RSA\.generate\(|generateKeyPair(?:Sync)?\(\s*['"]rsa['"]|KeyPairGenerator\.getInstance\(\s*"RSA"|\brsa\.GenerateKey\b|new\s+RSACryptoServiceProvider|RSA\.importKey|PKCS1_OAEP|PKCS1_v1_5|padding\.OAEP|publicEncrypt\(|privateDecrypt\(|\b(?:RSA_generate_key(?:_ex)?\s*\(|EVP_PKEY_RSA\b))""", CODE, 0.9,
        unless=r"COSEAlgorithm\w*\.RSASSA_PKCS1"),  # a passkey algorithm name: reported by cose.rsa
     _r("asym.rsa_sign", "RSA-Signature", r"""(?:SHA(?:1|224|256|384|512)withRSA\b|MD5withRSA\b|\brsa\.SignPKCS1v15\b|\brsa\.SignPSS\b|padding\.PSS\(|pkcs1_15\.new|\bcreate(?:Sign|Verify)\(|\bcrypto\.(?:sign|verify)\()""", CODE, 0.85,
        check=_node_sign_call),
-    _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA(?:1|224|256|384|512)withECDSA\b|\bSECP(?:256[KR]1|384R1|521R1)\b|prime(?:192|239|256)v1|\bP-(?:256|384|521)\b|\bbrainpoolP\d+[rt]1\b|elliptic\.P(?:256|384|521)\(\))""", CODE, 0.85),
-    _r("asym.dsa", "DSA", r"""(?:dsa\.generate_private_key|\bDSA\.generate\(|KeyPairGenerator\.getInstance\(\s*"DSA"|generateKeyPair(?:Sync)?\(\s*['"]dsa['"]|SHA\d+withDSA)""", CODE, 0.9),
-    _r("asym.ed25519", "Ed25519", r"""(?:Ed25519PrivateKey|\bed25519\.(?:GenerateKey|Sign)\b|generateKeyPair(?:Sync)?\(\s*['"]ed25519['"])""", CODE, 0.75),
-    _r("asym.ecdh", "ECDH", r"""(?:\bECDH\b|createECDH\(|ec\.ECDH\(\)|X25519PrivateKey|\becdh\.P256\(\)|KeyAgreement\.getInstance\(\s*"ECDH")""", CODE, 0.85),
-    _r("asym.dh", "DH", r"""(?:\bdh\.generate_parameters|createDiffieHellman\(|getDiffieHellman\(|KeyAgreement\.getInstance\(\s*"DH"|(?<!EC)DiffieHellman)""", CODE, 0.85),
+    _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA(?:1|224|256|384|512)withECDSA\b|\bSECP(?:256[KR]1|384R1|521R1)\b|prime(?:192|239|256)v1|\bP-(?:256|384|521)\b|\bbrainpoolP\d+[rt]1\b|elliptic\.P(?:256|384|521)\(\)|\b(?:EC_KEY_new_by_curve_name|ECDSA_sign|ECDSA_do_sign)\s*\()""", CODE, 0.85),
+    _r("asym.dsa", "DSA", r"""(?:dsa\.generate_private_key|\bDSA\.generate\(|KeyPairGenerator\.getInstance\(\s*"DSA"|generateKeyPair(?:Sync)?\(\s*['"]dsa['"]|SHA\d+withDSA|\b(?:DSA_generate_(?:parameters(?:_ex)?|key)\s*\(|EVP_PKEY_DSA\b))""", CODE, 0.9),
+    _r("asym.ed25519", "Ed25519", r"""(?:Ed25519PrivateKey|\bed25519\.(?:GenerateKey|Sign)\b|generateKeyPair(?:Sync)?\(\s*['"]ed25519['"]|\bEVP_PKEY_ED25519\b)""", CODE, 0.75),
+    _r("asym.ecdh", "ECDH", r"""(?:\bECDH\b|createECDH\(|ec\.ECDH\(\)|X25519PrivateKey|\becdh\.P256\(\)|KeyAgreement\.getInstance\(\s*"ECDH"|\bEVP_PKEY_X25519\b)""", CODE, 0.85),
+    _r("asym.dh", "DH", r"""(?:\bdh\.generate_parameters|createDiffieHellman\(|getDiffieHellman\(|KeyAgreement\.getInstance\(\s*"DH"|(?<!EC)DiffieHellman|\b(?:DH_generate_(?:parameters(?:_ex)?|key)\s*\(|EVP_PKEY_DH\b))""", CODE, 0.85),
     # ---------------- XML Signature / XML Encryption algorithm URIs (SAML, WS-Security, XAdES)
     _r("xmldsig.rsa", "RSA-Signature", r"""(?:xmldsig(?:-more|11)?#(?:rsa-(?:sha\d+|ripemd160|md5)|sha\d+-rsa-MGF1)|xmldsig-more#rsa-pss)""", None, 0.85, requires=("xmldsig",)),
     _r("xmldsig.ecdsa", "ECDSA", r"""xmldsig(?:-more|11)?#ecdsa-(?:sha\d+|ripemd160)""", None, 0.85, requires=("xmldsig",)),
@@ -243,8 +243,8 @@ REGEX_RULES: list[RegexRule] = [
     _r("pem.ec_key", "ECDSA", r"""-----BEGIN EC PRIVATE KEY-----""", None, 0.9, 0),
     _r("pem.dsa_key", "DSA", r"""-----BEGIN DSA PRIVATE KEY-----""", None, 0.9, 0),
     # ---------------- TLS / configs
-    _r("tls.legacy_proto", "TLS-Legacy", r"""(?:PROTOCOL_TLSv1(?:_1)?\b|PROTOCOL_SSLv[23]|TLSv1(?:\.1)?_method|ssl_protocols[^;\n]*\b(?:SSLv3|TLSv1(?:\.1)?)(?![.\d])|minVersion\s*[:=]\s*['"]TLSv1(?:\.1)?['"]|secureProtocol\s*[:=]\s*['"](?:TLSv1|SSLv3)|tls\.Version(?:SSL30|TLS1[01])\b|\bSSLv3\b|"TLSv1(?:\.1)?")""", None, 0.85),
-    _r("tls.12_max", "TLS-1.2", r"""(?:maxVersion\s*[:=]\s*['"]TLSv1\.2['"]|MaxVersion:\s*tls\.VersionTLS12|ssl_protocols\s+TLSv1\.2\s*;|PROTOCOL_TLSv1_2\b)""", None, 0.7),
+    _r("tls.legacy_proto", "TLS-Legacy", r"""(?:PROTOCOL_TLSv1(?:_1)?\b|PROTOCOL_SSLv[23]|TLSv1(?:\.1)?_method|ssl_protocols[^;\n]*\b(?:SSLv3|TLSv1(?:\.1)?)(?![.\d])|minVersion\s*[:=]\s*['"]TLSv1(?:\.1)?['"]|secureProtocol\s*[:=]\s*['"](?:TLSv1|SSLv3)|tls\.Version(?:SSL30|TLS1[01])\b|\bSSLv3\b|"TLSv1(?:\.1)?"|\b(?:SSLv[23]_(?:client|server)?_?method|TLSv1(?:_1)?_(?:client|server)_method|SSL3_VERSION|TLS1_VERSION|TLS1_1_VERSION)\b)""", None, 0.85),
+    _r("tls.12_max", "TLS-1.2", r"""(?:maxVersion\s*[:=]\s*['"]TLSv1\.2['"]|MaxVersion:\s*tls\.VersionTLS12|ssl_protocols\s+TLSv1\.2\s*;|PROTOCOL_TLSv1_2\b|\bSSL(?:_CTX)?_set_max_proto_version\([^,\n]+,\s*TLS1_2_VERSION\b)""", None, 0.7),
     _r("tls.weak_cipher", "RC4", r"""ssl_ciphers[^;\n]*(?:RC4|DES|3DES|MD5|NULL|EXPORT)""", CONFIG, 0.8),
 ]
 

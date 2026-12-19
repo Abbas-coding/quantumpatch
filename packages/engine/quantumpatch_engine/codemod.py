@@ -114,11 +114,16 @@ RULES: list[_Rule] = [
           lambda m: f"{m.group(1)}.Tls12 | {m.group(1)}.Tls13", "SslProtocols/SecurityProtocolType -> Tls12 | Tls13"),
     _rule("py.tls_version", {"TLS-Legacy"}, {"python"}, r"\bssl\.TLSVersion\.(?:SSLv3|TLSv1|TLSv1_1)\b",
           "ssl.TLSVersion.TLSv1_2", "TLSVersion -> TLSv1_2"),
+    _rule("c.tls_version", {"TLS-Legacy"}, {"c", "cpp"}, r"\b(?:SSL3_VERSION|TLS1_VERSION|TLS1_1_VERSION)\b",
+          "TLS1_2_VERSION", "OpenSSL legacy TLS version -> TLS1_2_VERSION"),
     # ---- TLS 1.2 as the ceiling: allow 1.3
     _rule("js.maxVersion", {"TLS-1.2"}, JS, r"""\bmaxVersion(\s*:\s*)(['"])TLSv1\.2\2""",
           lambda m: f"maxVersion{m.group(1)}{m.group(2)}TLSv1.3{m.group(2)}", "maxVersion -> TLSv1.3"),
     _rule("go.max_tls12", {"TLS-1.2"}, {"go"}, r"\b(MaxVersion:\s*)tls\.VersionTLS12\b",
           lambda m: f"{m.group(1)}tls.VersionTLS13", "MaxVersion -> VersionTLS13"),
+    _rule("c.max_tls12", {"TLS-1.2"}, {"c", "cpp"},
+          r"\b(SSL(?:_CTX)?_set_max_proto_version\([^,\n]+,\s*)TLS1_2_VERSION\b",
+          lambda m: f"{m.group(1)}TLS1_3_VERSION", "SSL_CTX_set_max_proto_version -> TLS1_3_VERSION"),
     # ---- weak randomness -> CSPRNG (same methods)
     _rule("py.random", {"Weak-PRNG"}, {"python"},
           r"\brandom\.(random|randint|randrange|choice|choices|sample|getrandbits|uniform|shuffle)\(",
@@ -148,7 +153,8 @@ _FUNC_DEF = re.compile(
 )
 _CALLER_LANGS = {"python": {"python"}, "javascript": {"javascript", "typescript"},
                  "typescript": {"javascript", "typescript"}, "java": JVM, "kotlin": JVM,
-                 "go": {"go"}, "csharp": {"csharp"}, "php": {"php"}, "ruby": {"ruby"}}
+                 "go": {"go"}, "csharp": {"csharp"}, "c": {"c", "cpp"}, "cpp": {"c", "cpp"},
+                 "php": {"php"}, "ruby": {"ruby"}}
 
 
 def _enclosing_function(lines: list[str], line_no: int) -> str | None:
@@ -367,6 +373,9 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
         reason = _go_hash_decline_reason(content, flagged)
         if reason:
             return _decline(content, reason)
+    if language in {"c", "cpp"} and algorithm in HASHES:
+        return _decline(content, "C/C++ digests write into caller-sized buffers (16/20 bytes vs 32 for SHA-256): "
+                                 "changing the hash without resizing buffers would overflow")
     if language == "python" and "PROTOCOL_" in flagged:
         return _decline(content, "ssl.PROTOCOL_* becomes PROTOCOL_TLS_CLIENT or PROTOCOL_TLS_SERVER depending on "
                                  "whether this is a client or a server")
