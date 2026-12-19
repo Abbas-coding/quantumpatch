@@ -66,6 +66,8 @@ jobs:
         run: python packages/plugins/scripts/sync_shared.py --check
       - name: Validate Claude Code, Codex, and Antigravity plugins
         run: pytest packages/plugins/tests -v
+      - name: Validate GitHub Action and GitLab CI integrations
+        run: pytest integrations/tests -v
 
   backend-test:
     runs-on: ubuntu-latest

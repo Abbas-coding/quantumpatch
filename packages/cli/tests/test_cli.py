@@ -198,3 +198,79 @@ def test_cli_fix_uses_codemod_fix_and_declines_password_hash(tmp_path: Path) -> 
     assert by_file["passwords.py"]["status"] == "declined"
     assert by_file["passwords.py"]["reason"]
     assert "hashlib.md5" in (tmp_path / "passwords.py").read_text(encoding="utf-8")
+
+
+def test_cli_policy_gates_severity_wave_and_metrics_out(tmp_path: Path) -> None:
+    # MD5 is Wave 1 / HIGH (not CRITICAL); RSA is Wave 2 / CRITICAL or HIGH
+    (tmp_path / "hash_only.py").write_text(
+        "import hashlib\ndef digest(v: bytes) -> str:\n    return hashlib.md5(v).hexdigest()\n",
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    sarif_out = tmp_path / "out.sarif"
+    metrics_out = tmp_path / "metrics.json"
+    summary_out = tmp_path / "summary.md"
+
+    # Single-pass scan with --metrics-out + --fail-on-severity high must fail and still write all files
+    r_high = runner.invoke(
+        cli,
+        [
+            "scan",
+            str(tmp_path),
+            "--format",
+            "sarif",
+            "--out",
+            str(sarif_out),
+            "--metrics-out",
+            str(metrics_out),
+            "--markdown-summary",
+            str(summary_out),
+            "--min-score",
+            "0",
+            "--fail-on-severity",
+            "high",
+        ],
+    )
+    assert r_high.exit_code == 1
+    assert sarif_out.is_file()
+    metrics = json.loads(metrics_out.read_text(encoding="utf-8"))
+    assert metrics["gate"]["passed"] is False
+    assert any("fail_on_severity=high" in v for v in metrics["gate"]["violations"])
+    assert "FAIL" in summary_out.read_text(encoding="utf-8")
+
+    # --fail-on-severity critical passes when only HIGH findings exist
+    r_crit = runner.invoke(
+        cli,
+        ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-severity", "critical"],
+    )
+    assert r_crit.exit_code == 0, r_crit.output
+    assert json.loads(r_crit.output)["gate"]["passed"] is True
+
+    # --fail-on-wave 1 fails on Wave 1 MD5
+    r_wave1 = runner.invoke(
+        cli,
+        ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-wave", "1"],
+    )
+    assert r_wave1.exit_code == 1
+    wave1_data = json.loads(r_wave1.output)
+    assert any("fail_on_wave=1" in v for v in wave1_data["gate"]["violations"])
+
+    # With only a Wave 2 finding (RSA), --fail-on-wave 1 passes while --fail-on-wave 2 fails
+    (tmp_path / "hash_only.py").unlink()
+    (tmp_path / "rsa_only.py").write_text(
+        "from cryptography.hazmat.primitives.asymmetric import rsa\n"
+        "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n",
+        encoding="utf-8",
+    )
+    r_w1_rsa = runner.invoke(
+        cli,
+        ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-wave", "1"],
+    )
+    assert r_w1_rsa.exit_code == 0, r_w1_rsa.output
+
+    r_w2_rsa = runner.invoke(
+        cli,
+        ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-wave", "2"],
+    )
+    assert r_w2_rsa.exit_code == 1
+    assert any("fail_on_wave=2" in v for v in json.loads(r_w2_rsa.output)["gate"]["violations"])

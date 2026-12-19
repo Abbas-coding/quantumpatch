@@ -16,23 +16,35 @@ inputs:
     required: false
     default: ""
   config:
-    description: "Optional path to quantumpatch.yaml policy config"
+    description: "Optional path to quantumpatch.yaml policy config (auto-discovered at repo root when omitted)"
     required: false
     default: ""
   compliance-profile:
-    description: "Compliance profile override (NIST_PQC | CNSA_2_0 | EU_PQC)"
+    description: "Optional compliance profile override (NIST_PQC | CNSA_2_0 | EU_PQC; defaults to quantumpatch.yaml or NIST_PQC)"
     required: false
-    default: "NIST_PQC"
+    default: ""
   shelf-life:
-    description: "Data shelf-life years override (1-50)"
+    description: "Optional data shelf-life years override (1-50; defaults to quantumpatch.yaml or 10)"
     required: false
-    default: "10"
+    default: ""
   min-readiness-score:
     description: "Minimum readiness score required to pass gate (0-100)"
     required: false
     default: ""
   fail-on-tier1:
     description: "Fail gate if any active Tier-1 finding remains (true/false)"
+    required: false
+    default: "false"
+  fail-on-severity:
+    description: "Fail gate if any active finding is at or above this severity (critical | high | medium | low)"
+    required: false
+    default: ""
+  fail-on-wave:
+    description: "Fail gate if any active finding is in migration wave <= N (1 | 2 | 3)"
+    required: false
+    default: ""
+  include-noise:
+    description: "Include likely_noise findings that are hidden by default (true/false)"
     required: false
     default: "false"
   sarif-file:
@@ -69,6 +81,9 @@ outputs:
   tier2-count:
     description: "Number of active Tier-2 findings"
     value: ${{ steps.scan.outputs.tier2-count }}
+  noise-hidden-count:
+    description: "Number of likely_noise findings hidden from results"
+    value: ${{ steps.scan.outputs.noise-hidden-count }}
   sarif-file:
     description: "Path to generated SARIF 2.1.0 file"
     value: ${{ inputs.sarif-file }}
@@ -89,9 +104,11 @@ runs:
 
     - name: Install QuantumPatch CLI
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        if [ -d "${{ github.action_path }}/../../packages/engine" ] && [ -d "${{ github.action_path }}/../../packages/cli" ]; then
-          pip install --quiet "${{ github.action_path }}/../../packages/engine[parsers]" "${{ github.action_path }}/../../packages/cli"
+        if [ -d "$ACTION_PATH/../../packages/engine" ] && [ -d "$ACTION_PATH/../../packages/cli" ]; then
+          pip install --quiet "$ACTION_PATH/../../packages/engine[parsers]" "$ACTION_PATH/../../packages/cli"
         else
           pip install --quiet "quantumpatch-cli[parsers]"
         fi
@@ -99,36 +116,61 @@ runs:
     - name: Run QuantumPatch PQC Scan
       id: scan
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_DIFF: ${{ inputs.diff }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_PROFILE: ${{ inputs.compliance-profile }}
+        INPUT_SHELF_LIFE: ${{ inputs.shelf-life }}
+        INPUT_MIN_SCORE: ${{ inputs.min-readiness-score }}
+        INPUT_FAIL_ON_TIER1: ${{ inputs.fail-on-tier1 }}
+        INPUT_FAIL_ON_SEVERITY: ${{ inputs.fail-on-severity }}
+        INPUT_FAIL_ON_WAVE: ${{ inputs.fail-on-wave }}
+        INPUT_INCLUDE_NOISE: ${{ inputs.include-noise }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_CBOM_FILE: ${{ inputs.cbom-file }}
+        INPUT_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
       run: |
         ARGS=(
-          "${{ inputs.path }}"
-          "--profile" "${{ inputs.compliance-profile }}"
-          "--shelf-life" "${{ inputs.shelf-life }}"
-          "--cbom-file-noop"
+          "$INPUT_PATH"
+          "--repo-url" "$INPUT_REPO_URL"
+          "--format" "sarif"
+          "--out" "$INPUT_SARIF_FILE"
+          "--cbom-out" "$INPUT_CBOM_FILE"
+          "--markdown-summary" "$RUNNER_TEMP/quantumpatch-summary.md"
+          "--metrics-out" "$RUNNER_TEMP/quantumpatch-metrics.json"
         )
-        # Build clean argument list
-        COMMON_ARGS=("${{ inputs.path }}" "--profile" "${{ inputs.compliance-profile }}" "--shelf-life" "${{ inputs.shelf-life }}" "--repo-url" "${{ github.server_url }}/${{ github.repository }}")
-        if [ -n "${{ inputs.diff }}" ]; then
-          COMMON_ARGS+=("--diff" "${{ inputs.diff }}")
+        if [ -n "$INPUT_PROFILE" ]; then
+          ARGS+=("--profile" "$INPUT_PROFILE")
         fi
-        if [ -n "${{ inputs.config }}" ]; then
-          COMMON_ARGS+=("--config" "${{ inputs.config }}")
+        if [ -n "$INPUT_SHELF_LIFE" ]; then
+          ARGS+=("--shelf-life" "$INPUT_SHELF_LIFE")
         fi
-        if [ -n "${{ inputs.min-readiness-score }}" ]; then
-          COMMON_ARGS+=("--min-score" "${{ inputs.min-readiness-score }}")
+        if [ -n "$INPUT_DIFF" ]; then
+          ARGS+=("--diff" "$INPUT_DIFF")
         fi
-        if [ "${{ inputs.fail-on-tier1 }}" = "true" ]; then
-          COMMON_ARGS+=("--fail-on-tier1")
+        if [ -n "$INPUT_CONFIG" ]; then
+          ARGS+=("--config" "$INPUT_CONFIG")
+        fi
+        if [ -n "$INPUT_MIN_SCORE" ]; then
+          ARGS+=("--min-score" "$INPUT_MIN_SCORE")
+        fi
+        if [ "$INPUT_FAIL_ON_TIER1" = "true" ]; then
+          ARGS+=("--fail-on-tier1")
+        fi
+        if [ -n "$INPUT_FAIL_ON_SEVERITY" ]; then
+          ARGS+=("--fail-on-severity" "$INPUT_FAIL_ON_SEVERITY")
+        fi
+        if [ -n "$INPUT_FAIL_ON_WAVE" ]; then
+          ARGS+=("--fail-on-wave" "$INPUT_FAIL_ON_WAVE")
+        fi
+        if [ "$INPUT_INCLUDE_NOISE" = "true" ]; then
+          ARGS+=("--include-noise")
         fi
 
         set +e
-        quantumpatch scan "${COMMON_ARGS[@]}" \
-          --format sarif \
-          --out "${{ inputs.sarif-file }}" \
-          --cbom-out "${{ inputs.cbom-file }}" \
-          --markdown-summary "${{ runner.temp }}/quantumpatch-summary.md"
+        quantumpatch scan "${ARGS[@]}"
         EXIT_CODE=$?
-        quantumpatch scan "${COMMON_ARGS[@]}" --format json --out "${{ runner.temp }}/quantumpatch-metrics.json" >/dev/null 2>&1 || true
         set -e
 
         python - <<'PY'
@@ -141,6 +183,7 @@ runs:
             fh.write(f"findings-count={data.get('confirmed_count', 0)}\n")
             fh.write(f"tier1-count={data.get('tier1_count', 0)}\n")
             fh.write(f"tier2-count={data.get('tier2_count', 0)}\n")
+            fh.write(f"noise-hidden-count={data.get('noise_hidden_count', 0)}\n")
             passed = "true" if data.get("gate", {}).get("passed", False) else "false"
             fh.write(f"gate-passed={passed}\n")
         PY
