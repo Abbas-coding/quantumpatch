@@ -1,0 +1,12 @@
+title = "QuantumPatch Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist synthetic PQC scanner test fixtures and detection-rule PEM header patterns"
+paths = [
+  '''^packages/engine/tests/fixtures/keys/''',
+  '''^packages/engine/tests/test_recall_rules\.py$''',
+  '''^packages/engine/quantumpatch_engine/scanner/rules\.py$''',
+]

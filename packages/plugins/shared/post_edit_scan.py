@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as exc:
         sys.stderr.write(
             f"quantumpatch post-edit hook: could not import quantumpatch_engine ({exc}). "
-            "Install quantumpatch-engine in this Python interpreter or unset QUANTUMPATCH_POST_EDIT_HOOK.\n"
+            "Install from source (pip install ./packages/engine) in this Python interpreter or unset QUANTUMPATCH_POST_EDIT_HOOK.\n"
         )
         return _emit_noop(agent)
     except Exception:

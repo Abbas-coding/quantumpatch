@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 INTEGRATIONS_ROOT = Path(__file__).resolve().parents[1]
 ACTION_YML = INTEGRATIONS_ROOT / "github-action" / "action.yml"
 ACTION_README = INTEGRATIONS_ROOT / "github-action" / "README.md"
 GITLAB_YML = INTEGRATIONS_ROOT / "gitlab-ci" / "quantumpatch.gitlab-ci.yml"
 GITLAB_README = INTEGRATIONS_ROOT / "gitlab-ci" / "README.md"
+SHA_PIN_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+DOCKER_DIGEST_RE = re.compile(r"^FROM\s+\S+@sha256:[0-9a-f]{64}(\s+AS\s+\S+)?$", re.IGNORECASE)
 
 
 def test_github_action_manifest_and_policy_inputs() -> None:
@@ -109,3 +113,80 @@ def test_gitlab_ci_template_and_readme() -> None:
     for var_name in variables:
         if var_name.startswith("QP_"):
             assert f"`{var_name}`" in readme, f"Variable '{var_name}' not documented in gitlab-ci/README.md"
+
+
+def _iter_action_uses(data: dict) -> list[str]:
+    found: list[str] = []
+    if "jobs" in data and isinstance(data["jobs"], dict):
+        for job in data["jobs"].values():
+            for step in job.get("steps") or []:
+                if isinstance(step, dict) and "uses" in step:
+                    found.append(str(step["uses"]))
+    runs = data.get("runs")
+    if isinstance(runs, dict):
+        for step in runs.get("steps") or []:
+            if isinstance(step, dict) and "uses" in step:
+                found.append(str(step["uses"]))
+    return found
+
+
+def test_workflows_and_action_pin_all_actions_by_sha_and_set_permissions() -> None:
+    workflows_dir = REPO_ROOT / ".github" / "workflows"
+    workflow_files = sorted(workflows_dir.glob("*.yml"))
+    assert workflow_files, "Expected at least one GitHub Actions workflow"
+
+    for wf in workflow_files:
+        data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+        perms = data.get("permissions")
+        assert isinstance(perms, dict) and perms.get("contents") == "read", (
+            f"{wf.name} must declare least-privilege top-level permissions: contents: read"
+        )
+        for ref in _iter_action_uses(data):
+            if ref.startswith("./"):
+                continue
+            assert SHA_PIN_RE.match(ref), f"{wf.name} uses unpinned action reference: {ref}"
+
+    action_data = yaml.safe_load(ACTION_YML.read_text(encoding="utf-8"))
+    for ref in _iter_action_uses(action_data):
+        if ref.startswith("./"):
+            continue
+        assert SHA_PIN_RE.match(ref), f"action.yml uses unpinned action reference: {ref}"
+
+
+def test_action_has_no_unpublished_pypi_fallback() -> None:
+    action_text = ACTION_YML.read_text(encoding="utf-8")
+    assert 'pip install --quiet "quantumpatch-cli' not in action_text
+    assert "pip install quantumpatch-cli" not in action_text
+
+
+def test_security_workflow_and_supporting_configs_present() -> None:
+    sec_yml = REPO_ROOT / ".github" / "workflows" / "security.yml"
+    data = yaml.safe_load(sec_yml.read_text(encoding="utf-8"))
+    jobs = data["jobs"]
+    for required_job in ("codeql", "dependency-audit", "secret-scan", "container-scan"):
+        assert required_job in jobs
+
+    # Secret scan must scan full history and verify binary checksum
+    secret_steps = jobs["secret-scan"]["steps"]
+    checkout = next(s for s in secret_steps if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0
+    scan_run = "\n".join(s.get("run", "") for s in secret_steps)
+    assert "sha256sum -c" in scan_run
+    assert "gitleaks git" in scan_run
+
+    # Container scan starts report-only (exit-code: "0")
+    trivy_steps = [s for s in jobs["container-scan"]["steps"] if "trivy-action@" in str(s.get("uses", ""))]
+    assert len(trivy_steps) == 2
+    assert all(str(s["with"]["exit-code"]) == "0" for s in trivy_steps)
+
+    assert (REPO_ROOT / ".gitleaks.toml").is_file()
+    assert (REPO_ROOT / ".github" / "pip-audit-ignore.txt").is_file()
+
+
+def test_dockerfiles_pin_base_images_by_digest() -> None:
+    for rel in ("backend/Dockerfile", "frontend/Dockerfile"):
+        path = REPO_ROOT / rel
+        from_lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip().upper().startswith("FROM ")]
+        assert from_lines, f"No FROM instructions found in {rel}"
+        for line in from_lines:
+            assert DOCKER_DIGEST_RE.match(line), f"{rel} has unpinned base image: {line}"
