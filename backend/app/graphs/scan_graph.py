@@ -27,6 +27,7 @@ from app.graphs.state import CandidateFinding, ScanGraphState
 from app.graphs.triage import ai_triage_limit, carry_over, plan_triage
 from quantumpatch_engine.cbom import generate_cbom
 from quantumpatch_engine.llm import ANALYST_SYSTEM_PROMPT, CostTelemetry, LLMRouter
+from quantumpatch_engine import ALGOS
 from quantumpatch_engine.scanner import clone_repo, scan_repo, validate_github_repo_url
 from quantumpatch_engine.schemas import Finding, FixTier, ScanStatus, Severity, TraceEventType
 from quantumpatch_engine.scoring import compute_readiness_score, compute_scan_metrics, rescore_findings
@@ -87,7 +88,14 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
 
 
 def _default_matrix_metadata(algorithm: str, fix_tier_hint: str = "") -> tuple[FixTier, str, str]:
-    """Return (fix_tier, standard_ref, recommended_target) aligned with the locked crypto matrix."""
+    """Return (fix_tier, standard_ref, recommended_target) aligned with the locked crypto matrix.
+
+    Algorithms the scanner reports come from the engine catalog (ALGOS); the keyword rules below
+    only cover other names (e.g. ones an LLM writes freely).
+    """
+    info = ALGOS.get(algorithm)
+    if info is not None:
+        return (FixTier(info.fix_tier), info.standard_ref, info.recommended_target)
     alg = algorithm.upper()
     if any(tok in alg for tok in ("RSA", "DH", "ECDH")):
         if "JWT" in alg or "RS256" in alg or "SIGN" in alg:

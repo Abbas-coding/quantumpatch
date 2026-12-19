@@ -95,6 +95,9 @@ function normalizeVerification(raw: unknown): Partial<VerificationResult> & {
     status: typeof v.status === "string" ? v.status : undefined,
     self_healed: typeof v.self_healed === "boolean" ? v.self_healed : attempts > 1,
     reverted: v.reverted === true,
+    method: typeof v.method === "string" ? v.method : undefined,
+    skipped: v.skipped === true,
+    skip_reason: typeof v.skip_reason === "string" ? v.skip_reason : undefined,
   };
 }
 

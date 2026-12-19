@@ -265,9 +265,15 @@ export function FindingDrawer({
                             ? "Verified patch"
                             : f.verification_json.reverted
                               ? "Patch reverted"
-                              : "Proposed patch"}
+                              : f.verification_json.skipped
+                                ? "No automatic fix"
+                                : "Proposed patch"}
                       </h3>
-                      {f.fix_tier === "tier_1_auto" && !isVerified(f) && !f.verification_json.reverted && (
+                      {f.fix_tier === "tier_1_auto" && f.verification_json.skipped && (
+                        <span className="text-xs text-brass">{f.verification_json.skip_reason}</span>
+                      )}
+                      {f.fix_tier === "tier_1_auto" && !isVerified(f) && !f.verification_json.reverted &&
+                        !f.verification_json.skipped && (
                         <span className="text-xs text-mist">Not applied yet. Auto-fix compiles and re-scans it first.</span>
                       )}
                       {f.fix_tier === "tier_2_review" && (

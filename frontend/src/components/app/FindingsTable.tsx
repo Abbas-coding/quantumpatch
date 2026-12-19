@@ -22,7 +22,14 @@ export function TierBadge({ tier }: { tier: Finding["fix_tier"] }) {
 }
 
 export function VerifyBadges({ f }: { f: Finding }) {
-  const v = f.verification_json as Finding["verification_json"] & { self_healed?: boolean };
+  const v = f.verification_json;
+  if (v.skipped) {
+    return (
+      <span title={v.skip_reason ?? undefined} className="rounded bg-brass/15 px-1.5 py-0.5 text-[11px] text-brass">
+        No safe auto-fix
+      </span>
+    );
+  }
   if (v.reverted) {
     return <span className="rounded bg-breach/15 px-1.5 py-0.5 text-[11px] text-breach">Reverted · needs review</span>;
   }

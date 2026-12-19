@@ -68,3 +68,22 @@ CBOM as each occurrence's `bom-ref`.
 Comments (including `/* */` blocks and docstrings), test files and bare mentions of an algorithm's
 name are reported with `likely_noise` set. How well this works on real code is measured in
 [benchmarks/](benchmarks/README.md).
+
+## Fixing Tier-1 findings: codemods first
+
+`codemod_fix(content, algorithm=..., language=..., line_start=..., fingerprint=..., repo_root=...)`
+rewrites one finding with a fixed rule (no AI) and returns a `CodemodResult`: `applied`, the new
+`content`, the `rule` and a `summary`, or a `reason` when it declines. It changes only the finding's
+line (located by fingerprint, so earlier fixes that shift lines don't matter), and afterwards checks
+that the finding is gone, nothing new appeared and Python still parses.
+
+It covers MD5/SHA-1 -> SHA-256 (Python, Node, CryptoJS, Java, C#, PHP, Ruby), legacy TLS versions
+(nginx, Node, Go, Java, Python `TLSVersion`) and weak randomness (Python `random`, Java `Random`). It
+declines, with the reason, when the swap isn't safe on its own: a password is hashed (use Argon2id or
+bcrypt), a hash helper is called with a password elsewhere in the repository (`repo_root`), a
+protocol expects MD5 (Content-MD5, ETag, `.md5` files), ciphers, AES key sizes and KDF costs (key
+sizes or stored data change), Python `ssl.PROTOCOL_*` (client or server?), and Go (imports change).
+Declined findings go to the AI remediator or a person.
+
+`apply_deterministic_tier1_fix` is the older entry point; give it `line_start`/`fingerprint`,
+`language`, `file_path` and `repo_root` to get the same per-finding behaviour.

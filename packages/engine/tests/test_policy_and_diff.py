@@ -146,5 +146,5 @@ def test_deterministic_tier1_codemods() -> None:
     js_src = "const h = crypto.createHash('sha1').update('a').digest('hex');\n"
     assert "createHash('sha256')" in apply_deterministic_tier1_fix(js_src, "SHA-1")
 
-    tls_src = "ctx.minimum_version = 'TLSv1.2'\n"
-    assert "TLSv1.3" in apply_deterministic_tier1_fix(tls_src, "TLS-1.2")
+    tls_src = "const opts = { maxVersion: 'TLSv1.2' };\n"
+    assert "maxVersion: 'TLSv1.3'" in apply_deterministic_tier1_fix(tls_src, "TLS-1.2")

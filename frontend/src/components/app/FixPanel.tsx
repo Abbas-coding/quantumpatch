@@ -3,17 +3,26 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Check, Loader2, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
+import { Check, CircleSlash, Loader2, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
-import type { Finding, FixResponse, ScanDetail, TraceEvent } from "@/types";
+import type { FixResponse, ScanDetail, TraceEvent } from "@/types";
 import { api, subscribeFixEvents } from "@/lib/api";
 import { isVerified } from "@/lib/format";
 import { toastError } from "@/app/providers";
 
 /* ------------------------------------------------------------------ model */
 
-type Phase = "queued" | "patching" | "patched" | "verifying" | "self_heal" | "verified" | "failed";
-type Row = { phase: Phase; syntax?: boolean; rescan?: boolean; healed?: boolean; attempt?: number; note?: string };
+type Phase = "queued" | "patching" | "patched" | "verifying" | "self_heal" | "verified" | "failed" | "skipped";
+type Row = {
+  phase: Phase;
+  syntax?: boolean;
+  rescan?: boolean;
+  healed?: boolean;
+  attempt?: number;
+  note?: string;
+  /** "codemod: …" or "AI patch (model)" */
+  method?: string;
+};
 type Rows = Record<string, Row>;
 type LogLine = { id: string; stage: string; message: string };
 
@@ -22,7 +31,8 @@ const num = (v: unknown) => (typeof v === "number" ? v : undefined);
 /**
  * Reduce one Graph 2 event (backend/app/graphs/fix_graph.py shapes) into row state.
  *   stage remediator {attempt, retrying_ids}      → patching / self-heal retry
- *   fix_status remediator {finding_id, attempt}   → patch applied
+ *   fix_status remediator {finding_id, attempt}   → patch applied (payload.method: codemod or AI)
+ *   fix_status remediator {finding_id, skipped}   → no safe automatic fix (payload.reason)
  *   stage verifier                                 → verifying
  *   fix_status verifier {syntax_ok, rescan_clean}  → verified, or failed attempt
  *   fix_status rescore {reverted}                  → reverted (failed)
@@ -50,7 +60,9 @@ function reduce(rows: Rows, e: TraceEvent): Rows {
   if (!fid || !next[fid]) return next; // tier-2 diffs and rescore summaries have no tier-1 row
   const row = next[fid];
 
-  if (p.reverted === true) {
+  if (p.skipped === true) {
+    next[fid] = { ...row, phase: "skipped", note: typeof p.reason === "string" ? p.reason : undefined };
+  } else if (p.reverted === true) {
     next[fid] = { ...row, phase: "failed", note: "Reverted: no verified patch after retries" };
   } else if (typeof p.syntax_ok === "boolean" || typeof p.rescan_clean === "boolean") {
     const ok = p.syntax_ok === true && p.rescan_clean === true;
@@ -65,12 +77,25 @@ function reduce(rows: Rows, e: TraceEvent): Rows {
     };
   } else if (stage === "remediator" && p.auto_applied !== false) {
     const attempt = num(p.attempt) ?? 1;
-    next[fid] = { ...row, phase: "patched", attempt, healed: row.healed || attempt > 1 };
+    const method = typeof p.method === "string" ? p.method : row.method;
+    next[fid] = { ...row, phase: "patched", attempt, method, healed: row.healed || attempt > 1 };
   }
   return next;
 }
 
 /* -------------------------------------------------------------- component */
+
+function MethodBadge({ method }: { method: string }) {
+  const codemod = method.startsWith("codemod");
+  return (
+    <span
+      title={method}
+      className={`rounded px-1.5 py-0.5 text-[11px] ${codemod ? "bg-seaglass/10 text-seaglass" : "bg-lattice/10 text-lattice"}`}
+    >
+      {codemod ? "Codemod" : "AI patch"}
+    </span>
+  );
+}
 
 function Step({ label, state }: { label: string; state: "idle" | "run" | "ok" | "fail" }) {
   return (
@@ -136,7 +161,11 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
         const next = { ...r };
         for (const f of res.findings) {
           if (!next[f.id]) continue;
-          const v = f.verification_json as Finding["verification_json"] & { self_healed?: boolean };
+          const v = f.verification_json;
+          if (v.skipped) {
+            next[f.id] = { ...next[f.id], phase: "skipped", note: v.skip_reason ?? next[f.id].note };
+            continue;
+          }
           if (v.syntax_ok == null && !v.reverted) continue;
           const ok = !!v.syntax_ok && !!v.rescan_clean && !v.reverted;
           next[f.id] = {
@@ -144,7 +173,8 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
             phase: ok ? "verified" : "failed",
             syntax: v.syntax_ok,
             rescan: v.rescan_clean,
-            healed: next[f.id].healed || v.self_healed || (v.attempts ?? 0) > 1,
+            healed: next[f.id].healed || !!v.self_healed || (v.attempts ?? 0) > 1,
+            method: v.method ?? next[f.id].method,
             note: v.reverted ? "Reverted: no verified patch after retries" : next[f.id].note,
           };
         }
@@ -166,7 +196,7 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
       });
       qc.invalidateQueries({ queryKey: ["scan", scan.id] });
       qc.invalidateQueries({ queryKey: ["scans"] });
-      toast.success(`${res.fixed_count} fixes verified`, {
+      toast.success(`${res.fixed_count} ${res.fixed_count === 1 ? "fix" : "fixes"} verified`, {
         description: `Readiness ${Math.round(res.before_score ?? 0)} → ${Math.round(res.after_score ?? 0)}`,
       });
     },
@@ -247,6 +277,8 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
                         <Check className="size-4 text-seaglass" />
                       ) : r.phase === "failed" ? (
                         <RotateCcw className="size-4 text-breach" />
+                      ) : r.phase === "skipped" ? (
+                        <CircleSlash className="size-4 text-brass" />
                       ) : r.phase === "queued" ? (
                         <span className="block size-1.5 rounded-full bg-mist/40" />
                       ) : (
@@ -259,7 +291,7 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
                         <span className="text-lattice">{f.recommended_target}</span>
                       </span>
                       <span className="ml-2 font-mono text-xs text-mist">{f.file_path}</span>
-                      {r.note && (r.phase === "self_heal" || r.healed || r.phase === "failed") && (
+                      {r.note && (r.phase === "self_heal" || r.healed || r.phase === "failed" || r.phase === "skipped") && (
                         <span className={`mt-0.5 block font-mono text-[11px] ${r.phase === "failed" ? "text-breach/90" : "text-brass/90"}`}>
                           {r.note}
                         </span>
@@ -276,6 +308,10 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
                       {r.phase === "failed" && (
                         <span className="rounded bg-breach/15 px-1.5 py-0.5 text-[11px] text-breach">Reverted</span>
                       )}
+                      {r.phase === "skipped" && (
+                        <span className="rounded bg-brass/15 px-1.5 py-0.5 text-[11px] text-brass">Needs AI or review</span>
+                      )}
+                      {r.method && r.phase !== "skipped" && <MethodBadge method={r.method} />}
                     </span>
                   </li>
                 );
