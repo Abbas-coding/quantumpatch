@@ -192,3 +192,34 @@ def test_paths_that_do_not_ship(path: str, expected: bool) -> None:
     from quantumpatch_engine.scanner.engine import is_test_path
 
     assert is_test_path(path) is expected
+
+
+def test_algorithm_names_in_an_api_description_are_documentation() -> None:
+    from quantumpatch_engine import scan_text
+
+    spec = ("openapi: 3.1.0\ninfo:\n  title: x\ncomponents:\n  schemas:\n    Alg:\n      type: string\n"
+            "      example: 'RS256'\n      enum: ['RS256', 'ES256']\n")
+    hits = scan_text("api/openapi.yml", spec)
+    assert hits and all(c.likely_noise for c in hits)
+    swagger = '{\n  "swagger": "2.0",\n  "definitions": {"Alg": {"enum": ["RS256"]}}\n}\n'
+    assert all(c.likely_noise for c in scan_text("api/swagger.json", swagger))
+    # A real config that happens to mention an API spec stays a finding.
+    config = "jwt_algorithm: 'RS256'\nopenapi_docs: true\n"
+    assert any(not c.likely_noise for c in scan_text("config/app.yml", config))
+    nested = "docs:\n  openapi: 3.1.0\njwt_algorithm: 'RS256'\n"   # a setting, not a top-level spec version
+    assert any(not c.likely_noise for c in scan_text("config/app.yml", nested))
+
+
+def test_go_struct_tags_are_metadata() -> None:
+    from quantumpatch_engine import scan_text
+    from quantumpatch_engine.scanner import parsers
+
+    if not parsers.available("go"):
+        pytest.skip("Go grammar not installed")
+    src = ('package cfg\n\ntype OIDC struct {\n'
+           '\tEncAlg string `json:"enc_alg" jsonschema:"enum=RSA-OAEP,enum=ECDH-ES"`\n'
+           '\tSignAlg string `json:"sign_alg" jsonschema:"default=RS256"`\n}\n\n'
+           'var Default = OIDC{SignAlg: "RS256"}\n')
+    shown = [(c.line_start, c.algorithm) for c in scan_text("cfg/oidc.go", src) if not c.likely_noise]
+    assert all(line > 6 for line, _ in shown)                        # nothing from the tags
+    assert (8, "JWT-RS256") in shown                                  # the default it really sets
