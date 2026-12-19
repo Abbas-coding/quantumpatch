@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import logging
 import os
 import re
 import time
@@ -38,6 +39,8 @@ from quantumpatch_engine.scanner.rules import (
     SENSITIVE_NAME,
 )
 from quantumpatch_engine.schemas import Finding, FixTier, Severity
+
+_log = logging.getLogger(__name__)
 
 EXT_LANG = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
@@ -217,7 +220,7 @@ def scan_python_ast(source: str) -> list[tuple[int, int, str, str, str]] | None:
     """Return [(line_start, line_end, algorithm, rule_id, matched)] or None if unparsable."""
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
     hits: list[tuple[int, int, str, str, str]] = []
 
@@ -326,6 +329,44 @@ def _password_name(args: list[ast.AST]) -> str | None:
 
 # --------------------------------------------------------------------------- engine
 
+# C#/Java/Kotlin `public const string Rs256 = "RS256";`, `Md5("md5"),`: one entry of a typed table naming algorithms
+# (generated API enums, serializers), not a use. A constant named differently (`ALG = "RS256"`) stays a finding, and
+# so does JavaScript's `const ecdhEs = 'ECDH-ES'` (there, a library's own list of what it implements).
+_CONST_TABLE_LANGS = {"csharp", "java", "kotlin"}
+_SELF_NAMED_CONST = re.compile(
+    r"""^\s*(?:[\w<>\[\]?.]+\s+)*(\w+)\s*(?:=\s*|\(\s*)(["'])([^"'\\]{2,40})\2\s*\)?\s*[;,]?\s*$""")
+
+
+def _self_named_constant(line: str) -> bool:
+    m = _SELF_NAMED_CONST.match(line)
+    if not m:
+        return False
+    def norm(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", s.lower())
+    return norm(m.group(1)) == norm(m.group(3)) != ""
+
+
+_ANALYZERS = (
+    ({"javascript", "typescript"}, js_ast.analyze), ({"java", "kotlin"}, jvm_ast.analyze), ({"go"}, go_ast.analyze),
+    ({"csharp"}, csharp_ast.analyze), ({"c", "cpp"}, c_ast.analyze),
+    ({"nginx", "config", "terraform", "yaml"}, configs.analyze),
+)
+
+
+def _structured_analysis(text: str, rel_path: str, language: str):
+    """The syntax-tree / config-parser analysis for this language, or None. A file an analyzer can't
+    handle (a bug, absurd nesting) falls back to the regex rules instead of failing the whole scan."""
+    for languages, analyze in _ANALYZERS:
+        if language in languages:
+            try:
+                return analyze(text, rel_path, language)
+            except (Exception, RecursionError) as exc:  # noqa: BLE001 - any analyzer failure: regex fallback
+                _log.warning("structured analysis of %s failed (%s: %s); using the regex rules", rel_path,
+                             type(exc).__name__, exc)
+                return None
+    return None
+
+
 def scan_text(rel_path: str, text: str, language: str | None = None,
               include_mentions: bool = True, test_layout: TestLayout | None = None) -> list[Candidate]:
     """Scan a single file's text (also used by the verifier's re-scan). Pass the repo's `test_layout`
@@ -342,15 +383,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
 
     # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin, Go, C#, C/C++) and structured config
     # parsers (nginx, Terraform HCL, Kubernetes/Helm YAML): their hits, and safe/non-crypto mentions.
-    ast_analysis = (
-        js_ast.analyze(text, rel_path, language) if language in {"javascript", "typescript"}
-        else jvm_ast.analyze(text, rel_path, language) if language in {"java", "kotlin"}
-        else go_ast.analyze(text, rel_path, language) if language == "go"
-        else csharp_ast.analyze(text, rel_path, language) if language == "csharp"
-        else c_ast.analyze(text, rel_path, language) if language in {"c", "cpp"}
-        else configs.analyze(text, rel_path, language) if language in {"nginx", "config", "terraform", "yaml"}
-        else None
-    )
+    ast_analysis = _structured_analysis(text, rel_path, language)
     if ast_analysis:
         for ls, le, algo, rule, matched in ast_analysis.hits:
             conf = 0.85 if rule.endswith(".random_secret") else 0.95
@@ -404,7 +437,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                 m = next((m for m in matches if not comments.in_comment(idx, m.start()) and not quiet(m)),
                          next((m for m in matches if not comments.in_comment(idx, m.start())), matches[0]))
                 hit_detector, confidence = detector, rule.confidence
-                if detector == "regex" and quiet(m):
+                if detector == "regex" and (quiet(m) or (language in _CONST_TABLE_LANGS and _self_named_constant(line))):
                     hit_detector, confidence = "mention", 0.3
                 c = _make_candidate(rel_path, language, lines, idx, idx, rule.algorithm, rule.rule_id,
                                     hit_detector, confidence, m.group(0), comments.in_comment(idx, m.start()),

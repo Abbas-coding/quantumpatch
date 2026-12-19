@@ -611,8 +611,15 @@ class _Analyzer:
             tnode = node.child_by_field_name("type")
             if tnode is not None:
                 self.quiet(tnode, "a pattern type, not a crypto call")
-        elif t in {"type_argument_list", "base_list"}:
+        elif t == "type_argument_list":
             self.quiet(node, "a type reference, not a crypto call")
+            return
+        elif t == "base_list":  # base types are types; C# 12 primary-constructor base arguments are code
+            for c in node.named_children:
+                if c.type == "argument_list":
+                    self._walk(c, invs, creas, mems, assigns)
+                else:
+                    self.quiet(c, "a type reference, not a crypto call")
             return
         elif t == "attribute":
             aname = node.child_by_field_name("name")
@@ -776,6 +783,14 @@ class _Analyzer:
         if parts and len(parts) == 3 and parts[0] == "Random" and parts[1] == "Shared" and mname in _RAND_METHODS:
             self._check_prng_sink(node)
             return
+        # `new Random().Next()`, `new Random().NextBytes(salt)`
+        if mname in _RAND_METHODS and fn.type == "member_access_expression":
+            obj = fn.child_by_field_name("expression")
+            if obj is not None and obj.type == "object_creation_expression":
+                tnode = obj.child_by_field_name("type")
+                if tnode is not None and self.text(tnode) in {"Random", "System.Random"}:
+                    self._check_prng_sink(node)
+                    return
 
         # Chained `SHA256.Create().ComputeHash(password)`
         if mname == "ComputeHash" and fn.type == "member_access_expression" and args and _is_password_expr(self.text(args[0])):
@@ -933,8 +948,15 @@ class _Analyzer:
     # ------------------------------------------------------------------ PRNG sink tracking
 
     def _check_prng_sink(self, call: Any) -> None:
-        sink = self._prng_sink(call)
-        if sink and _sensitive(sink):
+        fn = call.child_by_field_name("function")
+        args = self._call_args(call)
+        if fn is not None and self.text(fn).endswith("NextBytes") and args:
+            sink = self.text(args[0]).rsplit(".", 1)[-1]  # rng.NextBytes(key) fills key
+            fills = True
+        else:
+            sink, fills = self._prng_sink(call), False
+        # A buffer filled with random bytes and named `key` is a key (a bare `key` elsewhere is usually a map key).
+        if sink and (_sensitive(sink) or (fills and sink.strip("_").lower() in {"key", "keys"})):
             self.add(call, "Weak-PRNG", "cs.random_secret", call, f"goes to {sink}")
 
     def _prng_sink(self, call: Any) -> str | None:

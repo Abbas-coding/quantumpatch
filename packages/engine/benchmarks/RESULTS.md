@@ -7,17 +7,17 @@ Precision = real hits / labelled hits. Recall = real uses found / real uses in t
 | Repository | Hits | Real | Noise | Precision | Shown¹ | Precision shown | Real uses | Found | Recall | Recall shown | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | auth0-android | 180 | 15 | 165 | 8% | 19 | 79% | 15 | 15 | 100% | 100% | 87% |
-| auth0-dotnet | 374 | 0 | 374 | 0% | 281 | 0% | 1 | 0 | 0% | 0% | 0% |
+| auth0-dotnet | 374 | 0 | 374 | 0% | 0 | n/a | 1 | 0 | 0% | 0% | 0% |
 | certmagic | 32 | 10 | 22 | 31% | 10 | 100% | 10 | 10 | 100% | 100% | 100% |
 | dvna | 3 | 3 | 0 | 100% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
 | dvwa | 38 | 36 | 2 | 95% | 35 | 100% | 36 | 36 | 100% | 97% | 42% |
 | dvws-node | 10 | 1 | 9 | 10% | 1 | 100% | 1 | 1 | 100% | 100% | 100% |
 | go-webauthn | 409 | 38 | 371 | 9% | 80 | 48% | 38 | 38 | 100% | 100% | 26% |
-| golang-jwt | 160 | 20 | 140 | 12% | 20 | 100% | 20 | 20 | 100% | 100% | 75% |
+| golang-jwt | 199 | 26 | 173 | 13% | 26 | 100% | 26 | 26 | 100% | 100% | 58% |
 | govwa | 3 | 3 | 0 | 100% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
 | java-jwt | 517 | 15 | 502 | 3% | 15 | 100% | 15 | 15 | 100% | 100% | 87% |
 | juice-shop | 30 | 11 | 19 | 37% | 12 | 92% | 11 | 11 | 100% | 100% | 100% |
-| jwt-cpp | 267 | 18 | 249 | 7% | 31 | 58% | 20 | 18 | 90% | 90% | 60% |
+| jwt-cpp | 267 | 19 | 248 | 7% | 32 | 59% | 21 | 19 | 90% | 90% | 62% |
 | jwt-dotnet | 205 | 18 | 187 | 9% | 19 | 95% | 22 | 18 | 82% | 82% | 36% |
 | kjwt | 40 | 18 | 22 | 45% | 22 | 82% | 19 | 18 | 95% | 95% | 74% |
 | node-jsonwebtoken | 101 | 14 | 87 | 14% | 14 | 100% | 14 | 14 | 100% | 100% | 71% |
@@ -30,7 +30,7 @@ Precision = real hits / labelled hits. Recall = real uses found / real uses in t
 | web-push | 32 | 4 | 28 | 12% | 6 | 67% | 5 | 4 | 80% | 80% | 80% |
 | webgoat | 99 | 29 | 70 | 29% | 41 | 71% | 29 | 29 | 100% | 100% | 41% |
 | webgoat-net | 4 | 3 | 1 | 75% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
-| **Total** | 3095 | 299 | 2796 | 10% | 664 | 45% | 309 | 299 | 97% | 96% | 62% |
+| **Total** | 3134 | 306 | 2828 | 10% | 390 | 78% | 316 | 306 | 97% | 96% | 61% |
 
 ¹ Hits not marked `likely_noise`. A hit is likely noise when it is in a comment, in a test file, or only a mention of an algorithm name; those are hidden by default but kept for the full inventory.
 
@@ -40,8 +40,8 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 
 | Scanner | Hits | Shown | Precision shown | Real uses | Found | Recall | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Regex only | 2553 | 675 | 34% | 309 | 237 | 77% | 49% |
-| With Tree-sitter | 3095 | 664 | 45% | 309 | 299 | 97% | 62% |
+| Regex only | 2553 | 394 | 59% | 316 | 238 | 75% | 48% |
+| With Tree-sitter | 3134 | 390 | 78% | 316 | 306 | 97% | 61% |
 
 ## By algorithm
 
@@ -52,14 +52,14 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | AES-ECB | 7 | 3 | 4 | 43% | 4 | 75% | 3 | 3 | 100% | 100% | 100% |
 | DSA | 2 | 0 | 2 | 0% | 0 | n/a | 0 | 0 | n/a | n/a | n/a |
 | ECDH | 52 | 6 | 46 | 12% | 7 | 86% | 6 | 6 | 100% | 100% | 100% |
-| ECDSA | 656 | 54 | 602 | 8% | 104 | 52% | 56 | 54 | 96% | 96% | 55% |
-| Ed25519 | 34 | 7 | 27 | 21% | 7 | 100% | 8 | 7 | 88% | 88% | 25% |
-| JWT-ES256 | 504 | 27 | 477 | 5% | 132 | 20% | 29 | 27 | 93% | 93% | 76% |
-| JWT-RS256 | 558 | 46 | 512 | 8% | 216 | 21% | 47 | 46 | 98% | 98% | 60% |
+| ECDSA | 664 | 56 | 608 | 8% | 103 | 54% | 58 | 56 | 97% | 97% | 55% |
+| Ed25519 | 38 | 9 | 29 | 24% | 9 | 100% | 10 | 9 | 90% | 90% | 20% |
+| JWT-ES256 | 504 | 27 | 477 | 5% | 30 | 90% | 29 | 27 | 93% | 93% | 76% |
+| JWT-RS256 | 560 | 46 | 514 | 8% | 54 | 85% | 47 | 46 | 98% | 98% | 55% |
 | MD5 | 107 | 47 | 60 | 44% | 54 | 85% | 47 | 47 | 100% | 98% | 55% |
-| RSA | 529 | 26 | 503 | 5% | 25 | 100% | 26 | 26 | 100% | 96% | 96% |
+| RSA | 554 | 29 | 525 | 5% | 28 | 100% | 29 | 29 | 100% | 97% | 93% |
 | RSA-Signature | 282 | 37 | 245 | 13% | 45 | 82% | 39 | 37 | 95% | 95% | 59% |
-| SHA-1 | 303 | 20 | 283 | 7% | 39 | 51% | 20 | 20 | 100% | 100% | 65% |
+| SHA-1 | 303 | 20 | 283 | 7% | 25 | 80% | 20 | 20 | 100% | 100% | 65% |
 | TLS-1.2 | 1 | 1 | 0 | 100% | 1 | 100% | 2 | 1 | 50% | 50% | 0% |
 | TLS-Legacy | 6 | 2 | 4 | 33% | 4 | 50% | 2 | 2 | 100% | 100% | 100% |
 | Weak-KDF | 4 | 4 | 0 | 100% | 4 | 100% | 4 | 4 | 100% | 100% | 75% |
@@ -69,10 +69,10 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 
 | Language | Hits | Real | Noise | Precision | Shown¹ | Precision shown | Real uses | Found | Recall | Recall shown | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| c | 126 | 24 | 102 | 19% | 42 | 57% | 27 | 24 | 89% | 89% | 63% |
+| c | 126 | 25 | 101 | 20% | 43 | 58% | 28 | 25 | 89% | 89% | 64% |
 | cpp | 174 | 0 | 174 | 0% | 0 | n/a | 0 | 0 | n/a | n/a | n/a |
-| csharp | 583 | 21 | 562 | 4% | 303 | 7% | 26 | 21 | 81% | 81% | 42% |
-| go | 593 | 71 | 522 | 12% | 113 | 63% | 71 | 71 | 100% | 100% | 54% |
+| csharp | 583 | 21 | 562 | 4% | 22 | 95% | 26 | 21 | 81% | 81% | 42% |
+| go | 632 | 77 | 555 | 12% | 119 | 65% | 77 | 77 | 100% | 100% | 49% |
 | java | 743 | 53 | 690 | 7% | 68 | 78% | 53 | 53 | 100% | 100% | 62% |
 | javascript | 141 | 23 | 118 | 16% | 25 | 92% | 24 | 23 | 96% | 96% | 79% |
 | json | 8 | 1 | 7 | 12% | 1 | 100% | 1 | 1 | 100% | 100% | 0% |
@@ -89,28 +89,28 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 
 | Repository | Commit | Files scanned | Scan time |
 |---|---|---:|---:|
-| [pygoat](https://github.com/adeyosemanputra/pygoat) | `2aa4cc14f251` | 171 | 0.5 s |
-| [nodegoat](https://github.com/OWASP/NodeGoat) | `c5cb68a7084e` | 53 | 0.1 s |
-| [dvna](https://github.com/appsecco/dvna) | `9ba473add536` | 15 | 0.0 s |
-| [juice-shop](https://github.com/juice-shop/juice-shop) | `ab1f9935be5a` | 895 | 6.2 s |
-| [dvws-node](https://github.com/snoopysecurity/dvws-node) | `4221c04f1329` | 84 | 0.4 s |
-| [node-saml](https://github.com/node-saml/node-saml) | `3d083fb2e557` | 115 | 1.4 s |
-| [node-jsonwebtoken](https://github.com/auth0/node-jsonwebtoken) | `b924272f2919` | 69 | 0.3 s |
-| [openid-client](https://github.com/panva/openid-client) | `0aff2a7d24ea` | 147 | 0.8 s |
-| [web-push](https://github.com/web-push-libs/web-push) | `5cecd530ab2a` | 25 | 0.2 s |
-| [java-jwt](https://github.com/auth0/java-jwt) | `46c4416d03dc` | 97 | 1.0 s |
-| [kjwt](https://github.com/nefilim/kjwt) | `4fca24e47bcf` | 19 | 0.2 s |
-| [webgoat](https://github.com/WebGoat/WebGoat) | `c69994f6c973` | 963 | 5.1 s |
-| [auth0-android](https://github.com/auth0/Auth0.Android) | `bee9a8a8ff3a` | 275 | 3.7 s |
-| [govwa](https://github.com/0c34/govwa) | `4058f79f31ee` | 26 | 0.3 s |
-| [golang-jwt](https://github.com/golang-jwt/jwt) | `fbcecfe98dc2` | 61 | 0.3 s |
-| [go-webauthn](https://github.com/go-webauthn/webauthn) | `e1c5719e0530` | 177 | 3.3 s |
-| [certmagic](https://github.com/caddyserver/certmagic) | `39d4023d8819` | 48 | 0.8 s |
-| [webgoat-net](https://github.com/jerryhoff/WebGoat.NET) | `1c6cab19f902` | 167 | 0.6 s |
-| [jwt-dotnet](https://github.com/jwt-dotnet/jwt) | `4f939f68f991` | 124 | 0.8 s |
-| [auth0-dotnet](https://github.com/auth0/auth0.net) | `e9321067f345` | 5001 | 26.4 s |
-| [hiredis](https://github.com/redis/hiredis) | `19a4db2a35f5` | 55 | 1.0 s |
-| [jwt-cpp](https://github.com/Thalhammer/jwt-cpp) | `c0aae33df51c` | 58 | 0.9 s |
-| [dvwa](https://github.com/digininja/DVWA) | `5c41a21910ff` | 191 | 0.6 s |
-| [railsgoat](https://github.com/OWASP/railsgoat) | `f5951f13089d` | 144 | 0.6 s |
-| [paho-mqtt-c](https://github.com/eclipse-paho/paho.mqtt.c) | `3d4c01fa50d9` | 360 | 5.2 s |
+| [pygoat](https://github.com/adeyosemanputra/pygoat) | `2aa4cc14f251` | 171 | 1.4 s |
+| [nodegoat](https://github.com/OWASP/NodeGoat) | `c5cb68a7084e` | 53 | 0.4 s |
+| [dvna](https://github.com/appsecco/dvna) | `9ba473add536` | 15 | 0.1 s |
+| [juice-shop](https://github.com/juice-shop/juice-shop) | `ab1f9935be5a` | 895 | 19.8 s |
+| [dvws-node](https://github.com/snoopysecurity/dvws-node) | `4221c04f1329` | 84 | 1.2 s |
+| [node-saml](https://github.com/node-saml/node-saml) | `3d083fb2e557` | 115 | 4.1 s |
+| [node-jsonwebtoken](https://github.com/auth0/node-jsonwebtoken) | `b924272f2919` | 69 | 0.9 s |
+| [openid-client](https://github.com/panva/openid-client) | `0aff2a7d24ea` | 147 | 2.3 s |
+| [web-push](https://github.com/web-push-libs/web-push) | `5cecd530ab2a` | 25 | 0.5 s |
+| [java-jwt](https://github.com/auth0/java-jwt) | `46c4416d03dc` | 97 | 2.9 s |
+| [kjwt](https://github.com/nefilim/kjwt) | `4fca24e47bcf` | 19 | 0.9 s |
+| [webgoat](https://github.com/WebGoat/WebGoat) | `c69994f6c973` | 963 | 16.2 s |
+| [auth0-android](https://github.com/auth0/Auth0.Android) | `bee9a8a8ff3a` | 275 | 11.1 s |
+| [govwa](https://github.com/0c34/govwa) | `4058f79f31ee` | 26 | 1.2 s |
+| [golang-jwt](https://github.com/golang-jwt/jwt) | `fbcecfe98dc2` | 61 | 1.0 s |
+| [go-webauthn](https://github.com/go-webauthn/webauthn) | `e1c5719e0530` | 177 | 9.8 s |
+| [certmagic](https://github.com/caddyserver/certmagic) | `39d4023d8819` | 48 | 2.6 s |
+| [webgoat-net](https://github.com/jerryhoff/WebGoat.NET) | `1c6cab19f902` | 167 | 1.9 s |
+| [jwt-dotnet](https://github.com/jwt-dotnet/jwt) | `4f939f68f991` | 124 | 2.5 s |
+| [auth0-dotnet](https://github.com/auth0/auth0.net) | `e9321067f345` | 5001 | 75.8 s |
+| [hiredis](https://github.com/redis/hiredis) | `19a4db2a35f5` | 55 | 1.5 s |
+| [jwt-cpp](https://github.com/Thalhammer/jwt-cpp) | `c0aae33df51c` | 58 | 1.4 s |
+| [dvwa](https://github.com/digininja/DVWA) | `5c41a21910ff` | 191 | 1.0 s |
+| [railsgoat](https://github.com/OWASP/railsgoat) | `f5951f13089d` | 144 | 1.2 s |
+| [paho-mqtt-c](https://github.com/eclipse-paho/paho.mqtt.c) | `3d4c01fa50d9` | 360 | 8.5 s |

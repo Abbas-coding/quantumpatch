@@ -1023,8 +1023,8 @@ findings:
   - file: include/jwt-cpp/jwt.h
     line: 988
     algorithm: RSA
-    verdict: noise
-    why: "comment, include, comparison, or mention in jwt.h"
+    verdict: real
+    why: "allocates OpenSSL RSA with RSA_new() (pre-3.0 branch; same idiom as line 1250)"
   - file: include/jwt-cpp/jwt.h
     line: 16
     algorithm: ECDSA

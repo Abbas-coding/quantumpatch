@@ -278,3 +278,19 @@ def test_classifiers():
     assert csharp_ast.cs_tls_algos("Ssl3") == ["TLS-Legacy"]
     assert csharp_ast.cs_tls_algos("Tls12") == ["TLS-1.2"]
     assert csharp_ast.cs_tls_algos("Tls13") == []
+
+
+# --------------------------------------------------------------------------- review fixes
+
+def test_primary_constructor_base_arguments_are_code() -> None:
+    src = 'using System.Security.Cryptography;\nclass Store(byte[] k) : Base(MD5.Create()), IDisposable { }\n'
+    assert ast_found(src) == {(2, "MD5")}
+    assert found("using System.Security.Cryptography;\nclass H : HashWrapper<SHA1> { }\n") == set()
+    assert found("using System.Security.Cryptography;\npublic abstract class E : CertificateAlgorithm<ECDsa> { }\n") == set()
+
+
+def test_random_bytes_into_keys_and_new_random_chains() -> None:
+    src = ('using System;\nclass A {\n  private readonly Random _rng = new Random();\n  void F(byte[] key, byte[] salt) {\n'
+           '    _rng.NextBytes(key);\n    new Random().NextBytes(salt);\n    var token = new Random().Next().ToString();\n'
+           '    var dice = new Random().Next(6);\n  }\n}\n')
+    assert ast_found(src) == {(5, "Weak-PRNG"), (6, "Weak-PRNG"), (7, "Weak-PRNG")}

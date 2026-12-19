@@ -800,3 +800,198 @@ findings:
     algorithm: RSA
     verdict: noise
     why: "test file"
+  - file: cmd/jwt/main.go
+    line: 148
+    algorithm: RSA
+    verdict: real
+    why: "CLI loads the key: jwt.ParseRSAPublicKeyFromPEM"
+  - file: cmd/jwt/main.go
+    line: 241
+    algorithm: RSA
+    verdict: real
+    why: "CLI loads the key: jwt.ParseRSAPrivateKeyFromPEM"
+  - file: cmd/jwt/main.go
+    line: 146
+    algorithm: ECDSA
+    verdict: real
+    why: "CLI loads the key: jwt.ParseECPublicKeyFromPEM"
+  - file: cmd/jwt/main.go
+    line: 232
+    algorithm: ECDSA
+    verdict: real
+    why: "CLI loads the key: jwt.ParseECPrivateKeyFromPEM"
+  - file: cmd/jwt/main.go
+    line: 150
+    algorithm: Ed25519
+    verdict: real
+    why: "CLI loads the key: jwt.ParseEdPublicKeyFromPEM"
+  - file: cmd/jwt/main.go
+    line: 250
+    algorithm: Ed25519
+    verdict: real
+    why: "CLI loads the key: jwt.ParseEdPrivateKeyFromPEM"
+  - file: http_example_test.go
+    line: 39
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: http_example_test.go
+    line: 45
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_pss_test.go
+    line: 56
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_pss_test.go
+    line: 79
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 51
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 69
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 88
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 102
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 135
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 139
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 143
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 147
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 151
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 156
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 160
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 164
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 168
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 180
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 189
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 199
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_test.go
+    line: 209
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: test/helpers.go
+    line: 16
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: test/helpers.go
+    line: 28
+    algorithm: RSA
+    verdict: noise
+    why: "test file"
+  - file: ecdsa_test.go
+    line: 62
+    algorithm: ECDSA
+    verdict: noise
+    why: "test file"
+  - file: ecdsa_test.go
+    line: 85
+    algorithm: ECDSA
+    verdict: noise
+    why: "test file"
+  - file: ecdsa_test.go
+    line: 120
+    algorithm: ECDSA
+    verdict: noise
+    why: "test file"
+  - file: ecdsa_test.go
+    line: 133
+    algorithm: ECDSA
+    verdict: noise
+    why: "test file"
+  - file: rsa_pss_test.go
+    line: 103
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test file"
+  - file: rsa_pss_test.go
+    line: 111
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test file"
+  - file: test/helpers.go
+    line: 52
+    algorithm: ECDSA
+    verdict: noise
+    why: "test file"
+  - file: test/helpers.go
+    line: 64
+    algorithm: ECDSA
+    verdict: noise
+    why: "test file"
+  - file: ed25519_test.go
+    line: 43
+    algorithm: Ed25519
+    verdict: noise
+    why: "test file"
+  - file: ed25519_test.go
+    line: 67
+    algorithm: Ed25519
+    verdict: noise
+    why: "test file"

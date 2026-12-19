@@ -6,6 +6,8 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from quantumpatch_engine import (
     PolicyConfig,
     apply_deterministic_tier1_fix,
@@ -148,3 +150,38 @@ def test_deterministic_tier1_codemods() -> None:
 
     tls_src = "const opts = { maxVersion: 'TLSv1.2' };\n"
     assert "maxVersion: 'TLSv1.3'" in apply_deterministic_tier1_fix(tls_src, "TLS-1.2")
+
+
+@pytest.mark.parametrize("git_config", [None, ("diff.mnemonicPrefix", "true"), ("diff.noprefix", "true"),
+                                        ("color.diff", "always"), ("color.ui", "always"), ("core.quotePath", "true")])
+def test_the_diff_scan_does_not_depend_on_the_user_s_git_config(tmp_path, monkeypatch, git_config) -> None:
+    import subprocess
+
+    from quantumpatch_engine import get_git_diff_changed_lines, scan_git_diff
+
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    (tmp_path / "src" / "my dir").mkdir(parents=True)
+    for name in ("src/a.py", "src/my dir/é.py"):
+        (tmp_path / name).write_text("import hashlib\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=tmp_path, check=True)
+    for name in ("src/a.py", "src/my dir/é.py"):
+        with (tmp_path / name).open("a") as f:
+            f.write("h = hashlib.md5(x)\n")
+    (tmp_path / "src" / 'new "q"\tname.py').write_text("h = hashlib.md5(x)\n")  # untracked, needs quoting
+    if git_config:
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", git_config[0])
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", git_config[1])
+    changed = get_git_diff_changed_lines(tmp_path)
+    assert changed == {"src/a.py": {2}, "src/my dir/é.py": {2}, 'src/new "q"\tname.py': {1}}
+    assert len(scan_git_diff(tmp_path).all_candidates) == 3
+
+
+def test_unquote_git_paths() -> None:
+    from quantumpatch_engine.diff_scan import _unquote
+
+    assert _unquote('"b/my dir/\\303\\251.py"') == "b/my dir/é.py"
+    assert _unquote('"b/a\\tb\\"c\\\\d"') == 'b/a\tb"c\\d'
+    assert _unquote("b/plain.py") == "b/plain.py"

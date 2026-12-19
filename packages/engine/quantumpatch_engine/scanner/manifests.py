@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 MANIFESTS = (
@@ -17,6 +18,10 @@ CRYPTO_LIBS = (
     "rustls", "ring", "aws-lc-rs", "md-5", "sha-1", "p256", "p384", "ed25519", "x25519",
     "ml-kem", "ml-dsa", "pqcrypto", "swift-crypto", "cryptoswift", "jwt-kit", "identitymodel",
 )
+
+# Whole names only: `ring` must not match spring-boot or string-utils, `ssl` not openssl-sys's neighbours.
+_CRYPTO_LIB_RE = re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(lib) for lib in CRYPTO_LIBS) + r")(?![a-z0-9])",
+                            re.IGNORECASE)
 
 
 def read_manifests(repo_path: str | Path) -> dict[str, list[str]]:
@@ -37,12 +42,16 @@ def read_manifests(repo_path: str | Path) -> dict[str, list[str]]:
                 if p.name == "package.json":
                     try:
                         data = json.loads(text)
-                        deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
-                        lines = [f"{k}@{v}" for k, v in deps.items()]
                     except ValueError:
+                        data = None
+                    if isinstance(data, dict):
+                        deps = {k: v for key in ("dependencies", "devDependencies")
+                                if isinstance(data.get(key), dict) for k, v in data[key].items()}
+                        lines = [f"{k}@{v}" for k, v in deps.items()]
+                    else:
                         lines = text.splitlines()
                 else:
                     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-                hits = [ln for ln in lines if any(lib in ln.lower() for lib in CRYPTO_LIBS)]
+                hits = [ln for ln in lines if _CRYPTO_LIB_RE.search(ln)]
                 out[rel] = hits[:25]
     return out

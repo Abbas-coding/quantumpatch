@@ -260,3 +260,21 @@ def test_classifiers():
     assert c_ast.c_cipher_algos("aes-128-gcm") == ["AES-128"]
     assert c_ast.c_cipher_list_algos("HIGH:!RC4:!MD5:!3DES") == []
     assert c_ast.c_cipher_list_algos("RC4-SHA:DES-CBC3-SHA") == ["RC4", "3DES"]
+
+
+# --------------------------------------------------------------------------- review fixes
+
+def test_cpp_direct_initialisation_is_a_call_not_a_function_declaration() -> None:
+    src = ('void f() {\n  bssl::UniquePtr<EC_KEY> k(EC_KEY_new_by_curve_name(NID_X9_62_prime256v1));\n'
+           '  Digest d(EVP_md5());\n  const EVP_MD* m(EVP_sha1());\n'
+           '  std::unique_ptr<RSA, decltype(&RSA_free)> r(RSA_new(), RSA_free);\n}\n')
+    assert ast_found(src, "src/a.cpp") == {(2, "ECDSA"), (3, "MD5"), (4, "SHA-1"), (5, "RSA")}
+    assert found("void f() {\n  int helper(RSA *r, MD5_CTX *c);\n}\n", "src/a.cpp") == set()  # a real prototype
+    assert ast_found("static const EVP_MD* md(EVP_sha1());\n", "src/a.cpp") == {(1, "SHA-1")}  # a global
+
+
+def test_cryptopp_nested_and_templated_types() -> None:
+    src = ('void f() {\n  CryptoPP::Weak1::MD5 h;\n  CryptoPP::RSA::PrivateKey pk;\n  CryptoPP::RSAES_OAEP_SHA_Encryptor enc(pub);\n'
+           '  CryptoPP::ECDSA<CryptoPP::ECP, CryptoPP::SHA256>::PrivateKey ek;\n  CryptoPP::DES_EDE3_Encryption de;\n'
+           '  CryptoPP::SHA256 ok;\n}\n')
+    assert ast_found(src, "src/a.cpp") == {(2, "MD5"), (3, "RSA"), (4, "RSA"), (5, "ECDSA"), (6, "3DES")}

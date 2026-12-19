@@ -22,12 +22,40 @@ from quantumpatch_engine.scanner.engine import (
 from quantumpatch_engine.scanner.layout import detect_test_layout
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+# The output format must not depend on the user's git config: diff.mnemonicPrefix / diff.noprefix change
+# the a/ b/ prefixes, color.diff=always adds escape codes, core.quotePath quotes non-ASCII names.
+_GIT = ["git", "-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
+        "-c", "color.ui=never"]
+_C_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+
+
+def _unquote(path: str) -> str:
+    """Undo git's C-style quoting ("a\\tb", "\\303\\251.py") of a path."""
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    body, out, i = path[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            octal = body[i + 1:i + 4]
+            if len(octal) == 3 and all(ch in "01234567" for ch in octal):
+                out.append(int(octal, 8))
+                i += 4
+                continue
+            out.extend(_C_ESCAPES.get(nxt, nxt).encode())
+            i += 2
+            continue
+        out.extend(c.encode())
+        i += 1
+    return out.decode("utf-8", errors="replace")
 
 
 def get_git_diff_changed_lines(repo_root: str | Path, diff_ref: str = "HEAD") -> dict[str, set[int]]:
     """Return {posix_rel_path: set_of_1_based_added_or_modified_lines} for `git diff`."""
     root = Path(repo_root).resolve()
-    cmd = ["git", "-C", str(root), "diff", "--unified=0"]
+    cmd = [*_GIT, "-C", str(root), "diff", "--unified=0", "--no-color", "--no-ext-diff",
+           "--src-prefix=a/", "--dst-prefix=b/"]
     if diff_ref.strip():
         cmd.append(diff_ref.strip())
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -40,14 +68,11 @@ def get_git_diff_changed_lines(repo_root: str | Path, diff_ref: str = "HEAD") ->
 
     for line in proc.stdout.splitlines():
         if line.startswith("+++ "):
-            target = line[4:].strip()
+            target = _unquote(line[4:].rstrip("\n").rstrip("\t"))
             if target == "/dev/null":
                 current_file = None
-            elif target.startswith("b/"):
-                current_file = target[2:].strip('"')
-                changed.setdefault(current_file, set())
             else:
-                current_file = target.strip('"')
+                current_file = target.removeprefix("b/")
                 changed.setdefault(current_file, set())
             continue
 
@@ -64,13 +89,13 @@ def get_git_diff_changed_lines(repo_root: str | Path, diff_ref: str = "HEAD") ->
     # Also cover untracked non-ignored files when diffing working tree against HEAD
     if diff_ref.strip() in ("", "HEAD"):
         untracked = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard"],
+            [*_GIT, "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard"],
             capture_output=True,
             text=True,
             timeout=20,
         )
         if untracked.returncode == 0:
-            for rel_raw in untracked.stdout.splitlines():
+            for rel_raw in untracked.stdout.split("\0"):
                 rel = rel_raw.strip().replace("\\", "/")
                 if not rel or rel in changed:
                     continue
