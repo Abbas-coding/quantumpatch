@@ -90,6 +90,7 @@ RULES: list[_Rule] = [
     _rule("java.digestutils", HASHES, JVM, r"\bDigestUtils\.(?:md5|sha1|sha)(Hex)?\(",
           lambda m: f"DigestUtils.sha256{m.group(1) or ''}(", "DigestUtils -> sha256"),
     _rule("cs.create", HASHES, {"csharp"}, r"\b(?:MD5|SHA1)\.Create\(\)", "SHA256.Create()", "-> SHA256.Create()"),
+    _rule("cs.hashdata", HASHES, {"csharp"}, r"\b(?:MD5|SHA1)\.HashData\(", "SHA256.HashData(", "-> SHA256.HashData()"),
     _rule("php.hash", HASHES, {"php"}, r"\b(?:md5|sha1)(_file)?\(",
           lambda m: f"hash{m.group(1) or ''}('sha256', ", "-> hash('sha256', ...)"),
     _rule("rb.digest", HASHES, {"ruby"}, r"\bDigest::(?:MD5|SHA1)\b", "Digest::SHA256", "Digest -> SHA256"),
@@ -108,6 +109,9 @@ RULES: list[_Rule] = [
     _rule("go.tls_version", {"TLS-Legacy"}, {"go"}, r"\btls\.(?:VersionSSL30|VersionTLS1[01])\b", "tls.VersionTLS12",
           "tls.VersionSSL30/TLS10/TLS11 -> VersionTLS12"),
     _rule("java.tls_string", {"TLS-Legacy"}, JVM, r'"TLSv1(?:\.1)?"', '"TLSv1.2"', '"TLSv1" -> "TLSv1.2"'),
+    _rule("cs.tls", {"TLS-Legacy"}, {"csharp"},
+          r"\b(SslProtocols|SecurityProtocolType)\.(?:Ssl[23]|Tls|Tls11)\b",
+          lambda m: f"{m.group(1)}.Tls12 | {m.group(1)}.Tls13", "SslProtocols/SecurityProtocolType -> Tls12 | Tls13"),
     _rule("py.tls_version", {"TLS-Legacy"}, {"python"}, r"\bssl\.TLSVersion\.(?:SSLv3|TLSv1|TLSv1_1)\b",
           "ssl.TLSVersion.TLSv1_2", "TLSVersion -> TLSv1_2"),
     # ---- TLS 1.2 as the ceiling: allow 1.3

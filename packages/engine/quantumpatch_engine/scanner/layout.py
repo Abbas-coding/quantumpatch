@@ -15,6 +15,11 @@ so. This reads:
   `add-test-source`), never marking `<sourceDirectory>`, `<resources>`, or `src/main`.
 * **Gradle `build.gradle` / `build.gradle.kts`** custom test source sets inside `sourceSets { ... }`
   (`test`, `functionalTest`, `integrationTest`, `androidTest`, ...), never marking `main` or `src/main`.
+* **.NET `*.csproj`** test projects (`<IsTestProject>true</IsTestProject>`, test-framework
+  `PackageReference` such as `Microsoft.NET.Test.Sdk`, `xunit`, `nunit`, `MSTest.TestFramework`,
+  or legacy .NET Framework `Reference` such as `nunit.framework`, `xunit.core`,
+  `Microsoft.VisualStudio.QualityTools.UnitTestFramework`), never marking production projects or the
+  repo root.
 
 Scripts that are neither tests nor builds (lint, format, docs) are ignored: they list source folders too.
 """
@@ -86,6 +91,8 @@ def detect_test_layout(root: str | Path) -> TestLayout:
         _from_maven(root, pom, dirs)
     for gradle in _find(root, {"build.gradle", "build.gradle.kts"}):
         _from_gradle(root, gradle, dirs)
+    for csproj in _find_ext(root, ".csproj"):
+        _from_csproj(root, csproj, dirs)
     return TestLayout(dirs, files)
 
 
@@ -475,6 +482,67 @@ def _from_gradle(root: Path, gradle: Path, dirs: dict) -> None:
     for p, why in test_dirs:
         if not _protected(p, shipped):
             _add_dir(root, base, p, why, dirs)
+
+
+# --------------------------------------------------------------------------- .NET (.csproj)
+
+_DOTNET_TEST_PKGS = {
+    "microsoft.net.test.sdk", "xunit", "xunit.core", "xunit.runner.visualstudio",
+    "nunit", "nunit3testadapter", "mstest.testframework", "mstest.testadapter",
+}
+_DOTNET_TEST_REFS = {
+    "xunit", "xunit.core", "xunit.assert", "nunit.framework",
+    "microsoft.visualstudio.qualitytools.unittestframework",
+    "mstest.testframework", "mstest.testadapter",
+}
+
+
+def _from_csproj(root: Path, csproj: Path, dirs: dict) -> None:
+    if csproj.parent == root:
+        return  # never mark the entire repo root as tests
+    text = _read(csproj)
+    if not text:
+        return
+    try:
+        tree = ET.fromstring(text)
+    except ET.ParseError:
+        return
+    is_test = False
+    reason = ""
+    for elem in tree.iter():
+        tag = _strip_tag(elem.tag)
+        if tag == "IsTestProject" and (elem.text or "").strip().lower() == "true":
+            is_test = True
+            reason = f".csproj IsTestProject in {_rel(root, csproj)}"
+            break
+        if tag == "PackageReference":
+            inc = (elem.attrib.get("Include") or "").strip().lower()
+            if inc in _DOTNET_TEST_PKGS:
+                is_test = True
+                reason = f".csproj PackageReference {elem.attrib.get('Include')} in {_rel(root, csproj)}"
+                break
+        if tag == "Reference":
+            inc = (elem.attrib.get("Include") or "").split(",", 1)[0].strip().lower()
+            if inc in _DOTNET_TEST_REFS:
+                is_test = True
+                reason = f".csproj Reference {inc} in {_rel(root, csproj)}"
+                break
+    if is_test:
+        rel_dir = _norm(csproj.parent.relative_to(root).as_posix())
+        if rel_dir:
+            dirs.setdefault(rel_dir, reason)
+
+
+def _find_ext(root: Path, suffix: str) -> list[Path]:
+    from quantumpatch_engine.scanner.engine import SKIP_DIRS
+
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        out.extend(Path(dirpath) / f for f in sorted(filenames) if f.lower().endswith(suffix))
+        if len(out) >= _MAX_PACKAGES:
+            break
+    return out
 
 
 # --------------------------------------------------------------------------- helpers

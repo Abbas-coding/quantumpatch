@@ -88,6 +88,16 @@ CBOM as each occurrence's `bom-ref`.
   cipher suites, `crypto/x509` signature constants, `golang-jwt/jwt`, `go-jose`, `jwx/jwa` and
   `goxmldsig`; quiets `hmac.New(sha1.New, ...)`, `pbkdf2.Key(..., sha1.New)`, safe TLS versions,
   comparisons, `switch` labels, `strings` checks, logs and errors.
+- **C# with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each `.cs` file is
+  also read as a Tree-sitter syntax tree (`scanner/csharp_ast.py`). That follows `using` aliases,
+  `using static`, constants and per-method tracking (`SHA256.Create`/`ComputeHash(password)`,
+  `Aes.Create` with `CipherMode.ECB` or `KeySize = 128` including object initializers, and
+  `new Random()` instances); reads `System.Security.Cryptography`, `Rfc2898DeriveBytes`,
+  `KeyDerivation.Pbkdf2`, `SslProtocols` / `SecurityProtocolType` (quieting `Tls12 | Tls13`),
+  `SecurityAlgorithms`, `JWT.Algorithms`, `Jose` and BouncyCastle.NET; never flags
+  `RandomNumberGenerator` or `HMACSHA1`; and quiets `using` directives, types, comparisons, `switch`
+  statements/expressions, logs, exceptions and `[Obsolete]`/`[SuppressMessage]` attributes (keeping
+  code inside `$"...{expr}"` interpolations).
 - **Keys and certificates** (`.pem`, `.key`, `.crt`, `.cer`, `.csr`, `.pub`, `id_rsa`, `authorized_keys`,
   and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
   type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
@@ -102,9 +112,11 @@ of an algorithm's name are reported with `likely_noise` set.
 (`detect_test_layout`, scanner/layout.py): the folders and files that `package.json` test scripts run
 (found by script name or by the runner they call), pytest `testpaths`, Playwright `testDir`, Maven
 `pom.xml` test source/resource directories (`build-helper-maven-plugin` `add-test-source`), and
-Gradle `build.gradle` / `build.gradle.kts` custom test source sets. A folder a build, release or
-start script uses, that holds the package's entry points, that the main tsconfig compiles, or that
-is a Maven/Gradle `main` source directory is never counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
+Gradle `build.gradle` / `build.gradle.kts` custom test source sets, and .NET `*.csproj` test projects
+(`<IsTestProject>true</IsTestProject>` or xUnit/NUnit/MSTest/Test SDK `PackageReference`). A folder a
+build, release or start script uses, that holds the package's entry points, that the main tsconfig
+compiles, that is a Maven/Gradle `main` source directory, or that is a production `.csproj` is never
+counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
 what they found in `ScanResult.test_paths` (path -> reason); for a single file, pass
 `scan_text(..., test_layout=...)`. How well this works on real code is measured in
 [benchmarks/](benchmarks/README.md).
@@ -118,8 +130,9 @@ line (located by fingerprint, so earlier fixes that shift lines don't matter), a
 that the finding is gone, nothing new appeared and Python still parses.
 
 It covers MD5/SHA-1 -> SHA-256 (Python, Node, CryptoJS, Java/Kotlin, Go with automatic import
-updates, C#, PHP, Ruby), legacy TLS versions (nginx, Node, Go including `VersionSSL30`, Java/Kotlin,
-Python `TLSVersion`) and weak randomness (Python `random`, Java `Random`). It declines, with the
+updates, C# `Create`/`HashData`, PHP, Ruby), legacy TLS versions (nginx, Node, Go including
+`VersionSSL30`, Java/Kotlin, C# `SslProtocols`/`SecurityProtocolType`, Python `TLSVersion`) and weak
+randomness (Python `random`, Java `Random`). It declines, with the
 reason, when the swap isn't safe on its own: a password is hashed (use Argon2id or bcrypt), a hash
 helper is called with a password elsewhere in the repository (`repo_root`), a protocol expects MD5
 (Content-MD5, ETag, `.md5` files), ciphers, AES key sizes and KDF costs (key sizes or stored data

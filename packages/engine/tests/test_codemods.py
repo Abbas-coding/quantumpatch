@@ -6,6 +6,7 @@ import pytest
 
 from quantumpatch_engine import scan_text
 from quantumpatch_engine.codemod import apply_deterministic_tier1_fix, codemod_fix
+from quantumpatch_engine.scanner import parsers
 
 
 def fix(source: str, path: str, algorithm: str, line: int, **kw):
@@ -38,6 +39,20 @@ def fix(source: str, path: str, algorithm: str, line: int, **kw):
     ("A.java", "Random rng = new Random();", "Weak-PRNG", "Random rng = new java.security.SecureRandom();"),
 ])
 def test_safe_rewrites(path: str, source: str, algorithm: str, expected: str) -> None:
+    line = next(c.line_start for c in scan_text(path, source + "\n", include_mentions=False) if c.algorithm == algorithm)
+    result = fix(source + "\n", path, algorithm, line)
+    assert result.applied, result.reason
+    assert expected in result.content.splitlines()
+    assert result.rule and result.summary
+
+
+@pytest.mark.parametrize("path, source, algorithm, expected", [
+    ("A.cs", "var h = SHA1.HashData(data);", "SHA-1", "var h = SHA256.HashData(data);"),
+    ("A.cs", "var p = SslProtocols.Tls11;", "TLS-Legacy", "var p = SslProtocols.Tls12 | SslProtocols.Tls13;"),
+])
+def test_csharp_ast_codemods(path: str, source: str, algorithm: str, expected: str) -> None:
+    if not parsers.available("csharp"):
+        pytest.skip("needs tree-sitter-c-sharp")
     line = next(c.line_start for c in scan_text(path, source + "\n", include_mentions=False) if c.algorithm == algorithm)
     result = fix(source + "\n", path, algorithm, line)
     assert result.applied, result.reason
