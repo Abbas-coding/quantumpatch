@@ -18,7 +18,7 @@ import quantumpatch_engine as engine
 CONTRACT = {
     # scanning
     "scan_text", "scan_repo", "scan_repo_detailed", "scan_git_diff", "get_git_diff_changed_lines",
-    "detect_language", "Candidate", "ScanResult", "ALGOS", "audit_repo_dependencies",
+    "detect_language", "Candidate", "ScanResult", "ALGOS", "audit_repo_dependencies", "compute_fingerprint",
     "validate_github_repo_url",
     # results, scoring and reports
     "Finding", "FixTier", "Severity", "ScanStatus", "ScanDetail", "ScanMetrics",
@@ -36,14 +36,14 @@ CONTRACT = {
 CANDIDATE_FIELDS = {
     "id", "file_path", "line_start", "line_end", "language", "algorithm", "category", "rule_id",
     "detector", "confidence", "matched_text", "code_snippet", "snippet_start_line", "in_comment",
-    "in_test_file", "likely_noise", "fix_tier", "recommended_target", "standard_ref", "severity",
+    "in_test_file", "likely_noise", "fingerprint", "fix_tier", "recommended_target", "standard_ref", "severity",
     "vulnerability_score", "quantum_threat", "rank_score",
 }
 FINDING_FIELDS = {
     "id", "scan_id", "file_path", "line_start", "line_end", "language", "algorithm", "standard_ref",
     "severity", "vulnerability_score", "code_snippet", "fix_tier", "recommended_target",
     "is_false_positive", "ai_reasoning", "data_context", "base_urgency_score", "urgency_score",
-    "exposure_score", "risk_score", "migration_wave", "patch_diff", "verification_json",
+    "exposure_score", "risk_score", "migration_wave", "patch_diff", "verification_json", "fingerprint",
 }
 DETECTORS = {"ast", "key", "regex", "mention"}
 

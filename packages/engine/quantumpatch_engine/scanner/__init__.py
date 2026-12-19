@@ -4,6 +4,7 @@ from quantumpatch_engine.scanner.dep_audit import CRYPTO_DEP_CATALOG, audit_repo
 from quantumpatch_engine.scanner.engine import (
     Candidate,
     ScanResult,
+    compute_fingerprint,
     detect_language,
     is_test_path,
     scan_python_ast,
@@ -45,6 +46,7 @@ __all__ = [
     "clone_repo",
     "clone_repo_sync",
     "detect_language",
+    "compute_fingerprint",
     "is_test_path",
     "parse_github_url",
     "read_manifests",

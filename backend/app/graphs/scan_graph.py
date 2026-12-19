@@ -24,6 +24,7 @@ from app.db import (
     update_scan,
 )
 from app.graphs.state import CandidateFinding, ScanGraphState
+from app.graphs.triage import ai_triage_limit, carry_over, plan_triage
 from quantumpatch_engine.cbom import generate_cbom
 from quantumpatch_engine.llm import ANALYST_SYSTEM_PROMPT, CostTelemetry, LLMRouter
 from quantumpatch_engine.scanner import clone_repo, scan_repo, validate_github_repo_url
@@ -320,6 +321,7 @@ async def _investigate_single_candidate(
     router: LLMRouter,
     telemetry: CostTelemetry,
     semaphore: asyncio.Semaphore,
+    use_ai: bool = True,
 ) -> Finding:
     """Investigate one scanner candidate using LLM tool calls under Semaphore(4)."""
     async with semaphore:
@@ -337,7 +339,7 @@ async def _investigate_single_candidate(
         )
 
         # Always pull immediate local context first so even heuristic mode has evidence
-        if not router.is_configured:
+        if not router.is_configured or not use_ai:
             ctx_preview = read_file_lines(repo_local_path, file_path, max(1, line_start - 10), line_start + 15)
             await emit_event(
                 scan_id=scan_id,
@@ -384,7 +386,7 @@ async def _investigate_single_candidate(
                 "elapsed_ms": elapsed_ms,
             },
         )
-        return finding
+        return finding.model_copy(update={"fingerprint": candidate.get("fingerprint", "")})
 
 
 async def _run_llm_analyst_loop(
@@ -605,10 +607,10 @@ async def scanner_node(state: ScanGraphState) -> ScanGraphState:
         scan_id=scan_id,
         event_type=TraceEventType.STAGE,
         stage="scanner",
-        message="Running deterministic AST + Regex cryptographic scan (top 15 candidates)...",
+        message="Running deterministic AST + regex cryptographic scan (every hit is kept)...",
     )
     t0 = time.perf_counter()
-    raw_candidates = await asyncio.to_thread(scan_repo, repo_local_path, 15)
+    raw_candidates = await asyncio.to_thread(scan_repo, repo_local_path, None)
     # Deduplicate overlapping TLS-Legacy hit when TLS-1.2 already flagged the exact same file:line
     tls12_lines = {(c.get("file_path"), c.get("line_start")) for c in raw_candidates if c.get("algorithm") == "TLS-1.2"}
     candidates = [
@@ -646,13 +648,34 @@ async def analyst_node(state: ScanGraphState) -> ScanGraphState:
     telemetry = CostTelemetry()
 
     mode_desc = f"{router.config.fast_model}" if router.is_configured else "local evidence heuristic (no LLM_API_KEY)"
+    plan = plan_triage(candidates, ai_triage_limit() if router.is_configured else 0)
+    investigate = plan.ai + plan.heuristic
     await emit_event(
         scan_id=scan_id,
         event_type=TraceEventType.STAGE,
         stage="analyst",
-        message=f"AI Analyst investigating {len(candidates)} candidates in parallel (Sem=4, model={mode_desc})...",
-        payload={"candidate_count": len(candidates), "model": router.config.fast_model},
+        message=(
+            f"{len(candidates)} hits: {len(plan.noise)} likely noise dismissed locally, "
+            f"{plan.groups} distinct code patterns to investigate ({len(plan.ai)} by the AI analyst, model={mode_desc}), "
+            f"{plan.copied} repeats get their pattern's verdict"
+        ),
+        payload={
+            "candidate_count": len(candidates),
+            "noise": len(plan.noise),
+            "groups": plan.groups,
+            "ai": len(plan.ai),
+            "heuristic": len(plan.heuristic),
+            "copied": plan.copied,
+            "model": router.config.fast_model,
+        },
     )
+
+    noise_findings = [
+        _heuristic_analyze_candidate(scan_id, repo_local_path, c).model_copy(
+            update={"fingerprint": c.get("fingerprint", "")}
+        )
+        for c in plan.noise
+    ]
 
     sem = asyncio.Semaphore(4)
     tasks = [
@@ -665,10 +688,15 @@ async def analyst_node(state: ScanGraphState) -> ScanGraphState:
             router=router,
             telemetry=telemetry,
             semaphore=sem,
+            use_ai=i < len(plan.ai),  # over the AI limit: local heuristic
         )
-        for c in candidates
+        for i, c in enumerate(investigate)
     ]
-    findings: list[Finding] = await asyncio.gather(*tasks) if tasks else []
+    verdicts: list[Finding] = await asyncio.gather(*tasks) if tasks else []
+    findings = list(noise_findings)
+    for c, verdict in zip(investigate, verdicts, strict=True):
+        findings.append(verdict)
+        findings.extend(carry_over(verdict, other) for other in plan.copies[str(c["id"])])
     return {
         "findings": [f.model_dump() for f in findings],
         "cost_usd": telemetry.total_cost_usd,
