@@ -1,0 +1,178 @@
+"""Test folders read from a project's own test setup (scanner/layout.py)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from quantumpatch_engine import scan_repo_detailed, scan_text
+from quantumpatch_engine.scanner.engine import is_test_path
+from quantumpatch_engine.scanner.layout import detect_test_layout
+
+
+def repo(tmp_path: Path, files: dict[str, str | dict]) -> Path:
+    for rel, content in files.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(content) if isinstance(content, dict) else content)
+    return tmp_path
+
+
+def layout_of(tmp_path: Path, files: dict[str, str | dict]) -> dict[str, str]:
+    return detect_test_layout(repo(tmp_path, files)).reasons()
+
+
+def test_test_scripts_mark_the_folders_they_run(tmp_path: Path) -> None:
+    got = layout_of(tmp_path, {
+        "package.json": {"main": "./build/index.js", "scripts": {
+            "tap:node": "bash -c './tap/.node.sh'",
+            "conformance": "bash -c 'source .flags && node --enable-source-maps conformance/run.ts \"$@\"' --",
+            "test:dist": "node tools/test-dist.js",
+            "_format": "find src tap conformance tools qa -name '*.ts' | xargs prettier --check",
+            "lint": "eslint src qa",
+            "test:src": "jest src",
+            "test:qa": "mocha qa",
+        }},
+        "tsconfig.json": '{ // the library\n "compilerOptions": { /* out */ "outDir": "build", "rootDir": "src", }, }',
+        "tsconfig.test.json": {"include": ["qa"]},  # a tsconfig for tests says nothing about what ships
+        "tap/.node.sh": "", "tap/end2end.ts": "", "conformance/run.ts": "", "tools/test-dist.js": "",
+        "src/index.ts": "", "qa/x.ts": "", ".flags": "",
+    })
+    assert set(got) == {"tap/", "conformance/", "tools/", "qa/", ".flags"}  # not src: rootDir compiles it
+    assert got["tap/"] == 'package.json script "tap:node" (package.json)'
+
+
+@pytest.mark.parametrize(("scripts", "expected"), [
+    ({"unit": "mocha checks"}, {"checks/"}),                                    # by the runner it calls
+    ({"verify": "cross-env CI=1 npx vitest run qa"}, {"qa/"}),                  # through wrappers
+    ({"check": "node --test checks/*.ts"}, {"checks/"}),                         # node's test runner, glob cut
+    ({"test": "mocha -- --ui tdd qa/b*"}, {"qa/"}),                              # a glob in a file name
+    ({"fmt": "find checks tap -name x"}, set()),                                 # neither: `tap` is an argument
+    ({"testci": "node checks/a.ts"}, {"checks/"}),                             # a name starting with test
+    ({"ci": "bash -c 'mocha qa'"}, {"qa/"}),                                      # a runner inside bash -c
+    ({"e2e": "sh -c 'node checks/a.ts'"}, {"checks/"}),                        # a path inside sh -c
+    ({"test": "tsc -p qa && mocha"}, set()),                                     # -p names a tsconfig project
+    ({"test": "mocha --config .mocharc.json"}, {".mocharc.json"}),
+    ({"test": "nyc --report-dir=./checks mocha"}, set()),                        # an output folder, not tests
+    ({"test": "mocha $DIR ../elsewhere node_modules/x missing"}, set()),         # not paths in the repo
+])
+def test_which_scripts_and_arguments_count(tmp_path: Path, scripts: dict, expected: set) -> None:
+    files = {"package.json": {"scripts": scripts}, "checks/a.ts": "", "qa/b.ts": "", ".mocharc.json": "{}",
+             "node_modules/x/i.js": ""}
+    assert set(layout_of(tmp_path, files)) == expected
+
+
+def test_folders_that_ship_are_never_marked(tmp_path: Path) -> None:
+    got = layout_of(tmp_path, {
+        "package.json": {"main": "lib/index.js", "files": ["dist"], "scripts": {
+            "test": "jest src && mocha lib/selftest.js scripts/test.js && jest src/checks",
+            "test:dist": "node dist/smoke.js",
+            "test:web": "cd web && npm test",
+            "build": "node scripts/build.js",
+        }},
+        "tsconfig.json": {"include": ["src/**/*"]},
+        "src/a.ts": "", "src/checks/b.ts": "", "lib/index.js": "", "lib/selftest.js": "", "dist/smoke.js": "",
+        "scripts/build.js": "", "scripts/test.js": "", "web/package.json": {"name": "web"}, "web/x.js": "",
+    })
+    # src (tsconfig), lib (main), dist (files), scripts (a build script) and web (cd) all ship: only the
+    # test files themselves, and the folder under src that only tests use, are marked.
+    assert set(got) == {"src/checks/", "lib/selftest.js", "scripts/test.js", "dist/smoke.js"}
+
+
+def test_a_folder_holding_another_package_ships_unless_it_is_a_private_harness(tmp_path: Path) -> None:
+    got = layout_of(tmp_path, {
+        "package.json": {"scripts": {"test": "jest packages/a/x.test.js && ./harness/run.sh && ./apps/run.sh"}},
+        "packages/a/package.json": {"name": "a", "main": "index.js"}, "packages/a/x.test.js": "",
+        "harness/run.sh": "", "harness/electron/package.json": {"name": "e2e-electron", "private": True,
+                                                                 "devDependencies": {"electron": "1"}},
+        "apps/run.sh": "", "apps/web/package.json": {"private": True, "scripts": {"build": "vite build"}},
+    })
+    assert set(got) == {"packages/a/x.test.js", "harness/", "apps/run.sh"}
+    got = layout_of(tmp_path, {"lib/run.sh": "", "lib/web/package.json": {"private": True, "main": "i.js"},
+                               "package.json": {"scripts": {"test": "./lib/run.sh"}}})
+    assert set(got) == {"lib/run.sh"}  # private but with an entry point: it ships
+
+
+def test_nested_packages_read_their_own_scripts(tmp_path: Path) -> None:
+    got = layout_of(tmp_path, {
+        "package.json": {"private": True, "workspaces": ["packages/*"]},
+        "packages/core/package.json": {"name": "core", "main": "lib/i.js", "scripts": {"test": "tap qa"}},
+        "packages/core/qa/x.js": "", "packages/core/lib/i.js": "",
+    })
+    assert got == {"packages/core/qa/": 'package.json script "test" (packages/core/package.json)'}
+
+
+@pytest.mark.parametrize(("name", "content"), [
+    ("pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["checks", "."]\n'),
+    ("pytest.ini", "[pytest]\ntestpaths = checks\n"),
+    ("setup.cfg", "[tool:pytest]\ntestpaths =\n    checks\n"),
+    ("tox.ini", "[pytest]\ntestpaths = checks missing\n"),
+])
+def test_pytest_testpaths(tmp_path: Path, name: str, content: str) -> None:
+    assert set(layout_of(tmp_path, {name: content, "checks/x.py": ""})) == {"checks/"}
+
+
+def test_playwright_test_dir_and_broken_configs(tmp_path: Path) -> None:
+    got = layout_of(tmp_path, {
+        "playwright.config.ts": "export default defineConfig({ testDir: './browser-checks' })",
+        "browser-checks/a.ts": "",
+        "sub/package.json": "{ not json", "pyproject.toml": "not = [toml", "setup.cfg": "[[[",
+    })
+    assert set(got) == {"browser-checks/"}
+
+
+def test_tool_convention_folder_names() -> None:
+    for path in ("app/src/androidTest/java/X.kt", "lib/src/integrationTest/X.java", "cypress/e2e/login.cy.ts",
+                 "lib/src/testFixtures/F.kt"):
+        assert is_test_path(path)
+    assert not is_test_path("app/src/main/java/X.kt")
+
+
+def test_the_scan_uses_the_layout(tmp_path: Path) -> None:
+    root = repo(tmp_path, {
+        "package.json": {"main": "src/index.js", "scripts": {"tap": "tap tap/*.js"}},
+        "src/index.js": "const h = crypto.createHash('md5');\n",
+        "tap/sig.js": "const h = crypto.createHash('md5');\n",
+        "tapestry/weave.js": "const h = crypto.createHash('md5');\n",
+    })
+    result = scan_repo_detailed(root)
+    by_file = {c.file_path: c for c in result.all_candidates}
+    assert by_file["tap/sig.js"].in_test_file and by_file["tap/sig.js"].likely_noise
+    assert not by_file["src/index.js"].likely_noise
+    assert not by_file["tapestry/weave.js"].likely_noise  # tap/ is a folder, not a prefix
+    assert result.test_paths == {"tap/": 'package.json script "tap" (package.json)'}
+    # without the layout (a single-file scan) the folder name alone doesn't say it's a test
+    assert not scan_text("tap/sig.js", "const h = crypto.createHash('md5');\n")[0].in_test_file
+
+
+def test_the_diff_scan_uses_the_layout(tmp_path: Path) -> None:
+    import subprocess
+
+    from quantumpatch_engine import scan_git_diff
+
+    root = repo(tmp_path, {"package.json": {"scripts": {"tap": "tap tap"}}, "tap/a.js": "x\n"})
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=root, check=True)
+    (root / "tap" / "a.js").write_text("const h = crypto.createHash('md5');\n")
+    result = scan_git_diff(root, "HEAD")
+    assert result.all_candidates and all(c.in_test_file for c in result.all_candidates)
+    assert "tap/" in result.test_paths
+
+
+def test_the_codemod_reports_product_callers_before_test_folders(tmp_path: Path) -> None:
+    from quantumpatch_engine import codemod_fix
+
+    helper = "const crypto = require('crypto');\nfunction hash(v) { return crypto.createHash('md5').update(v).digest('hex') }\n"
+    root = repo(tmp_path, {
+        "package.json": {"scripts": {"tap": "tap pwcheck.js"}},
+        "pwcheck.js": "hash(password)\n",  # a root file: walked first, but the tap script runs it
+        "lib/hash.js": helper,
+        "src/login.js": "const ok = hash(req.body.password) === user.pw;\n",
+    })
+    result = codemod_fix(helper, algorithm="MD5", language="javascript", line_start=2, file_path="lib/hash.js",
+                         repo_root=root)
+    assert "src/login.js:1" in result.reason

@@ -21,7 +21,7 @@ for hit in scan_text("app.py", source, language, include_mentions=False):
 
 | Area | Names |
 |---|---|
-| Scanning | `scan_text`, `scan_repo`, `scan_repo_detailed`, `scan_git_diff`, `get_git_diff_changed_lines`, `detect_language`, `audit_repo_dependencies`, `validate_github_repo_url`, `Candidate`, `ScanResult`, `ALGOS` |
+| Scanning | `scan_text`, `scan_repo`, `scan_repo_detailed`, `scan_git_diff`, `get_git_diff_changed_lines`, `detect_test_layout`, `TestLayout`, `detect_language`, `audit_repo_dependencies`, `validate_github_repo_url`, `Candidate`, `ScanResult`, `ALGOS` |
 | Results and reports | `Finding`, `FixTier`, `Severity`, `ScanStatus`, `ScanDetail`, `ScanMetrics`, `compute_readiness_score`, `rescore_findings`, `build_cbom`, `generate_cbom`, `build_sarif`, `build_executive_report`, `CRYPTO_TARGET_MATRIX` |
 | Fixes and verification | `apply_deterministic_tier1_fix`, `verify_file`, `verify_patch`, `make_unified_diff`, `safe_resolve_path` |
 | Policy | `PolicyConfig`, `load_policy`, `apply_policy`, `evaluate_gates`, `render_starter_policy_yaml` (+ `PolicyGates`, `PolicyGateResult`, `PolicySuppression`) |
@@ -33,7 +33,7 @@ or certificate, `"regex"`, or `"mention"`: a low-confidence keyword in a comment
 `likely_noise`, `confidence`, `fix_tier`, `recommended_target`, `standard_ref` and `severity`.
 
 `likely_noise` is true for hits in a comment (including `/* */` blocks and docstrings), in a test
-file, or that only mention an algorithm's name. Hide these by default: in the benchmark 552 of 553
+file, or that only mention an algorithm's name. Hide these by default: in the benchmark 601 of 602
 were noise (the real one: a JWE `'RSA-OAEP'` default caught only as a mention). They stay in the
 results so a full inventory can still include them, and they rank after all other hits.
 `Candidate.to_finding(scan_id)` turns it into a `Finding`, the stored and reported form.
@@ -76,7 +76,16 @@ CBOM as each occurrence's `bom-ref`.
 - **Configs:** TLS protocol and cipher settings (nginx and others).
 
 Comments (including `/* */` blocks and docstrings), test files, examples and docs, and bare mentions
-of an algorithm's name are reported with `likely_noise` set. How well this works on real code is measured in
+of an algorithm's name are reported with `likely_noise` set.
+
+**Which files are tests** comes from folder and file names (`test/`, `__tests__/`, `*.spec.ts`,
+`x_test.go`, Gradle's `androidTest/`...) and, for a whole repo, from its own test setup
+(`detect_test_layout`, scanner/layout.py): the folders and files that `package.json` test scripts run
+(found by script name or by the runner they call), pytest `testpaths`, and Playwright `testDir`. A
+folder a build, release or start script uses, that holds the package's entry points or that the main
+tsconfig compiles is never counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
+what they found in `ScanResult.test_paths` (path -> reason); for a single file, pass
+`scan_text(..., test_layout=...)`. How well this works on real code is measured in
 [benchmarks/](benchmarks/README.md).
 
 ## Fixing Tier-1 findings: codemods first

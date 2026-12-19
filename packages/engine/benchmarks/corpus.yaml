@@ -42,3 +42,8 @@ repos:
     url: https://github.com/panva/openid-client
     commit: 0aff2a7d24eaa83c85ce71cfc3c343fd5ed0fc97
     about: OpenID Connect / OAuth 2 client (TypeScript, WebCrypto JOSE); held out while the JS/TS analyzer was written
+
+  - name: web-push
+    url: https://github.com/web-push-libs/web-push
+    commit: 5cecd530ab2a0fc1ac45210232392c8c6877b01f
+    about: Web Push library for Node (ECDH P-256 payload encryption, ES256 VAPID); held out while test-folder detection was written

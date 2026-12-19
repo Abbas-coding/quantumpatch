@@ -19,6 +19,7 @@ from quantumpatch_engine.scanner.engine import (
     detect_language,
     scan_text,
 )
+from quantumpatch_engine.scanner.layout import detect_test_layout
 
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -98,6 +99,7 @@ def scan_git_diff(
     all_cands: list[Candidate] = []
     langs: Counter[str] = Counter()
     files_scanned = 0
+    layout = detect_test_layout(root)
 
     for rel, changed_lines in sorted(changed.items()):
         parts = rel.split("/")
@@ -124,7 +126,7 @@ def scan_git_diff(
 
         files_scanned += 1
         langs[lang] += 1
-        for cand in scan_text(rel, text, lang):
+        for cand in scan_text(rel, text, lang, test_layout=layout):
             span = range(cand.line_start, max(cand.line_start, cand.line_end) + 1)
             if any(ln in changed_lines for ln in span):
                 all_cands.append(cand)
@@ -154,6 +156,7 @@ def scan_git_diff(
         all_candidates=ranked,
         total_candidates=len(all_cands),
         files_scanned=files_scanned,
+        test_paths=layout.reasons(),
         languages=dict(langs),
         algorithms=dict(Counter(c.algorithm for c in all_cands)),
         duration_ms=int((time.perf_counter() - t0) * 1000),

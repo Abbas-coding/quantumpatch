@@ -31,6 +31,7 @@ from quantumpatch_engine.scanner import (
     scan_text,
     validate_github_repo_url,
 )
+from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
 from quantumpatch_engine.scanner.rules import ALGOS
 from quantumpatch_engine.schemas import (
     Finding,
@@ -89,6 +90,8 @@ __all__ = [
     "scan_repo",
     "scan_repo_detailed",
     "scan_text",
+    "TestLayout",
+    "detect_test_layout",
     "validate_github_repo_url",
     "verify_file",
     "verify_patch",

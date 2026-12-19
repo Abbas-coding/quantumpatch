@@ -19,7 +19,7 @@ CONTRACT = {
     # scanning
     "scan_text", "scan_repo", "scan_repo_detailed", "scan_git_diff", "get_git_diff_changed_lines",
     "detect_language", "Candidate", "ScanResult", "ALGOS", "audit_repo_dependencies", "compute_fingerprint",
-    "validate_github_repo_url",
+    "validate_github_repo_url", "detect_test_layout", "TestLayout",
     # results, scoring and reports
     "Finding", "FixTier", "Severity", "ScanStatus", "ScanDetail", "ScanMetrics",
     "compute_readiness_score", "rescore_findings", "build_cbom", "generate_cbom", "build_sarif",
