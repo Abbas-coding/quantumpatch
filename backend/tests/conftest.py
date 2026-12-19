@@ -34,6 +34,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
     else:
         monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("QP_SANDBOX", "off")  # no real containers in unit tests (tests/test_sandbox_verifier.py fakes it)
     monkeypatch.setenv("CLONE_ROOT", str(clone_root))
     monkeypatch.setenv("TMP_REPOS_DIR", str(clone_root))
     monkeypatch.setenv("LLM_API_KEYS", " ")

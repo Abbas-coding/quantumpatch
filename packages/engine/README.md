@@ -179,5 +179,27 @@ that is `"stored"` or `"external"` becomes `tier_2_review` (Tier 2c: never auto-
 SARIF carries the three fields as result properties. Accuracy is measured by
 `benchmarks/data_impact.py` (see [benchmarks/](benchmarks/README.md)).
 
+## Verifying fixes: syntax everywhere, then a sandbox
+
+The verifier checks each patched file: Python with `py_compile`, JavaScript with `node --check`, JSON,
+YAML and TOML with their parsers, and every language with a Tree-sitter grammar (TypeScript/TSX, Java,
+Kotlin, Go, C#, C/C++) for parse errors. A patch fails only for errors the original file didn't have,
+so grammar blind spots (macros, templates) never blame a fix. It then re-scans the file.
+
+`run_sandbox(repo_root, changed_files)` goes further: it builds, typechecks and tests the whole patched
+tree in Docker, **with no network, ever** (`--network none`, all capabilities dropped,
+`no-new-privileges`, read-only root, the code mounted read-only, user `nobody`, memory / CPU / process
+and time limits, capped output), on copies of the repository. Checks: Python `compileall`, Go
+`build` / `vet` / `test`, `node --check` on changed JavaScript. Every failing check is re-run on the
+original code (`git archive HEAD`): failing there too is *inconclusive* (often a dependency the sandbox
+can't download), passing there means the patch broke it (*failed*). It returns a `SandboxReport`
+(`passed`, `failed`, `inconclusive` or `unavailable` without Docker) with each check's result and output.
+`docker_available()` says whether a daemon answers. Images can be changed with `QP_SANDBOX_PYTHON_IMAGE`,
+`QP_SANDBOX_GO_IMAGE` and `QP_SANDBOX_NODE_IMAGE`.
+
+Running containers means talking to a Docker daemon, and access to a daemon is root on its host. Run
+the sandbox where Docker already belongs (a developer machine, CI, a dedicated worker), or point
+`DOCKER_HOST` at a rootless daemon; never mount the host's `/var/run/docker.sock` into the web backend.
+
 `apply_deterministic_tier1_fix` is the older entry point; give it `line_start`/`fingerprint`,
 `language`, `file_path` and `repo_root` to get the same per-finding behaviour.

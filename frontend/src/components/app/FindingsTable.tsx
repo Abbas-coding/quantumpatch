@@ -1,6 +1,7 @@
 "use client";
 
 import { isTier2c } from "@/lib/data-impact";
+import { sandboxChip } from "@/lib/sandbox";
 import { useMemo, useState } from "react";
 import { Tabs } from "radix-ui";
 import { Check, ChevronRight, Search, ShieldCheck, Sparkles, X } from "lucide-react";
@@ -42,9 +43,15 @@ export function VerifyBadges({ f }: { f: Finding }) {
     );
   }
   if (v.reverted) {
-    return <span className="rounded bg-breach/15 px-1.5 py-0.5 text-[11px] text-breach">Reverted · needs review</span>;
+    return (
+      <span title={v.sandbox_ok === false ? v.sandbox_reason : undefined}
+            className="rounded bg-breach/15 px-1.5 py-0.5 text-[11px] text-breach">
+        {v.sandbox_ok === false ? "Reverted · broke the build" : "Reverted · needs review"}
+      </span>
+    );
   }
   if (v.syntax_ok == null && v.rescan_clean == null) return null;
+  const chip = sandboxChip(v.sandbox);
   const healed = v.self_healed ?? (v.attempts ?? 0) > 1;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
@@ -54,6 +61,16 @@ export function VerifyBadges({ f }: { f: Finding }) {
       <span className={`rounded px-1.5 py-0.5 text-[11px] ${v.rescan_clean ? "bg-seaglass/15 text-seaglass" : "bg-breach/15 text-breach"}`}>
         Re-scan {v.rescan_clean ? "✓" : "✗"}
       </span>
+      {chip && (
+        <span
+          title={v.sandbox_reason}
+          className={`rounded px-1.5 py-0.5 text-[11px] ${
+            chip.tone === "ok" ? "bg-seaglass/15 text-seaglass" : chip.tone === "bad" ? "bg-breach/15 text-breach" : "bg-abyss-3 text-mist"
+          }`}
+        >
+          {chip.label}
+        </span>
+      )}
       {healed && (
         <span className="inline-flex items-center gap-1 rounded bg-lattice/15 px-1.5 py-0.5 text-[11px] text-lattice">
           <Sparkles className="size-3" /> Self-healed

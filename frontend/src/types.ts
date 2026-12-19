@@ -77,6 +77,11 @@ export interface VerificationResult {
   /** No safe automatic fix (no codemod applies and no AI configured); see skip_reason. */
   skipped?: boolean | null;
   skip_reason?: string | null;
+  /** Network-less sandbox (build / typecheck / tests), and why. sandbox_ok is false only when a check
+   *  that passes on the original code fails after the patch. */
+  sandbox?: SandboxStatus;
+  sandbox_reason?: string;
+  sandbox_ok?: boolean;
 }
 
 export interface Finding {
@@ -117,6 +122,8 @@ export interface Finding {
 }
 
 export type { DataImpact } from "@/lib/data-impact";
+export type { SandboxStatus } from "@/lib/sandbox";
+import type { SandboxStatus } from "@/lib/sandbox";
 import type { DataImpact } from "@/lib/data-impact";
 
 export interface ScanMetrics {

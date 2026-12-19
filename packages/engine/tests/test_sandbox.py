@@ -1,0 +1,141 @@
+"""Sandbox runner: locked-down Docker command, check planning, and the original-vs-patched comparison that
+decides whether a failure is the patch's fault."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from quantumpatch_engine import sandbox
+from quantumpatch_engine.sandbox import (
+    SandboxCheck,
+    docker_command,
+    plan_checks,
+    run_sandbox,
+)
+
+GO = shutil.which("go") or ("/usr/local/go/bin/go" if Path("/usr/local/go/bin/go").exists() else None)
+
+
+def local_runner(check: SandboxCheck, root: Path, timeout_s: int) -> tuple[int | None, str]:
+    """Run the check's command on this machine instead of in Docker (same logic, no container)."""
+    cmd = list(check.command)
+    if cmd[0] == "python":
+        cmd[0] = sys.executable
+    elif cmd[0] == "go":
+        if GO is None:
+            pytest.skip("go is not installed")
+        cmd[0] = GO
+    env = {**os.environ, **dict(check.env), "GOCACHE": str(root.parent / "gocache"),
+           "GOPATH": str(root.parent / "gopath"), "PYTHONPYCACHEPREFIX": str(root.parent / "pycache")}
+    proc = subprocess.run(cmd, cwd=root / check.workdir, capture_output=True, text=True, timeout=timeout_s, env=env, check=False)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def git_repo(path: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (path / rel).write_text(text)
+    for cmd in (["init", "-q"], ["add", "."], ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "x"]):
+        subprocess.run(["git", *cmd], cwd=path, check=True)
+    return path
+
+
+def test_the_container_has_no_network_and_no_privileges(tmp_path: Path) -> None:
+    check = SandboxCheck("go-build (svc)", "build", "golang:1.23", ("go", "build", "./..."), "svc", (("GOPROXY", "off"),))
+    cmd = docker_command(check, tmp_path, "qp-sandbox-x")
+    joined = " ".join(cmd)
+    for flag in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges", "--read-only",
+                 "--user 65534:65534", "--pids-limit 256", "--memory 1g", f"{tmp_path}:/src:ro", "--workdir /src/svc",
+                 "--env GOPROXY=off"):
+        assert flag in joined, flag
+    assert "--privileged" not in cmd and "/var/run/docker.sock" not in joined
+    assert cmd[-3:] == ["go", "build", "./..."]
+
+
+def test_checks_follow_the_changed_files(tmp_path: Path) -> None:
+    git_repo(tmp_path, {"go.mod": "module a\n", "a.go": "package a\n", "tools/go.mod": "module t\n",
+                        "tools/t.go": "package t\n", "app.py": "", "web/x.js": "", "web/y.ts": ""})
+    names = [c.name for c in plan_checks(tmp_path, ["a.go", "tools/t.go", "app.py", "web/x.js", "web/y.ts"])]
+    assert names == ["python-compile", "go-build", "go-vet", "go-test", "go-build (tools)", "go-vet (tools)",
+                     "go-test (tools)", "node-check"]
+    node = plan_checks(tmp_path, ["web/x.js"])[0]
+    assert node.command[-1] == "web/x.js"
+    assert plan_checks(tmp_path, ["README.md", "A.java"]) == []
+
+
+def test_unavailable_without_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _name: None)
+    report = run_sandbox(tmp_path, ["a.py"])
+    assert report.status == "unavailable" and "not installed" in report.reason
+
+
+def test_a_patch_that_breaks_the_build_fails_and_a_good_one_passes(tmp_path: Path) -> None:
+    repo = git_repo(tmp_path / "r", {"app.py": "import hashlib\nh = hashlib.md5(b'x')\n"})
+    (repo / "app.py").write_text("import hashlib\nh = hashlib.sha256(b'x'\n")       # broken
+    report = run_sandbox(repo, ["app.py"], runner=local_runner)
+    assert report.status == "failed" and [r.check for r in report.regressions] == ["python-compile"]
+    assert report.checks[0].baseline_exit_code == 0
+    (repo / "app.py").write_text("import hashlib\nh = hashlib.sha256(b'x')\n")      # fixed
+    report = run_sandbox(repo, ["app.py"], runner=local_runner)
+    assert report.status == "passed" and report.checks[0].status == "passed"
+
+
+def test_failures_the_original_shares_are_inconclusive(tmp_path: Path) -> None:
+    # Already broken before the patch (think: a dependency the sandbox can't download): not the patch's fault.
+    repo = git_repo(tmp_path / "r", {"app.py": "x = (\n", "ok.py": "import hashlib\nh = hashlib.md5(b'x')\n"})
+    (repo / "ok.py").write_text("import hashlib\nh = hashlib.sha256(b'x')\n")
+    report = run_sandbox(repo, ["ok.py"], runner=local_runner)
+    assert report.status == "inconclusive" and report.checks[0].baseline_exit_code != 0
+
+
+def test_without_git_history_only_errors_naming_a_patched_file_fail(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("x = (\n")
+    assert run_sandbox(tmp_path, ["app.py"], runner=local_runner).status == "failed"
+    assert run_sandbox(tmp_path, ["other.py"], runner=local_runner).status == "inconclusive"
+
+
+def test_the_real_tree_is_never_touched(tmp_path: Path) -> None:
+    repo = git_repo(tmp_path / "r", {"app.py": "h = 1\n"})
+    seen: list[Path] = []
+
+    def spy(check, root, timeout_s):
+        seen.append(root)
+        return local_runner(check, root, timeout_s)
+
+    run_sandbox(repo, ["app.py"], runner=spy)
+    assert seen and all(repo not in p.parents and p != repo for p in seen)
+    assert not any(repo.rglob("__pycache__")) and not seen[0].exists()   # copies are removed afterwards
+
+
+@pytest.mark.skipif(GO is None, reason="go is not installed")
+def test_go_build_vet_and_test_catch_a_broken_patch(tmp_path: Path) -> None:
+    repo = git_repo(tmp_path / "r", {
+        "go.mod": "module example.com/a\n\ngo 1.21\n",
+        "a.go": 'package a\n\nimport "crypto/md5"\n\nfunc Sum(b []byte) [16]byte { return md5.Sum(b) }\n',
+        "a_test.go": 'package a\n\nimport "testing"\n\nfunc TestSum(t *testing.T) { _ = Sum(nil) }\n',
+    })
+    # Compiles per file (Tree-sitter can't see it), but [32]byte isn't [16]byte: only a build catches this.
+    (repo / "a.go").write_text('package a\n\nimport "crypto/sha256"\n\nfunc Sum(b []byte) [16]byte { return sha256.Sum256(b) }\n')
+    report = run_sandbox(repo, ["a.go"], runner=local_runner)
+    assert report.status == "failed"
+    assert {r.check for r in report.regressions} == {"go-build", "go-vet", "go-test"}
+    assert "cannot use" in report.checks[0].output
+
+
+@pytest.mark.skipif(not sandbox.docker_available()[0], reason="needs a running Docker daemon")
+def test_real_docker_sandbox_blocks_the_network_and_catches_a_regression(tmp_path: Path) -> None:
+    repo = git_repo(tmp_path / "r", {"app.py": "import socket\nh = 1\n"})
+    net = SandboxCheck("net", "test", sandbox.PYTHON_IMAGE,
+                       ("python", "-c", "import socket; socket.create_connection(('1.1.1.1', 53), timeout=3)"))
+    code, out = sandbox.docker_runner(net, repo, 120)
+    assert code != 0, out                                          # no network inside
+    write = SandboxCheck("write", "test", sandbox.PYTHON_IMAGE, ("python", "-c", "open('/src/x', 'w')"))
+    assert sandbox.docker_runner(write, repo, 120)[0] != 0        # the code is read-only
+    (repo / "app.py").write_text("import socket\nh = (\n")
+    assert run_sandbox(repo, ["app.py"]).status == "failed"

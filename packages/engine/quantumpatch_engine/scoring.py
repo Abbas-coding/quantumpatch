@@ -124,13 +124,15 @@ def assign_migration_wave(finding: Finding) -> Literal[1, 2, 3]:
 
 
 def is_finding_verified_fixed(finding: Finding) -> bool:
-    """True when a Tier-1 finding passed both syntax_ok and rescan_clean verification."""
+    """True when a Tier-1 finding passed syntax_ok and rescan_clean verification, the sandbox didn't find a
+    regression (sandbox_ok False) and the patch wasn't reverted."""
     ver = finding.verification_json
-    if hasattr(ver, "syntax_ok") and hasattr(ver, "rescan_clean"):
-        return bool(ver.syntax_ok and ver.rescan_clean)
-    if isinstance(ver, dict):
-        return bool(ver.get("syntax_ok") and ver.get("rescan_clean"))
-    return False
+    if hasattr(ver, "model_dump"):
+        ver = ver.model_dump()
+    if not isinstance(ver, dict):
+        return False
+    return bool(ver.get("syntax_ok") and ver.get("rescan_clean") and not ver.get("reverted")
+                and ver.get("sandbox_ok") is not False)
 
 
 def rescore_findings(

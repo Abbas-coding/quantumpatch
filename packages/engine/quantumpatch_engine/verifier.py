@@ -14,6 +14,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from quantumpatch_engine.scanner import parsers
 from quantumpatch_engine.scanner.engine import detect_language, scan_text
 from quantumpatch_engine.scanner.git_ops import safe_path
 from quantumpatch_engine.schemas import Finding, VerificationResult
@@ -60,19 +61,77 @@ def _run(cmd: list[str]) -> tuple[bool, str]:
     return proc.returncode == 0, (proc.stderr or proc.stdout).strip()
 
 
-def check_syntax_sync(text: str, language: str, rel_path: str = "snippet") -> tuple[bool, str]:
-    """Return (ok, message). Python -> py_compile, JS -> node --check, JSON -> json.loads."""
+def _parse_error_lines(text: str, grammar: str) -> list[int] | None:
+    """1-based lines where Tree-sitter found a syntax error (ERROR or MISSING nodes), or None when the
+    grammar isn't installed."""
+    tree = parsers.parse(grammar, text.encode("utf-8", "replace")) if parsers.available(grammar) else None
+    if tree is None:
+        return None
+    lines: list[int] = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type == "ERROR" or node.is_missing:
+            lines.append(node.start_point[0] + 1)
+            continue  # one report per broken region
+        if node.has_error:
+            stack.extend(node.children)
+    return sorted(set(lines))
+
+
+def _no_new_errors(new: list[int], old: list[int] | None, what: str) -> tuple[bool, str]:
+    """Grammars have blind spots (macros, new syntax): a patch fails only if it adds parse errors."""
+    if not new:
+        return True, f"syntax ok ({what})"
+    if old is not None and len(new) <= len(old):
+        return True, f"syntax ok ({what}): no new parse errors ({len(old)} already in the original)"
+    return False, f"{what} parse error near line {new[0]}" + (f" (and {len(new) - 1} more)" if len(new) > 1 else "")
+
+
+def _structured_errors(text: str, language: str) -> str | None:
+    """YAML / TOML parse error, or None when it parses."""
+    try:
+        if language == "yaml":
+            import yaml
+
+            for _ in yaml.safe_load_all(text):
+                pass
+        else:
+            import tomllib
+
+            tomllib.loads(text)
+    except Exception as exc:  # noqa: BLE001 - any parser error is a syntax error here
+        return str(exc).splitlines()[0][:200]
+    return None
+
+
+def check_syntax_sync(text: str, language: str, rel_path: str = "snippet",
+                      original: str | None = None) -> tuple[bool, str]:
+    """Return (ok, message). Python -> py_compile, JS -> node --check, JSON -> json.loads, YAML / TOML ->
+    their parsers, and every language with a Tree-sitter grammar (TypeScript, Java, Kotlin, Go, C#, C/C++,
+    and JS without node) -> no parse errors. With the file's `original` text, errors it already had
+    (grammar gaps, Helm templates) don't fail the patch: only new ones do."""
     if language == "json":
         try:
             json.loads(text)
             return True, "json ok"
         except ValueError as exc:
             return False, f"JSON error: {exc}"
-    suffix = {"python": ".py", "javascript": ".js"}.get(language)
-    if suffix is None:
-        return True, f"skipped: no syntax checker for {language}"
-    if language == "javascript" and _NODE is None:
-        return True, "skipped: node not installed"
+    if language in {"yaml", "toml"}:
+        err = _structured_errors(text, language)
+        if err is None:
+            return True, f"{language} ok"
+        if original is not None and _structured_errors(original, language) is not None:
+            return True, f"skipped: the original {language} doesn't parse either (templating?)"
+        return False, f"{language.upper()} error: {err}"
+    grammar = parsers.grammar_for(language, rel_path)
+    if language not in {"python", "javascript"} or (language == "javascript" and _NODE is None):
+        new = _parse_error_lines(text, grammar) if grammar else None
+        if new is None:
+            return True, f"skipped: no syntax checker for {language}"
+        old = _parse_error_lines(original, grammar) if original is not None else None
+        return _no_new_errors(new, old, f"{grammar} grammar")
+    suffix = {"python": ".py", "javascript": ".js"}[language]
     if language == "javascript" and Path(rel_path).suffix in {".jsx", ".mjs"}:
         suffix = ".mjs" if rel_path.endswith(".mjs") else suffix
         if rel_path.endswith(".jsx"):
@@ -93,8 +152,9 @@ def check_syntax_sync(text: str, language: str, rel_path: str = "snippet") -> tu
             pass
 
 
-async def check_syntax(text: str, language: str, rel_path: str = "snippet") -> tuple[bool, str]:
-    return await asyncio.to_thread(check_syntax_sync, text, language, rel_path)
+async def check_syntax(text: str, language: str, rel_path: str = "snippet",
+                       original: str | None = None) -> tuple[bool, str]:
+    return await asyncio.to_thread(check_syntax_sync, text, language, rel_path, original)
 
 
 def rescan_sync(rel_path: str, original: str, patched: str, algorithm: str,
@@ -145,7 +205,7 @@ async def verify_patch(
         errors.append("Patch produced no changes to the file.")
         syntax_ok, rescan_ok = False, False
     else:
-        syntax_ok, syn_msg = await check_syntax(patched_text, language, rel)
+        syntax_ok, syn_msg = await check_syntax(patched_text, language, rel, original)
         msgs.append(syn_msg)
         if not syntax_ok:
             errors.append(f"Syntax check failed: {syn_msg}")
@@ -185,7 +245,7 @@ def verify_file_sync(repo_local_path: str, file_path: str, language: str, algori
     original = git_head_text(repo_local_path, file_path) or ""
     language = language or detect_language(target) or "unknown"
     errors: list[str] = []
-    syntax_ok, syn_msg = check_syntax_sync(patched, language, file_path)
+    syntax_ok, syn_msg = check_syntax_sync(patched, language, file_path, original or None)
     if not syntax_ok:
         errors.append(f"Syntax check failed: {syn_msg}")
     rescan_ok, scan_msg = rescan_sync(file_path, original, patched, algorithm, language)

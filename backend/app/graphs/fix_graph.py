@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from typing import Any
 
@@ -31,6 +32,7 @@ from quantumpatch_engine.schemas import Finding, FixTier, ScanStatus, TraceEvent
 from quantumpatch_engine.scoring import compute_readiness_score, is_finding_verified_fixed
 from quantumpatch_engine.tools import build_unified_diff, safe_resolve_path, wrap_untrusted
 from quantumpatch_engine.scanner import scan_text
+from quantumpatch_engine.sandbox import run_sandbox
 from quantumpatch_engine.verifier import git_head_text as _git_head_text, verify_file
 
 
@@ -423,6 +425,8 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
         )
         verified_findings.append(f.model_copy(update={"verification_json": ver_dict}))
 
+    verified_findings = await _sandbox_check(scan_id, repo_local_path, verified_findings, new_retry_errors,
+                                             attempt_num)
     return {
         "findings": [f.model_dump() for f in verified_findings],
         "retry_errors": new_retry_errors,
@@ -430,6 +434,55 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
         "syntax_ok": all_syntax_ok,
         "rescan_clean": all_rescan_clean,
     }
+
+
+def sandbox_mode() -> str:
+    """QP_SANDBOX: "auto" (default: run when a Docker daemon is reachable) or "off"."""
+    return "off" if os.getenv("QP_SANDBOX", "auto").strip().lower() in {"off", "0", "false", "no"} else "auto"
+
+
+async def _sandbox_check(scan_id: str, repo_local_path: str, findings: list[Finding],
+                         retry_errors: dict[str, list[str]], attempt_num: int) -> list[Finding]:
+    """Build / typecheck / test the patched tree in the network-less sandbox (engine sandbox.py) once per
+    verification round. A check the patch breaks (it passes on the original code) fails the findings whose
+    files the errors name, or all of this round's patches when none is named; they go to the retry with the
+    tool's output, then are reverted. Unavailable or inconclusive results never fail a patch."""
+    patched = [f for f in findings if f.fix_tier == FixTier.TIER_1_AUTO and not f.is_false_positive
+               and f.id not in retry_errors and isinstance(f.verification_json, dict)
+               and f.verification_json.get("syntax_ok") and f.verification_json.get("rescan_clean")]
+    if not patched or sandbox_mode() == "off":
+        return findings
+    changed = sorted({f.file_path for f in patched})
+    await emit_event(scan_id=scan_id, event_type=TraceEventType.STAGE, stage="verifier",
+                     message=f"Sandbox: build, typecheck and tests for {len(changed)} patched file(s) in a "
+                             "network-less container...")
+    report = await asyncio.to_thread(run_sandbox, repo_local_path, changed,
+                                     timeout_s=int(os.getenv("QP_SANDBOX_TIMEOUT", "300")))
+    await emit_event(scan_id=scan_id, event_type=TraceEventType.FIX_STATUS, stage="verifier", tool_name="sandbox",
+                     message=f"Sandbox {report.status}: {report.reason}",
+                     payload={"status": report.status, "reason": report.reason, "attempt": attempt_num,
+                              "checks": [{"check": c.check, "status": c.status, "exit_code": c.exit_code}
+                                         for c in report.checks]})
+    blamed: set[str] = set()
+    if report.status == "failed":
+        named = {f.id for f in patched if any(f.file_path in r.output for r in report.regressions)}
+        blamed = named or {f.id for f in patched}
+    out: list[Finding] = []
+    for f in findings:
+        if f not in patched:
+            out.append(f)
+            continue
+        ver = dict(f.verification_json)
+        ver["sandbox"] = report.status
+        ver["sandbox_reason"] = report.reason
+        if f.id in blamed:
+            errors = [f"Sandbox {r.check} fails after the patch (it passes on the original code):\n"
+                      f"{r.output[-1500:]}" for r in report.regressions]
+            ver["errors"] = [*ver.get("errors", []), *errors]
+            ver["sandbox_ok"] = False
+            retry_errors[f.id] = errors
+        out.append(f.model_copy(update={"verification_json": ver}))
+    return out
 
 
 def _finding_still_present(repo_local_path: str, finding: Finding) -> bool:
