@@ -174,8 +174,9 @@ def _weak_kdf(line: str, match: re.Match[str], language: str) -> bool:
     return iterations is not None and iterations < MIN_KDF_ITERATIONS
 
 
-CODE = {"python", "javascript", "typescript", "java", "go", "csharp", "php", "ruby"}
+CODE = {"python", "javascript", "typescript", "java", "kotlin", "go", "csharp", "php", "ruby"}
 JS = {"javascript", "typescript"}
+JVM = {"java", "kotlin"}
 CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini", "env", "dockerfile"}
 
 # The COSE patterns have no literal prefix, so they're slow on big files: skip files without these.
@@ -199,9 +200,9 @@ REGEX_RULES: list[RegexRule] = [
     # ---------------- asymmetric / signatures
     _r("asym.rsa_gen", "RSA", r"""(?:rsa\.generate_private_key|RSA\.generate\(|generateKeyPair(?:Sync)?\(\s*['"]rsa['"]|KeyPairGenerator\.getInstance\(\s*"RSA"|\brsa\.GenerateKey\b|new\s+RSACryptoServiceProvider|RSA\.importKey|PKCS1_OAEP|PKCS1_v1_5|padding\.OAEP|publicEncrypt\(|privateDecrypt\()""", CODE, 0.9,
        unless=r"COSEAlgorithm\w*\.RSASSA_PKCS1"),  # a passkey algorithm name: reported by cose.rsa
-    _r("asym.rsa_sign", "RSA-Signature", r"""(?:SHA256withRSA|SHA1withRSA|\brsa\.SignPKCS1v15\b|\brsa\.SignPSS\b|padding\.PSS\(|pkcs1_15\.new|\bcreate(?:Sign|Verify)\(|\bcrypto\.(?:sign|verify)\()""", CODE, 0.85,
+    _r("asym.rsa_sign", "RSA-Signature", r"""(?:SHA(?:1|224|256|384|512)withRSA\b|MD5withRSA\b|\brsa\.SignPKCS1v15\b|\brsa\.SignPSS\b|padding\.PSS\(|pkcs1_15\.new|\bcreate(?:Sign|Verify)\(|\bcrypto\.(?:sign|verify)\()""", CODE, 0.85,
        check=_node_sign_call),
-    _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA256withECDSA|\bSECP(?:256[KR]1|384R1|521R1)\b|prime(?:192|239|256)v1|\bP-(?:256|384|521)\b|\bbrainpoolP\d+[rt]1\b|elliptic\.P(?:256|384|521)\(\))""", CODE, 0.85),
+    _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA(?:1|224|256|384|512)withECDSA\b|\bSECP(?:256[KR]1|384R1|521R1)\b|prime(?:192|239|256)v1|\bP-(?:256|384|521)\b|\bbrainpoolP\d+[rt]1\b|elliptic\.P(?:256|384|521)\(\))""", CODE, 0.85),
     _r("asym.dsa", "DSA", r"""(?:dsa\.generate_private_key|\bDSA\.generate\(|KeyPairGenerator\.getInstance\(\s*"DSA"|generateKeyPair(?:Sync)?\(\s*['"]dsa['"]|SHA\d+withDSA)""", CODE, 0.9),
     _r("asym.ed25519", "Ed25519", r"""(?:Ed25519PrivateKey|\bed25519\.(?:GenerateKey|Sign)\b|generateKeyPair(?:Sync)?\(\s*['"]ed25519['"])""", CODE, 0.75),
     _r("asym.ecdh", "ECDH", r"""(?:\bECDH\b|createECDH\(|ec\.ECDH\(\)|X25519PrivateKey|\becdh\.P256\(\)|KeyAgreement\.getInstance\(\s*"ECDH")""", CODE, 0.85),
@@ -230,7 +231,7 @@ REGEX_RULES: list[RegexRule] = [
        requires=_COSE),
     # ---------------- PRNG / KDF
     _r("prng.math_random", "Weak-PRNG", r"""Math\.random\(\)\s*\.toString\(\s*36\s*\)|(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*[:=]\s*[^;\n]*Math\.random\(""", JS, 0.7),
-    _r("prng.java_random", "Weak-PRNG", r"""new\s+java\.util\.Random\(|new\s+Random\(\)""", {"java"}, 0.55),
+    _r("prng.java_random", "Weak-PRNG", r"""new\s+java\.util\.Random\(|new\s+Random\(\)""", JVM, 0.55),
     _r("prng.py_random", "Weak-PRNG", r"""(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*=\s*[^\n]*\brandom\.(?:random|randint|choice|choices|getrandbits)\(""", {"python"}, 0.75),
     # A fast hash (built for speed, so cheap to brute-force) applied to a password. MD5/SHA-1 already
     # have their own rules; Python is handled by the AST (py.fast_hash_password).

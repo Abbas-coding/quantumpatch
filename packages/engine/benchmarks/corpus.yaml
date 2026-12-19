@@ -47,3 +47,23 @@ repos:
     url: https://github.com/web-push-libs/web-push
     commit: 5cecd530ab2a0fc1ac45210232392c8c6877b01f
     about: Web Push library for Node (ECDH P-256 payload encryption, ES256 VAPID); held out while test-folder detection was written
+
+  - name: java-jwt
+    url: https://github.com/auth0/java-jwt
+    commit: 46c4416d03dc3411fac2db234cd90cba5e5943f5
+    about: auth0's Java JSON Web Token library (Java, JCA RSA/ECDSA signing and verification)
+
+  - name: kjwt
+    url: https://github.com/nefilim/kjwt
+    commit: 4fca24e47bcf8255416fb3132a84af9ead6bc3f2
+    about: Functional Kotlin JWT/JWS library (Kotlin, JCA RSA/ECDSA/Ed25519)
+
+  - name: webgoat
+    url: https://github.com/WebGoat/WebGoat
+    commit: c69994f6c9733eb98aa46d00a1fd6d42de1d6380
+    about: OWASP WebGoat, a deliberately vulnerable Java/Spring web app (Java, Maven)
+
+  - name: auth0-android
+    url: https://github.com/auth0/Auth0.Android
+    commit: bee9a8a8ff3ab3a1a411a6ac6bccd0bbc20b600d
+    about: Auth0 Android SDK (Kotlin/Java, Gradle); held out while the Java/Kotlin Tree-sitter analyzer was written

@@ -45,6 +45,7 @@ next detector needs a new one.
 |---|---|---:|---:|---:|---:|
 | JS/TS Tree-sitter analyzer (2026-12) | openid-client | 34 (regex only: 40) | 15% (regex only: 12%) | 100% | 83% |
 | Test folders from the project's test setup (2026-12) | web-push | 6 | 67% | 80% | 80% |
+| Java/Kotlin Tree-sitter analyzer (2026-12) | auth0-android | 19 (regex only: 8) | 79% (regex only: 88%) | 100% (regex only: 47%) | 100% |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
 doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
@@ -58,6 +59,15 @@ cut back to the folder). Its other false positives are a curve name taken for th
 `createECDH('prime256v1')` is reported as ECDSA too, which is wrong where the key agreement happens and
 right where the same call only generates a VAPID signing key. Telling them apart needs following the
 keys, so it's left. The older `aesgcm` Web Push encoding (AES-128-GCM) is a miss.
+
+What auth0-android showed: with regex only, recall was 47% (7 of 15) because the SDK stores JCA
+transformations and protocol arrays in constants (`LEGACY_PKCS1_RSA_TRANSFORMATION`,
+`RSA_TRANSFORMATION`, `ALGORITHM_RSA`, `TLS_V12_ONLY`) and uses Android `KeyProperties`. The frozen
+Java/Kotlin Tree-sitter analyzer raised recall to 100% (15 of 15) and recall@15 from 47% to 87%,
+while keeping `RSA/ECB/OAEPWithSHA-1AndMGF1Padding` out of `AES-ECB`. Its 4 false positives shown
+are `KeyProperties.BLOCK_MODE_ECB` on an RSA `KeyGenParameterSpec` (not AES-ECB), two `Cipher.getInstance`
+calls duplicating the `OAEPParameterSpec` SHA-1 config already reported above, and a `secp256r1` curve
+param duplicating the EC `KeyPairGenerator` on the preceding line.
 
 ## Labelling rules
 

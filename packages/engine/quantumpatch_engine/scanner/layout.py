@@ -11,6 +11,10 @@ so. This reads:
   `exports`, `bin`, `files`...) are in it, the main tsconfig compiles it, or it holds another package.
 * **pytest `testpaths`** (pyproject.toml, pytest.ini, setup.cfg, tox.ini).
 * **Playwright `testDir`.**
+* **Maven `pom.xml`** (`<testSourceDirectory>`, `<testResources>`, `build-helper-maven-plugin`
+  `add-test-source`), never marking `<sourceDirectory>`, `<resources>`, or `src/main`.
+* **Gradle `build.gradle` / `build.gradle.kts`** custom test source sets inside `sourceSets { ... }`
+  (`test`, `functionalTest`, `integrationTest`, `androidTest`, ...), never marking `main` or `src/main`.
 
 Scripts that are neither tests nor builds (lint, format, docs) are ignored: they list source folders too.
 """
@@ -23,6 +27,7 @@ import os
 import re
 import shlex
 import tomllib
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -77,6 +82,10 @@ def detect_test_layout(root: str | Path) -> TestLayout:
         m = re.search(r"""testDir\s*:\s*['"`]([^'"`]+)['"`]""", _read(config) or "")
         if m:
             _add_dir(root, config.parent, m.group(1), f"Playwright testDir in {_rel(root, config)}", dirs)
+    for pom in _find(root, {"pom.xml"}):
+        _from_maven(root, pom, dirs)
+    for gradle in _find(root, {"build.gradle", "build.gradle.kts"}):
+        _from_gradle(root, gradle, dirs)
     return TestLayout(dirs, files)
 
 
@@ -287,6 +296,185 @@ def _pytest_testpaths(config: Path) -> list[str]:
     if not parser.has_option(section, "testpaths"):
         return []
     return parser.get(section, "testpaths").split()
+
+
+# --------------------------------------------------------------------------- Maven & Gradle
+
+_BASEDIR_PREFIX = re.compile(r"^\$\{(?:project\.)?basedir\}/")
+_GRADLE_STR = re.compile(r"""['"]([^'"]+)['"]""")
+
+
+def _strip_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _jvm_path(raw: str) -> str | None:
+    p = _BASEDIR_PREFIX.sub("", raw.strip())
+    if not p or "$" in p:
+        return None
+    p = _norm(p)
+    if not p or p.split("/", 1)[0] == "..":
+        return None
+    return p
+
+
+def _protected(path: str, shipped: set[str]) -> bool:
+    if path == "src/main" or path.startswith("src/main/"):
+        return True
+    for s in shipped:
+        if path == s or path.startswith(s + "/") or s.startswith(path + "/"):
+            return True
+    return False
+
+
+def _from_maven(root: Path, pom: Path, dirs: dict) -> None:
+    text = _read(pom)
+    if not text:
+        return
+    try:
+        tree = ET.fromstring(text)
+    except ET.ParseError:
+        return
+    base = pom.parent
+    rel_pom = _rel(root, pom)
+    shipped: set[str] = set()
+    test_dirs: list[tuple[str, str]] = []
+
+    build = next((c for c in tree if _strip_tag(c.tag) == "build"), None)
+    if build is None:
+        return
+    for child in build:
+        tag = _strip_tag(child.tag)
+        if tag == "sourceDirectory" and child.text:
+            p = _jvm_path(child.text)
+            if p:
+                shipped.add(p)
+        elif tag == "resources":
+            for res in child:
+                if _strip_tag(res.tag) == "resource":
+                    d = next((c for c in res if _strip_tag(c.tag) == "directory" and c.text), None)
+                    p = _jvm_path(d.text) if d is not None and d.text else None
+                    if p:
+                        shipped.add(p)
+        elif tag == "testSourceDirectory" and child.text:
+            p = _jvm_path(child.text)
+            if p:
+                test_dirs.append((p, f"Maven testSourceDirectory in {rel_pom}"))
+        elif tag == "testResources":
+            for res in child:
+                if _strip_tag(res.tag) == "testResource":
+                    d = next((c for c in res if _strip_tag(c.tag) == "directory" and c.text), None)
+                    p = _jvm_path(d.text) if d is not None and d.text else None
+                    if p:
+                        test_dirs.append((p, f"Maven testResources in {rel_pom}"))
+        elif tag == "plugins":
+            for plugin in child:
+                if _strip_tag(plugin.tag) != "plugin":
+                    continue
+                aid = next((c for c in plugin if _strip_tag(c.tag) == "artifactId" and c.text), None)
+                if aid is None or "build-helper-maven-plugin" not in (aid.text or ""):
+                    continue
+                execs = next((c for c in plugin if _strip_tag(c.tag) == "executions"), None)
+                if execs is None:
+                    continue
+                for ex in execs:
+                    goals = next((c for c in ex if _strip_tag(c.tag) == "goals"), None)
+                    has_goal = goals is not None and any((g.text or "").strip() == "add-test-source" for g in goals)
+                    if not has_goal:
+                        continue
+                    cfg = next((c for c in ex if _strip_tag(c.tag) == "configuration"), None)
+                    sources = next((c for c in cfg if _strip_tag(c.tag) == "sources"), None) if cfg is not None else None
+                    if sources is None:
+                        continue
+                    for src in sources:
+                        if _strip_tag(src.tag) == "source" and src.text:
+                            p = _jvm_path(src.text)
+                            if p:
+                                test_dirs.append((p, f"Maven build-helper add-test-source in {rel_pom}"))
+
+    for p, why in test_dirs:
+        if not _protected(p, shipped):
+            _add_dir(root, base, p, why, dirs)
+
+
+def _brace_block(text: str, start_brace: int) -> tuple[str, int]:
+    """Return (content inside braces, index just past closing brace)."""
+    depth = 0
+    i = start_brace
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in {"'", '"'}:
+            q = ch
+            i += 1
+            while i < n and text[i] != q:
+                i += 2 if text[i] == "\\" else 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl
+            continue
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start_brace + 1:i], i + 1
+        i += 1
+    return text[start_brace + 1:], n
+
+
+def _gradle_src_dirs(block: str) -> list[str]:
+    out: list[str] = []
+    for m in re.finditer(r"""\b(?:srcDirs?|setSrcDirs)\s*(?:=|\+=|\(|\s)\s*([^\n;]+)""", block):
+        rhs = m.group(1)
+        for s in _GRADLE_STR.findall(rhs):
+            p = _jvm_path(s)
+            if p:
+                out.append(p)
+    return out
+
+
+def _from_gradle(root: Path, gradle: Path, dirs: dict) -> None:
+    text = _read(gradle)
+    if not text or "sourceSets" not in text:
+        return
+    base = gradle.parent
+    rel_gradle = _rel(root, gradle)
+    shipped: set[str] = set()
+    test_dirs: list[tuple[str, str]] = []
+
+    for m in re.finditer(r"\bsourceSets\s*\{", text):
+        body, _ = _brace_block(text, m.end() - 1)
+        # Named source-set blocks inside sourceSets { ... }
+        # Matches Groovy (`functionalTest { ... }`) and Kotlin DSL (`named("functionalTest") { ... }`,
+        # `create("integrationTest") { ... }`, `maybeCreate("...") { ... }`, `register("...") { ... }`,
+        # `getByName("...") { ... }`).
+        pos = 0
+        while pos < len(body):
+            bm = re.search(
+                r"""(?:(?:\b(?:named|create|maybeCreate|register|getByName)\s*(?:<[^>]+>)?\s*\(\s*['"]([^'"]+)['"]\s*\))|\b([A-Za-z_][A-Za-z0-9_]*))\s*\{""",
+                body[pos:],
+            )
+            if not bm:
+                break
+            name = bm.group(1) or bm.group(2)
+            brace_idx = pos + bm.end() - 1
+            sub, end_idx = _brace_block(body, brace_idx)
+            pos = end_idx
+            found_dirs = _gradle_src_dirs(sub)
+            if name == "main":
+                shipped.update(found_dirs)
+            elif "test" in name.lower():
+                for p in found_dirs:
+                    test_dirs.append((p, f"Gradle sourceSet {name} in {rel_gradle}"))
+
+    for p, why in test_dirs:
+        if not _protected(p, shipped):
+            _add_dir(root, base, p, why, dirs)
 
 
 # --------------------------------------------------------------------------- helpers

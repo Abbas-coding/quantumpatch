@@ -36,6 +36,7 @@ SYNTAX: dict[str, _Syntax] = {
     "typescript": _Syntax(line=("//",), block=(("/*", "*/"),), quotes="'\"`", multiline_quotes="`",
                           regex_literals=True),
     "java": _C_LIKE,
+    "kotlin": _C_LIKE,
     "csharp": _C_LIKE,
     "go": _Syntax(line=("//",), block=(("/*", "*/"),), quotes="'\"`", multiline_quotes="`"),
     "php": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes="'\""),

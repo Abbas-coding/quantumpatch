@@ -70,14 +70,19 @@ def test_scan_text_reports_known_detectors_and_comment_flags() -> None:
 
 def test_detect_language() -> None:
     assert engine.detect_language(Path("src/app.ts")) == "typescript"
+    assert engine.detect_language(Path("src/App.java")) == "java"
+    assert engine.detect_language(Path("src/App.kt")) == "kotlin"
     assert engine.detect_language(Path("Dockerfile")) == "dockerfile"
     assert engine.detect_language(Path("README.md")) is None
 
 
 def test_importing_the_engine_stays_light() -> None:
     """Hooks and the CLI import the engine on every run: it must not pull in the LLM stack, and
-    Tree-sitter only once a JS/TS file could have something to find."""
-    code = ("import sys, quantumpatch_engine as q; q.scan_text('a.ts', 'export const add = (a, b) => a + b;\\n'); "
+    Tree-sitter only once a JS/TS or Java/Kotlin file could have something to find."""
+    code = ("import sys, quantumpatch_engine as q; "
+            "q.scan_text('a.ts', 'export const add = (a, b) => a + b;\\n'); "
+            "q.scan_text('A.java', 'class A { int add(int a, int b) { return a + b; } }\\n'); "
+            "q.scan_text('A.kt', 'fun add(a: Int, b: Int) = a + b\\n'); "
             "print(sorted(m for m in sys.modules if m.split('.')[0] in "
             "{'litellm', 'openai', 'langchain', 'langgraph', 'tree_sitter'} or m.startswith('quantumpatch_engine.llm')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()

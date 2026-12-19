@@ -66,6 +66,7 @@ def _rule(rule_id: str, algorithms: set[str], languages: set[str], pattern: str,
 
 HASHES = {"MD5", "SHA-1"}
 JS = {"javascript", "typescript"}
+JVM = {"java", "kotlin"}
 
 
 def _ssl_protocols(m: re.Match[str]) -> str:
@@ -81,9 +82,9 @@ RULES: list[_Rule] = [
     _rule("js.createHash", HASHES, JS, r"""\bcreateHash\(\s*(['"`])(?:md5|sha-?1)\1\s*\)""",
           lambda m: f"createHash({m.group(1)}sha256{m.group(1)})", "createHash -> sha256", flags=re.IGNORECASE),
     _rule("js.cryptojs", HASHES, JS, r"\bCryptoJS\.(?:MD5|SHA1)\b", "CryptoJS.SHA256", "CryptoJS -> SHA256"),
-    _rule("java.messagedigest", HASHES, {"java"}, r"""\bMessageDigest\.getInstance\(\s*"(?:MD5|SHA-?1)"\s*\)""",
+    _rule("java.messagedigest", HASHES, JVM, r"""\bMessageDigest\.getInstance\(\s*"(?:MD5|SHA-?1)"\s*\)""",
           'MessageDigest.getInstance("SHA-256")', "MessageDigest -> SHA-256", flags=re.IGNORECASE),
-    _rule("java.digestutils", HASHES, {"java"}, r"\bDigestUtils\.(?:md5|sha1|sha)(Hex)?\(",
+    _rule("java.digestutils", HASHES, JVM, r"\bDigestUtils\.(?:md5|sha1|sha)(Hex)?\(",
           lambda m: f"DigestUtils.sha256{m.group(1) or ''}(", "DigestUtils -> sha256"),
     _rule("cs.create", HASHES, {"csharp"}, r"\b(?:MD5|SHA1)\.Create\(\)", "SHA256.Create()", "-> SHA256.Create()"),
     _rule("php.hash", HASHES, {"php"}, r"\b(?:md5|sha1)(_file)?\(",
@@ -99,7 +100,7 @@ RULES: list[_Rule] = [
           lambda m: f"minVersion{m.group(1)}{m.group(2)}TLSv1.2{m.group(2)}", "secureProtocol -> minVersion TLSv1.2"),
     _rule("go.tls_version", {"TLS-Legacy"}, {"go"}, r"\btls\.VersionTLS1[01]\b", "tls.VersionTLS12",
           "tls.VersionTLS10/11 -> VersionTLS12"),
-    _rule("java.tls_string", {"TLS-Legacy"}, {"java"}, r'"TLSv1(?:\.1)?"', '"TLSv1.2"', '"TLSv1" -> "TLSv1.2"'),
+    _rule("java.tls_string", {"TLS-Legacy"}, JVM, r'"TLSv1(?:\.1)?"', '"TLSv1.2"', '"TLSv1" -> "TLSv1.2"'),
     _rule("py.tls_version", {"TLS-Legacy"}, {"python"}, r"\bssl\.TLSVersion\.(?:SSLv3|TLSv1|TLSv1_1)\b",
           "ssl.TLSVersion.TLSv1_2", "TLSVersion -> TLSv1_2"),
     # ---- TLS 1.2 as the ceiling: allow 1.3
@@ -134,7 +135,7 @@ _FUNC_DEF = re.compile(
     r"|^(?!\s*(?:return|new|throw|else)\b)\s*[\w<>\[\],\s]+\s+(\w+)\s*\([^;]*\)\s*(?:throws [\w., ]+)?\{\s*$"  # Java/C#
 )
 _CALLER_LANGS = {"python": {"python"}, "javascript": {"javascript", "typescript"},
-                 "typescript": {"javascript", "typescript"}, "java": {"java"}, "csharp": {"csharp"},
+                 "typescript": {"javascript", "typescript"}, "java": JVM, "kotlin": JVM, "csharp": {"csharp"},
                  "php": {"php"}, "ruby": {"ruby"}}
 
 

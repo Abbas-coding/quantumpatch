@@ -152,7 +152,7 @@ def _deterministic_preview_patch(repo_local_path: str, finding: Finding) -> str:
             indent = re.match(r"^(\s*)", target_line).group(1) if target_line else ""
             is_js = lang in ("javascript", "typescript")
             is_go = lang == "go"
-            is_java = lang == "java"
+            is_java = lang in ("java", "kotlin")
 
             if "JWT" in alg or "RS256" in alg or "ES256" in alg:
                 if is_js:
