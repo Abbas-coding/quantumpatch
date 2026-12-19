@@ -88,6 +88,13 @@ def test_common_bundle_completeness(agent: str) -> None:
         assert len(body) >= 100
         assert any(tool in body for tool in MCP_TOOL_NAMES)
 
+    # Tier 2c and sandbox guidance must be surfaced in every agent's pqc-audit and pqc-fix skills
+    audit_body = (skills_dir / "pqc-audit" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Tier 2c" in audit_body and "data_impact" in audit_body
+    fix_body = (skills_dir / "pqc-fix" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Tier 2c" in fix_body and "migration_plan" in fix_body
+    assert "--sandbox" in fix_body and "sandbox=true" in fix_body
+
 
 # ---------------------------------------------------------------------------
 # Claude Code tailored assertions

@@ -156,9 +156,83 @@ async def test_mcp_hides_likely_noise_uses_test_layout_and_codemod_fix(tmp_path:
     assert sf_noisy["findings_count"] == 1
     assert sf_noisy["findings"][0]["in_test_file"] is True
 
-    # 3. suggest_and_verify_fix uses codemod_fix and declines password-hashing MD5 instead of swapping to SHA-256
+    # 3. suggest_and_verify_fix uses codemod_fix and declines password-hashing MD5 as Tier 2c with a migration plan
     declined = await suggest_and_verify_fix(str(tmp_path), "passwords.py", "MD5", apply=True)
     assert declined["applied"] is False
     assert declined["codemod_applied"] is False
+    assert declined["tier2c"] is True
+    assert declined["fix_tier"] == "tier_2_review"
+    assert declined["auto_apply_blocked"] is True
+    assert declined["data_impact"] == "stored"
+    assert declined["data_impact_reason"]
+    assert declined["migration_plan"]
     assert declined["decline_reason"]
     assert "hashlib.md5" in (tmp_path / "passwords.py").read_text(encoding="utf-8")
+
+    # Even with explicit patched_content + apply=True, Tier 2c stored-data swaps are blocked
+    forced = await suggest_and_verify_fix(
+        str(tmp_path),
+        "passwords.py",
+        "MD5",
+        patched_content="import hashlib\ndef hash_password(password: str) -> str:\n    return hashlib.sha256(password.encode()).hexdigest()\n",
+        apply=True,
+        line_start=3,
+    )
+    assert forced["applied"] is False
+    assert forced["tier2c"] is True
+    assert forced["auto_apply_blocked"] is True
+    assert forced["migration_plan"]
+    assert "hashlib.md5" in (tmp_path / "passwords.py").read_text(encoding="utf-8")
+
+    # 4. Scan tools surface Tier 2c fields (data_impact, data_impact_reason, data_impact_plan, tier2c_count)
+    assert ws_default["tier2c_count"] >= 1
+    pw_finding = next(f for f in ws_default["findings"] if f["file_path"] == "passwords.py")
+    assert pw_finding["data_impact"] == "stored"
+    assert pw_finding["data_impact_reason"]
+    assert pw_finding["data_impact_plan"]
+
+    sf_pw = await scan_file(str(tmp_path), "passwords.py")
+    assert sf_pw["tier2c_count"] == 1
+    assert sf_pw["findings"][0]["data_impact"] == "stored"
+    assert sf_pw["findings"][0]["data_impact_plan"]
+
+
+async def test_mcp_fix_sandbox_passed_skipped_and_reverted(tmp_path: Path, monkeypatch) -> None:
+    from quantumpatch_engine import SandboxReport
+
+    target = tmp_path / "digest.py"
+    original = "import hashlib\n\ndef checksum(data: bytes) -> str:\n    return hashlib.md5(data).hexdigest()\n"
+    target.write_text(original, encoding="utf-8")
+
+    # 1. Docker unavailable -> sandbox status is skipped cleanly
+    monkeypatch.setattr("quantumpatch_mcp.server.docker_available", lambda: (False, "docker is not installed"))
+    res_skip = await suggest_and_verify_fix(str(tmp_path), "digest.py", "MD5", apply=True, sandbox=True)
+    assert res_skip["applied"] is True
+    assert res_skip["reverted_by_sandbox"] is False
+    assert res_skip["sandbox"]["status"] == "skipped"
+    assert "not installed" in res_skip["sandbox"]["reason"]
+
+    # 2. Sandbox passes -> fix stays applied and sandbox report is returned
+    target.write_text(original, encoding="utf-8")
+    monkeypatch.setattr("quantumpatch_mcp.server.docker_available", lambda: (True, "docker 27.0"))
+    monkeypatch.setattr(
+        "quantumpatch_mcp.server.run_sandbox",
+        lambda root, changed: SandboxReport(status="passed", reason="1 check passed", checks=[]),
+    )
+    res_pass = await suggest_and_verify_fix(str(tmp_path), "digest.py", "MD5", apply=True, sandbox=True)
+    assert res_pass["applied"] is True
+    assert res_pass["reverted_by_sandbox"] is False
+    assert res_pass["sandbox"]["status"] == "passed"
+    assert "hashlib.sha256" in target.read_text(encoding="utf-8")
+
+    # 3. Sandbox fails -> fix is reverted on disk back to original bytes
+    target.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(
+        "quantumpatch_mcp.server.run_sandbox",
+        lambda root, changed: SandboxReport(status="failed", reason="pytest regression in digest.py", checks=[]),
+    )
+    res_fail = await suggest_and_verify_fix(str(tmp_path), "digest.py", "MD5", apply=True, sandbox=True)
+    assert res_fail["applied"] is False
+    assert res_fail["reverted_by_sandbox"] is True
+    assert res_fail["sandbox"]["status"] == "failed"
+    assert target.read_text(encoding="utf-8") == original

@@ -24,11 +24,12 @@ Audit the current repository (or a specific git diff) for classical weak cryptog
 2. **Audit crypto dependencies**:
    - Call `mcp__quantumpatch__audit_crypto_dependencies(workspace_path=<repo_root>)` to check manifests and lockfiles for PQC readiness.
 3. **Group findings by migration wave**:
-   - **Wave 1 (`TIER_1_AUTO`):** Safe drop-in classical upgrades (MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).
-   - **Wave 2 (`TIER_2_REVIEW`):** Quantum-vulnerable asymmetric crypto (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`) exposed to Harvest-Now-Decrypt-Later risk, targeting NIST FIPS 203/204/205.
+   - **Wave 1 (`TIER_1_AUTO`):** Safe drop-in classical upgrades (`data_impact` is `none`/empty: MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).
+   - **Wave 2 — Tier 2c (`data_impact: stored | external`):** Findings where a drop-in swap would break existing stored data (e.g. MD5 password hashes) or external wire formats. Show `data_impact`, `data_impact_reason`, and `data_impact_plan`.
+   - **Wave 2 — Asymmetric (`TIER_2_REVIEW`):** Quantum-vulnerable asymmetric crypto (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`) exposed to Harvest-Now-Decrypt-Later risk, targeting NIST FIPS 203/204/205.
    - **Wave 3 (Dependencies & boundaries):** Cryptographic libraries and cross-service protocols/certificates.
 4. **Present the report**:
-   - Lead with readiness score, compliance profile, policy gate status, files scanned, and Tier-1 vs Tier-2 confirmed counts (plus suppressed count).
+   - Lead with readiness score, compliance profile, policy gate status, files scanned, and Tier-1 vs Tier-2 vs Tier-2c (`tier2c_count`) confirmed counts (plus suppressed count).
    - List each wave with `file:line`, algorithm, severity/urgency, and recommended target.
    - Point to next actions: `/quantumpatch:pqc-fix` to apply verified Tier-1 upgrades and plan Tier-2 migrations, `/quantumpatch:cbom` to export a CycloneDX 1.6 CBOM, or `probe_tls_endpoint` for live endpoints.
 

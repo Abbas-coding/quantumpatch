@@ -16,9 +16,10 @@ Remediate weak cryptography safely by verifying every change through `quantumpat
    - If the user named a file, call `scan_file(workspace_path=<repo_root>, file_path=<file>)`.
    - Otherwise, call `scan_workspace(workspace_path=<repo_root>)` and filter to confirmed findings. For multi-file remediations, track progress with a clear step list.
 2. **Verify and apply Tier-1 upgrades (`TIER_1_AUTO`)**:
-   - Preview first with `suggest_and_verify_fix(workspace_path=<repo_root>, file_path=<file>, algorithm=<algo>, apply=false)`.
-   - Confirm `syntax_ok` is `true` and `rescan_clean` is `true`. If needed, draft an idiomatic `patched_content` and re-verify with `apply=false`.
-   - Apply verified patches (`apply=true`), re-run `scan_file`, and run relevant project tests when available.
+   - Preview first with `suggest_and_verify_fix(workspace_path=<repo_root>, file_path=<file>, algorithm=<algo>, line_start=<line>, fingerprint=<fp>, apply=false)`.
+   - **If declined for Tier 2c (`tier2c: true` or `data_impact` in `{"stored", "external"}`)**: **do NOT retry or force a drop-in swap.** Explain `data_impact_reason` / `decline_reason` and present `migration_plan` to the user.
+   - Confirm `syntax_ok` is `true` and `rescan_clean` is `true`. If needed (and NOT Tier 2c), draft an idiomatic `patched_content` and re-verify with `apply=false`.
+   - Apply verified patches with `apply=true` and `sandbox=true` (or run `quantumpatch fix --sandbox` when Docker is available) so the patched tree is built and tested in a network-less Docker container and reverted on regression. Report the `sandbox` status and re-run `scan_file`.
 3. **Plan Tier-2 asymmetric migrations (`TIER_2_REVIEW`)**:
    - **Never auto-apply Tier-2 changes** (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`); the MCP server blocks `apply=true`.
    - Use the `quantumpatch://target-matrix` resource for NIST FIPS 203 (`ML-KEM-768`), FIPS 204 (`ML-DSA-65`), and FIPS 205 (`SLH-DSA`).
