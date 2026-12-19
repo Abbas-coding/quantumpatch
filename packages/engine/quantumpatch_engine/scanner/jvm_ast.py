@@ -429,6 +429,11 @@ def analyze(text: str, path: str, language: str) -> JvmAnalysis | None:
     return _Analyzer(text, source, tree, language).run()
 
 
+_BINDERS = {"method_declaration", "constructor_declaration", "function_declaration", "secondary_constructor",
+            "lambda_expression", "lambda_literal", "annotated_lambda", "enhanced_for_statement", "for_statement",
+            "catch_clause", "class_declaration", "record_declaration", "primary_constructor", "anonymous_function"}
+
+
 class _Analyzer:
     def __init__(self, text: str, source: bytes, tree: Any, language: str):
         self.source = source
@@ -451,6 +456,7 @@ class _Analyzer:
         self.var_init_alg: dict[tuple[int, str], tuple[str, str]] = {}  # (scope, var) -> ("keygen"|"digest", alg)
         self.scoped_decls: list[tuple[int, str, Any]] = []     # (scope, var, val_node) for init tracking
         self.scoped_declared: Counter[tuple[int, str]] = Counter()
+        self.params: set[tuple[int, str]] = set()  # (method scope, name): parameters hide same-named values
         self.current_type_stack: list[str] = []
         self._resolving: set[str] = set()
 
@@ -675,6 +681,11 @@ class _Analyzer:
                 return True
             if name == "false":
                 return False
+            if any((b, name) in self.params for b in self._binders(node)):
+                return _UNKNOWN  # a parameter (method, lambda, loop, catch): its value comes from elsewhere
+            scope = self._scope_id(node)
+            if scope and not self.scoped_declared[(scope, name)] and not self.scoped_declared[(0, name)]:
+                return _UNKNOWN  # only declared inside some other method
             return self._resolve_decl_value(name, depth + 1)
         if t in {"field_access", "navigation_expression"}:
             parts = self.dotted_parts(node)
@@ -785,6 +796,13 @@ class _Analyzer:
                 self.current_type_stack.pop()
             return
 
+        if t in {"formal_parameter", "spread_parameter", "catch_formal_parameter", "parameter", "class_parameter",
+                 "lambda_parameters", "inferred_parameters", "enhanced_for_statement", "for_statement"}:
+            self._on_parameter(node)
+        elif t == "lambda_expression":  # Java `alg -> ...`: a bare identifier parameter
+            prm = node.child_by_field_name("parameters")
+            if prm is not None and prm.type == "identifier":
+                self.params.add((node.start_byte, self.text(prm)))
         if t == "enum_constant":
             self._on_enum_constant(node)
         elif t == "enum_entry":
@@ -918,10 +936,44 @@ class _Analyzer:
         if val_node is not None:
             self.decls[name] = val_node
             self.scoped_decls.append((scope, name, val_node))
-            if parent is not None and parent.type == "field_declaration" and self.current_type_stack:
+            if parent is not None and parent.type in {"field_declaration", "constant_declaration"} and self.current_type_stack:
                 scoped = f"{self.current_type_stack[-1]}.{name}"
                 self.declared[scoped] += 1
                 self.decls[scoped] = val_node
+
+    def _binders(self, node: Any) -> list[int]:
+        """Start bytes of the constructs around `node` that bind names: methods, lambdas, loops, catch, classes."""
+        out, cur = [], node
+        while cur is not None:
+            if cur.type in _BINDERS:
+                out.append(cur.start_byte)
+            cur = cur.parent
+        return out
+
+    def _on_parameter(self, node: Any) -> None:
+        """Method, constructor, lambda, catch and loop variables: names whose value isn't known here.
+        Keyed by the construct that binds them, so a lambda's `alg` doesn't hide another function's."""
+        binders = self._binders(node)
+        scope = binders[0] if binders else 0
+        if node.type == "for_statement" and not self.is_kotlin:
+            return  # Java's classic for: its init is a local_variable_declaration, handled as a declarator
+        names: list[str] = []
+        named = node.child_by_field_name("name")
+        if named is not None:
+            names.append(self.text(named))
+        elif node.type in {"lambda_parameters", "inferred_parameters"}:
+            names += [self.text(c) for c in node.named_children if c.type == "identifier"]
+            names += [self.text(i) for c in node.named_children if c.type == "variable_declaration"
+                      for i in c.named_children if i.type in {"identifier", "simple_identifier"}]
+        elif node.type == "for_statement":  # Kotlin: for (x in xs)
+            names += [self.text(i) for c in node.named_children if c.type == "variable_declaration"
+                      for i in c.named_children if i.type in {"identifier", "simple_identifier"}]
+        else:
+            ident = next((c for c in node.named_children if c.type in {"identifier", "simple_identifier"}), None)
+            if ident is not None:
+                names.append(self.text(ident))
+        for name in names:
+            self.params.add((scope, name))
 
     def _on_kotlin_property(self, node: Any) -> None:
         var_decl = next((c for c in node.named_children if c.type == "variable_declaration"), None)

@@ -503,9 +503,26 @@ _DOTNET_TEST_REFS = {
 }
 
 
+def _test_named(name: str) -> bool:
+    """A name with a whole word test/tests/testing/unittest(s)/spec(s): Acme.Tests, crypto_test, test-md5,
+    CryptoTests (CamelCase). Not attestation, latest or contest."""
+    words = re.split(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])", name)
+    return any(w.lower() in _TEST_NAME_WORDS for w in words)
+
+
+_TEST_NAME_WORDS = {"test", "tests", "testing", "unittest", "unittests", "spec", "specs", "gtest", "integrationtests",
+                    "check", "checks"}
+
+
 def _from_csproj(root: Path, csproj: Path, dirs: dict) -> None:
-    if csproj.parent == root:
-        return  # never mark the entire repo root as tests
+    """A test project: IsTestProject true, or a test SDK / framework reference. An explicit IsTestProject
+    false or IsPackable true (a shipped test-helper library) wins, and a folder holding other projects
+    (or named like src/) is never marked."""
+    rel_dir = _norm(csproj.parent.relative_to(root).as_posix())
+    if not rel_dir or PurePosixPath(rel_dir).name.lower() in _CMAKE_SHIPPED_NAMES:
+        return
+    if any(p != csproj for p in csproj.parent.rglob("*.csproj")):
+        return
     text = _read(csproj)
     if not text:
         return
@@ -513,30 +530,27 @@ def _from_csproj(root: Path, csproj: Path, dirs: dict) -> None:
         tree = ET.fromstring(text)
     except ET.ParseError:
         return
-    is_test = False
+    props = {_strip_tag(e.tag): (e.text or "").strip().lower() for e in tree.iter()}
+    if props.get("IsTestProject") == "false" or props.get("IsPackable") == "true":
+        return
+    where = _rel(root, csproj)
     reason = ""
+    if props.get("IsTestProject") == "true":
+        reason = f".csproj IsTestProject in {where}"
     for elem in tree.iter():
-        tag = _strip_tag(elem.tag)
-        if tag == "IsTestProject" and (elem.text or "").strip().lower() == "true":
-            is_test = True
-            reason = f".csproj IsTestProject in {_rel(root, csproj)}"
+        if reason:
             break
+        tag = _strip_tag(elem.tag)
         if tag == "PackageReference":
-            inc = (elem.attrib.get("Include") or "").strip().lower()
-            if inc in _DOTNET_TEST_PKGS:
-                is_test = True
-                reason = f".csproj PackageReference {elem.attrib.get('Include')} in {_rel(root, csproj)}"
-                break
-        if tag == "Reference":
+            inc = (elem.attrib.get("Include") or "").strip()
+            if inc.lower() in _DOTNET_TEST_PKGS:
+                reason = f".csproj PackageReference {inc} in {where}"
+        elif tag == "Reference":
             inc = (elem.attrib.get("Include") or "").split(",", 1)[0].strip().lower()
             if inc in _DOTNET_TEST_REFS:
-                is_test = True
-                reason = f".csproj Reference {inc} in {_rel(root, csproj)}"
-                break
-    if is_test:
-        rel_dir = _norm(csproj.parent.relative_to(root).as_posix())
-        if rel_dir:
-            dirs.setdefault(rel_dir, reason)
+                reason = f".csproj Reference {inc} in {where}"
+    if reason:
+        dirs.setdefault(rel_dir, reason)
 
 
 # --------------------------------------------------------------------------- CMake / CTest
@@ -545,6 +559,19 @@ _CMAKE_SHIPPED_NAMES = {"src", "include", "lib", "libs", "source", "sources", "c
 _CMAKE_CMD = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)", re.DOTALL)
 _CMAKE_TEST_CALL = re.compile(r"\b(?:add_test|gtest_discover_tests|catch_discover_tests)\s*\(", re.IGNORECASE)
 _CMAKE_LIB_CALL = re.compile(r"\badd_library\s*\(", re.IGNORECASE)
+
+
+_CMAKE_INSTALL_WORDS = {"EXPORT", "RUNTIME", "LIBRARY", "ARCHIVE", "DESTINATION", "COMPONENT", "INCLUDES",
+                        "PUBLIC_HEADER", "FRAMEWORK", "BUNDLE", "OPTIONAL", "NAMELINK_SKIP"}
+
+
+def _cmake_test_condition(toks: list[str]) -> bool:
+    """if(BUILD_TESTING) / if(FOO_BUILD_TESTS) / if(ENABLE_UNITTESTS): a whole _-separated word, not a
+    substring (ENABLE_ATTESTATION, USE_LATEST_OPENSSL). if(NOT ...) isn't a test block."""
+    if any(t.upper() == "NOT" for t in toks):
+        return False
+    return any(part in {"TEST", "TESTS", "TESTING", "UNITTEST", "UNITTESTS"}
+               for t in toks for part in re.split(r"[^A-Za-z0-9]+", t.upper()))
 
 
 def _strip_cmake_comments(text: str) -> str:
@@ -568,21 +595,25 @@ def _from_cmake(root: Path, cmakelists: Path, dirs: dict, files: dict) -> None:
     executables: dict[str, list[str]] = {}
     lib_sources: set[str] = set()
     test_targets: set[str] = set()
+    installed: set[str] = set()
+    discovered_root: set[str] = set()
+    if_flags: dict[str, tuple[bool, ...]] = {}  # executable -> the test-gate state where it was defined
 
     for m in _CMAKE_CMD.finditer(clean):
         cmd = m.group(1).lower()
         toks = _cmake_tokens(m.group(2))
         if cmd == "if":
-            cond = " ".join(toks).lower()
-            is_test_if = bool(re.search(r"test|check", cond)) and not re.search(r"\bnot\b", cond)
-            if_stack.append(is_test_if)
+            if_stack.append(_cmake_test_condition(toks))
         elif cmd == "elseif" and if_stack:
-            cond = " ".join(toks).lower()
-            if_stack[-1] = bool(re.search(r"test|check", cond)) and not re.search(r"\bnot\b", cond)
+            if_stack[-1] = _cmake_test_condition(toks)
         elif cmd == "else" and if_stack:
             if_stack[-1] = False
         elif cmd == "endif" and if_stack:
             if_stack.pop()
+        elif cmd == "install":
+            upper = [t.upper() for t in toks]
+            if "TARGETS" in upper:
+                installed.update(t for t in toks[upper.index("TARGETS") + 1:] if t.upper() not in _CMAKE_INSTALL_WORDS)
         elif cmd == "add_library" and len(toks) >= 2:
             for t in toks[1:]:
                 if not t.startswith("$") and t.upper() not in {"STATIC", "SHARED", "MODULE", "OBJECT", "INTERFACE", "ALIAS", "IMPORTED", "EXCLUDE_FROM_ALL"}:
@@ -591,6 +622,7 @@ def _from_cmake(root: Path, cmakelists: Path, dirs: dict, files: dict) -> None:
             tgt = toks[0]
             srcs = [t for t in toks[1:] if not t.startswith("$") and t.upper() not in {"WIN32", "MACOSX_BUNDLE", "EXCLUDE_FROM_ALL"}]
             executables[tgt] = srcs
+            if_flags[tgt] = tuple(if_stack)
         elif cmd == "add_test" and toks:
             if "COMMAND" in [t.upper() for t in toks]:
                 ci = next(i for i, t in enumerate(toks) if t.upper() == "COMMAND")
@@ -601,6 +633,7 @@ def _from_cmake(root: Path, cmakelists: Path, dirs: dict, files: dict) -> None:
                 test_targets.add(toks[1])
         elif cmd in {"gtest_discover_tests", "catch_discover_tests"} and toks:
             test_targets.add(toks[0])
+            discovered_root.add(toks[0])
         elif cmd == "add_subdirectory" and toks:
             sub = _norm(toks[0])
             if not sub or sub.startswith("$") or PurePosixPath(sub).parts[0].lower() in _CMAKE_SHIPPED_NAMES:
@@ -611,12 +644,25 @@ def _from_cmake(root: Path, cmakelists: Path, dirs: dict, files: dict) -> None:
             in_test_if = any(if_stack)
             sub_cmake = _read(sub_dir / "CMakeLists.txt") or ""
             sub_clean = _strip_cmake_comments(sub_cmake)
-            defines_tests = bool(_CMAKE_TEST_CALL.search(sub_clean)) and not bool(_CMAKE_LIB_CALL.search(sub_clean))
+            defines_tests = bool(_CMAKE_TEST_CALL.search(sub_clean))
+            # Only a folder of test programs: it builds no library and installs nothing (unless it's named
+            # like tests/), and outside an if(BUILD_TESTING) block every program in it is a test program:
+            # named like one, or registered with gtest/catch discovery. programs/ with a smoke test ships.
+            folder_named = _test_named(PurePosixPath(sub).name)
+            ships = _CMAKE_LIB_CALL.search(sub_clean) or re.search(r"\binstall\s*\(", sub_clean, re.IGNORECASE)
+            if ships and not folder_named:
+                continue
+            discovered = set(re.findall(r"\b(?:gtest|catch)_discover_tests\s*\(\s*([^\s)]+)", sub_clean, re.IGNORECASE))
+            programs = re.findall(r"\badd_executable\s*\(\s*([^\s)]+)", sub_clean, re.IGNORECASE)
+            if not in_test_if and not folder_named and any(not _test_named(t) and t not in discovered for t in programs):
+                continue
             if in_test_if or defines_tests:
                 reason = f"CMake test subdirectory in {rel_cmake}"
                 _add_dir(root, base, sub, reason, dirs)
 
     for tgt in test_targets:
+        if tgt in installed or not (_test_named(tgt) or tgt in discovered_root or any(if_flags.get(tgt, ()))):
+            continue  # the product's own executable with a smoke test, not a test program
         for src in executables.get(tgt, []):
             norm_src = _norm(src)
             if not norm_src or norm_src in lib_sources:

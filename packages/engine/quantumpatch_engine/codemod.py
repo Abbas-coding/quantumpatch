@@ -78,6 +78,12 @@ def _ssl_protocols(m: re.Match[str]) -> str:
 
 
 def _tf_min_tls_replace(m: re.Match[str]) -> str:
+    if m.group(1).lstrip().startswith("minimum_protocol_version"):  # CloudFront takes policy names only
+        return f"{m.group(1)}TLSv1.2_2021{m.group(3)}"
+    return _tf_min_tls_value(m)
+
+
+def _tf_min_tls_value(m: re.Match[str]) -> str:
     """Upgrade a legacy Terraform TLS minimum version to the matching 1.2+ floor."""
     prefix, val, quote = m.group(1), m.group(2), m.group(3)
     u = val.upper()
@@ -91,6 +97,8 @@ def _tf_min_tls_replace(m: re.Match[str]) -> str:
         new_val = "TLS1_2"
     elif u in {"TLS10", "TLS11"}:
         new_val = "TLS12"
+    elif u in {"1.0", "1.1"}:  # Azure numeric versions
+        new_val = "1.2"
     else:
         new_val = "TLSv1.2"
     return f"{prefix}{new_val}{quote}"
@@ -161,7 +169,7 @@ RULES: list[_Rule] = [
           r"""(\b(?:maxVersion|maxProtocolVersion)\s*:\s*['"]?)(VersionTLS12|TLSV1_2)(['"]?)""",
           _k8s_tls_max_replace, "Kubernetes TLS maxVersion -> TLS 1.3"),
     _rule("k8s.ssl_protocols", {"TLS-Legacy", "TLS-1.2"}, {"yaml"},
-          r"""((?:nginx\.ingress\.kubernetes\.io/)?ssl-protocols\s*:\s*['"]?)([^'"\n]+)(['"]?)""",
+          r"""((?:nginx\.ingress\.kubernetes\.io/)?ssl-protocols\s*:\s*['"]?)([^'"#\n]*[^'"#\s])(['"]?)""",
           lambda m: f"{m.group(1)}TLSv1.2 TLSv1.3{m.group(3)}", "Kubernetes ssl-protocols -> TLSv1.2 TLSv1.3"),
     # ---- TLS 1.2 as the ceiling: allow 1.3
     _rule("js.maxVersion", {"TLS-1.2"}, JS, r"""\bmaxVersion(\s*:\s*)(['"])TLSv1\.2\2""",
@@ -256,9 +264,58 @@ _GO_FIXED_DIGEST = re.compile(r"\[(?:16|20)\]\s*byte\b")
 _GO_SINGLE_IMPORT = re.compile(r"""^([ \t]*import[ \t]+)(?:(\.|[A-Za-z_]\w*)[ \t]+)?(["`])([^"`]+)\3([ \t]*(?://[^\r\n]*)?)(\r?\n|$)""")
 _GO_GROUP_SPEC = re.compile(r"""^([ \t]*)(?:(\.|[A-Za-z_]\w*)[ \t]+)?(["`])([^"`]+)\3([ \t]*(?://[^\r\n]*)?)(\r?\n|$)""")
 _GO_STRING_LIT = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
-_GO_SHA256_SHADOW = re.compile(
-    r"(?:\bsha256\s*:=|\bvar\s+sha256\b|\bconst\s+sha256\b|\bfunc\s+(?:\([^)]*\)\s*)?sha256\s*\(|\(\s*[^)]*\bsha256\b[^)]*\))"
+_GO_SHA256_SHADOW = re.compile(  # a local named sha256: x := / var / const / func sha256( / a parameter `sha256 T`
+    r"(?:\bsha256\s*(?:,\s*\w+\s*)?:=|\bvar\s+sha256\b|\bconst\s+sha256\b|\bfunc\s+(?:\([^)]*\)\s*)?sha256\s*\("
+    r"|[(,]\s*sha256\s+[\w*\[])"
 )
+_GO_SUM_CALL = re.compile(r"\b(?:md5|sha1)\.Sum\(")
+_GO_HEX_FORMAT = re.compile(r"""\b\w*printf\(\s*(?:\w+\s*,\s*)?"[^"]*%[xX]""", re.IGNORECASE)
+
+
+def _go_code_lines(content: str) -> list[str]:
+    """Each line with comments and string contents blanked, columns unchanged (so spans still line up)."""
+    comments = CommentMap(content, "go")
+    out = []
+    for idx, line in enumerate(content.splitlines(), start=1):
+        chars = list(line)
+        for s, e in comments.spans(idx):
+            for i in range(s, min(e, len(chars))):
+                chars[i] = " "
+        code = "".join(chars)
+        out.append(_GO_STRING_LIT.sub(lambda m: m.group(0)[0] + " " * (len(m.group(0)) - 2) + m.group(0)[-1], code))
+    return out
+
+
+def _go_sum_result_unsafe(flagged: str, rest: list[str] | None = None) -> bool:
+    """md5.Sum returns [16]byte, sha256.Sum256 [32]byte: only a sliced result (`[:]`), one formatted with %x,
+    or one bound with := (type inferred) whose later uses in `rest` (the function's remaining code lines)
+    are all sliced or %x-formatted doesn't care about the size."""
+    def size_free(line: str, start: int, end: int) -> bool:
+        """This use of the digest doesn't depend on its size: sliced, discarded (`_ = x`) or printed with %x."""
+        return (line[end:].lstrip().startswith("[:]") or re.search(r"(?:^|[;{]\s*)_\s*=\s*$", line[:start]) is not None
+                or _GO_HEX_FORMAT.search(line) is not None)
+
+    bound = re.search(r"\b(\w+)\s*:=\s*(?:md5|sha1)\.Sum\((?:[^()]|\([^()]*\))*\)", flagged)
+    if bound and rest is not None:
+        name = re.compile(rf"\b{re.escape(bound.group(1))}\b")
+        later = [flagged[bound.end():], *rest]
+        for i, line in enumerate(later):
+            if i and re.match(r"\s*func\b", line):
+                break
+            if any(not size_free(line, m.start(), m.end()) for m in name.finditer(line)):
+                return True
+        return False
+    for m in _GO_SUM_CALL.finditer(flagged):
+        depth, i = 0, m.end() - 1
+        while i < len(flagged):
+            depth += {"(": 1, ")": -1}.get(flagged[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        if size_free(flagged, m.start(), i + 1):
+            continue
+        return True
+    return False
 
 
 def _go_import_entries(content: str) -> tuple[list[dict], set[int]]:
@@ -297,49 +354,49 @@ def _go_import_entries(content: str) -> tuple[list[dict], set[int]]:
     return entries, import_lines
 
 
-def _go_hash_decline_reason(content: str, flagged: str) -> str | None:
-    if _GO_FIXED_DIGEST.search(flagged):
-        return "changing MD5/SHA-1 to SHA-256 changes the array size from [16]/[20]byte to [32]byte"
+def _go_hash_decline_reason(content: str, flagged: str, last: int = 0) -> str | None:
+    if _GO_FIXED_DIGEST.search(flagged) or _go_sum_result_unsafe(flagged, _go_code_lines(content)[last:]):
+        return ("md5.Sum / sha1.Sum return a [16]/[20]byte array and sha256.Sum256 a [32]byte one: the types "
+                "that hold the result must change too")
     entries, import_lines = _go_import_entries(content)
     for e in entries:
         if e["pkg"] in {"crypto/md5", "crypto/sha1"} and e["alias"]:
             return f"Go file uses a custom or dot import alias ({e['alias']}) for {e['pkg']}"
         if e["pkg"] == "crypto/sha256" and e["alias"] not in {"", "sha256"}:
             return f"crypto/sha256 is already imported under alias {e['alias']}"
-    comments = CommentMap(content, "go")
-    for idx, line in enumerate(content.splitlines(), start=1):
-        if (idx - 1) in import_lines:
-            continue
-        code = _GO_STRING_LIT.sub('""', line)
-        spans = comments.spans(idx)
-        if spans:
-            chars = list(code)
-            for s, e in spans:
-                for i in range(s, min(e, len(chars))):
-                    chars[i] = " "
-            code = "".join(chars)
-        if _GO_SHA256_SHADOW.search(code):
+    for idx, code in enumerate(_go_code_lines(content)):
+        if idx not in import_lines and _GO_SHA256_SHADOW.search(code):
             return "sha256 is already bound as a local identifier in this file"
     return None
 
 
 def _go_pkg_still_used(content: str, short_name: str, import_lines: set[int]) -> bool:
-    comments = CommentMap(content, "go")
     pat = re.compile(rf"\b{re.escape(short_name)}\s*\.")
-    for idx, line in enumerate(content.splitlines(), start=1):
-        if (idx - 1) in import_lines:
-            continue
-        code = _GO_STRING_LIT.sub('""', line)
-        spans = comments.spans(idx)
-        if spans:
-            chars = list(code)
-            for s, e in spans:
-                for i in range(s, min(e, len(chars))):
-                    chars[i] = " "
-            code = "".join(chars)
-        if pat.search(code):
-            return True
-    return False
+    return any(idx not in import_lines and pat.search(code) for idx, code in enumerate(_go_code_lines(content)))
+
+
+def _go_imports_consistent(content: str) -> bool:
+    """After a hash swap: every crypto package used is imported, and none of md5/sha1/sha256 is imported unused.
+    Read with Tree-sitter (any import layout); without the parser, the line-based reader decides."""
+    tree = parsers.parse("go", content.encode("utf-8", "replace")) if parsers.available("go") else None
+    if tree is None:
+        entries, _ = _go_import_entries(content)
+        imported = {e["pkg"] for e in entries if not e["alias"]}
+    else:
+        imported, stack = set(), [tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "import_spec" and node.child_by_field_name("name") is None:
+                path = node.child_by_field_name("path")
+                if path is not None:
+                    imported.add(path.text.decode("utf-8", "replace").strip('"`'))
+            stack.extend(node.children)
+    code = "\n".join(_go_code_lines(content))
+    for pkg in ("crypto/md5", "crypto/sha1", "crypto/sha256"):
+        used = bool(re.search(rf"\b{pkg.rsplit('/', 1)[-1]}\s*\.", code))
+        if used != (pkg in imported):
+            return False
+    return True
 
 
 def _update_go_imports(content: str, old_pkg: str, new_pkg: str) -> str:
@@ -417,9 +474,17 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
     window = "".join(lines[max(0, first - 1 - _PASSWORD_WINDOW):last + _PASSWORD_WINDOW])
 
     if language == "go" and algorithm in HASHES:
-        reason = _go_hash_decline_reason(content, flagged)
+        reason = _go_hash_decline_reason(content, flagged, last)
         if reason:
             return _decline(content, reason)
+    if language == "csharp" and algorithm in HASHES:
+        near = "".join(lines[max(0, first - 6):last + 5])
+        if re.search(r"\b(?:MD5|SHA1)\s+\w+\s*=|\busing\s+(?:var\s+)?(?:MD5|SHA1)\s+\w+", flagged):
+            return _decline(content, "the variable is declared as MD5/SHA1: its type must change to SHA256 too")
+        if re.search(r"\bHashData\s*\([^()]*(?:\([^()]*\)[^()]*)*,", flagged):
+            return _decline(content, "HashData writes into a caller's buffer: SHA-256 needs 32 bytes, not 16/20")
+        if re.search(r"\bGuid\s*\(|\bstackalloc\b|\bSpan<byte>|\[\s*(?:16|20)\s*\]|HashSizeIn(?:Bytes|Bits)", near):
+            return _decline(content, "the digest size is fixed nearby (Guid, a 16/20-byte buffer): SHA-256 is 32 bytes")
     if language in {"c", "cpp"} and algorithm in HASHES:
         return _decline(content, "C/C++ digests write into caller-sized buffers (16/20 bytes vs 32 for SHA-256): "
                                  "changing the hash without resizing buffers would overflow")
@@ -439,6 +504,15 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
 
     comments = CommentMap(content, language)
     rules = [r for r in RULES if algorithm in r.algorithms and language in r.languages]
+    if algorithm in {"TLS-Legacy", "TLS-1.2"}:
+        for rule in rules:
+            for idx in range(first - 1, last):
+                for m in rule.pattern.finditer(lines[idx]):
+                    before, after = lines[idx][:m.start()], lines[idx][m.end():]
+                    if (re.search(r"(?:\bcase\s+[\w.:]*|(?:[=!<>]=|(?<![<>=-])[<>])\s*|~\s*|\bis\s+)$", before)
+                            or re.match(r"\s*(?:[=!<>]=|<(?![<=])|>(?![>=]))", after)):
+                        return _decline(content, "the TLS version here is compared or matched (==, case, ~), not "
+                                                 "configured: changing it would change the logic")
     new_lines = list(lines)
     used: list[_Rule] = []
     for idx in range(first - 1, last):
@@ -466,6 +540,8 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
                 rf"\b{old_short}\.(?:New|Sum)\(", "".join(new_lines[first - 1:last])
             ):
                 patched = _update_go_imports(patched, f"crypto/{old_short}", "crypto/sha256")
+        if not _go_imports_consistent(patched):
+            return _decline(content, "couldn't update the imports for this file's import layout: change them by hand")
 
     # Check our own work: still valid syntax, the finding is gone, and nothing new appeared.
     if language == "python":

@@ -187,3 +187,65 @@ jobs:
           algorithm: RSA
 """
     assert ast_found(ci, ".github/workflows/ci.yml") == set()
+
+
+# --------------------------------------------------------------------------- review fixes
+
+def test_hostile_yaml_neither_crashes_nor_hangs(tmp_path) -> None:
+    import time
+
+    from quantumpatch_engine import scan_repo_detailed
+    laughs = "apiVersion: v1\nkind: ConfigMap\na0: &a0 [minVersion, x]\n"
+    for i in range(1, 10):
+        laughs += f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 9) + "]\n"
+    hostile = [
+        "apiVersion: v1\nkind: ConfigMap\ndata: &a\n  x: *a\n",                      # alias inside itself
+        "apiVersion: v1\nkind: ConfigMap\ndata: " + "[" * 3000 + "]" * 3000 + "\n",  # nesting past the stack
+        laughs,                                                                       # 9^9 node visits
+    ]
+    for text in hostile:
+        start = time.perf_counter()
+        scan_text("deploy/x.yaml", text)
+        assert time.perf_counter() - start < 5
+    (tmp_path / "x.yaml").write_text(hostile[0])
+    (tmp_path / "a.py").write_text("import hashlib\nhashlib.md5(x)\n")
+    assert [c.algorithm for c in scan_repo_detailed(tmp_path).all_candidates] == ["MD5"]
+
+
+def test_nginx_quiets_only_its_own_directive_and_counts_lines_like_the_engine() -> None:
+    p = "etc/nginx/nginx.conf"
+    assert found("ssl_protocols TLSv1.2 TLSv1.3; proxy_ssl_protocols TLSv1;\n", p) == {(1, "TLS-Legacy")}
+    assert found("ssl_ciphers HIGH:!aNULL:!MD5; proxy_ssl_ciphers RC4-MD5;\n", p) == {(1, "RC4")}
+    assert found("ssl_ciphers 'DES-CBC3-SHA:ECDHE-RSA-AES128-GCM-SHA256';\n", p) == {(1, "3DES")}  # no phantom RC4
+    assert ast_found("# a\x0c b\nssl_ciphers DES-CBC3-SHA;\n", p) == {(3, "3DES")}
+    assert ast_found("server {\rssl_protocols TLSv1;\rssl_ciphers RC4-SHA;\r}\r", p) == {(2, "TLS-Legacy"), (3, "RC4")}
+
+
+def test_terraform_review_cases() -> None:
+    tf = "infra/main.tf"
+    assert found('ssl_policy = "ELBSecurityPolicy-TLS13-1-0-2021-06"\n', tf) == {(1, "TLS-Legacy")}
+    assert found('ssl_policy = "ELBSecurityPolicy-TLS13-1-1-2021-06"\n', tf) == {(1, "TLS-Legacy")}
+    assert found('ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"\n', tf) == set()
+    assert found('resource "azurerm_mssql_server" "s" {\n  minimum_tls_version = "1.0"\n}\n', tf) == {(2, "TLS-Legacy")}
+    assert found('resource "azurerm_mssql_server" "s" {\n  minimum_tls_version = "1.2"\n}\n', tf) == set()
+    assert found('resource "tls_private_key" "k" { algorithm = "RSA" }\n', tf) == {(1, "RSA")}
+    assert found('ephemeral "tls_private_key" "k" {\n  algorithm = "ECDSA"\n}\n', tf) == {(2, "ECDSA")}
+    gcp = 'resource "google_kms_crypto_key" "k" {\n  version_template {\n    algorithm = "EC_SIGN_ED25519"\n  }\n}\n'
+    assert found(gcp, tf) == {(3, "Ed25519")}
+
+
+def test_analyzer_failures_fall_back_to_the_regex_rules(monkeypatch) -> None:
+    import yaml
+
+    from quantumpatch_engine.scanner import configs
+    monkeypatch.setattr(configs, "_YAML_LOADER", yaml.SafeLoader)  # pure Python: deep nesting recurses
+    assert configs._compose_yaml_docs("a: " + "[" * 3000 + "]" * 3000 + "\n") == []
+
+    def boom(*_args):
+        raise RecursionError("too deep")
+    monkeypatch.setattr(configs, "analyze", boom)
+    from quantumpatch_engine.scanner import engine
+    monkeypatch.setattr(engine, "_ANALYZERS", ((engine._ANALYZERS[-1][0], boom),))
+    nginx = "ssl_protocols TLSv1 TLSv1.1;\n"
+    assert {(c.line_start, c.algorithm, c.detector) for c in scan_text("etc/nginx/nginx.conf", nginx)} == {
+        (1, "TLS-Legacy", "regex")}

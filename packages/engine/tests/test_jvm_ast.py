@@ -402,3 +402,34 @@ def test_classifiers():
     assert jvm_ast.jws_algos("PS512") == ["JWT-RS256"]
     assert jvm_ast.jws_algos("ES256K") == ["JWT-ES256"]
     assert jvm_ast.jws_algos("EdDSA") == ["Ed25519"]
+
+
+# --------------------------------------------------------------------------- review fixes
+
+def test_interface_constants_resolve() -> None:
+    src = ('import java.security.MessageDigest;\nimport javax.crypto.Cipher;\ninterface CryptoConstants {\n'
+           '  String HASH_ALG = "MD5";\n  String CIPHER = "DES/CBC/PKCS5Padding";\n}\nclass A {\n'
+           '  void f() throws Exception {\n    Cipher.getInstance(CryptoConstants.CIPHER);\n'
+           '    MessageDigest.getInstance(CryptoConstants.HASH_ALG);\n  }\n}\n')
+    assert {(9, "DES"), (10, "MD5")} <= ast_found(src)
+
+
+def test_a_parameter_is_not_a_same_named_value_from_elsewhere() -> None:
+    java = ('import java.security.MessageDigest;\nclass A {\n  void legacy() throws Exception {\n    String alg = "MD5";\n'
+            '    MessageDigest.getInstance(alg);\n  }\n  byte[] hash(String alg, byte[] d) throws Exception {\n'
+            '    return MessageDigest.getInstance(alg).digest(d);\n  }\n}\n')
+    assert ast_found(java) == {(5, "MD5")}
+    other_method = ('import java.security.MessageDigest;\nclass A {\n  void a() { String alg = "MD5"; }\n'
+                    '  void b() throws Exception { MessageDigest.getInstance(alg); }\n}\n')
+    assert ast_found(other_method) == set()
+    lam = ('import java.security.MessageDigest;\nclass A {\n  static final String alg = "MD5";\n'
+           '  void f(java.util.List<String> xs) { xs.forEach(alg -> MessageDigest.getInstance(alg)); }\n}\n')
+    assert ast_found(lam) == set()
+    kotlin = ('import java.security.MessageDigest\nfun legacy() {\n  val alg = "MD5"\n  MessageDigest.getInstance(alg)\n}\n'
+              'fun hash(alg: String, d: ByteArray) = MessageDigest.getInstance(alg).digest(d)\n'
+              'fun each(xs: List<String>) { for (alg in xs) MessageDigest.getInstance(alg) }\n'
+              'val f = { alg: String -> MessageDigest.getInstance(alg) }\n')
+    assert ast_found(kotlin, "src/A.kt") == {(4, "MD5")}
+    field = ('import java.security.MessageDigest;\nclass A {\n  private static final String ALG = "MD5";\n'
+             '  void f() throws Exception { MessageDigest.getInstance(ALG); }\n}\n')
+    assert ast_found(field) == {(4, "MD5")}

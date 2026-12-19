@@ -159,3 +159,35 @@ dependencies = [
 
     manifests = read_manifests(tmp_path)
     assert "App/App.csproj" in manifests and "svc/build.gradle.kts" in manifests
+
+
+def test_dependency_names_match_across_ecosystem_spellings() -> None:
+    from quantumpatch_engine.scanner.dep_audit import _match_catalog
+    matches = {
+        "org.bouncycastle:bcpkix-jdk18on": "bouncycastle", "org.bouncycastle:bctls-jdk18on": "bouncycastle",
+        "Portable.BouncyCastle": "bouncycastlenet", "BouncyCastle.NetCore": "bouncycastlenet",
+        "github.com/golang-jwt/jwt/v5": "jwt", "github.com/go-jose/go-jose/v4": "jose",
+        "gopkg.in/square/go-jose.v2": "jose", "python_jose": "python-jose", "Argon2_CFFI": "argon2-cffi",
+    }
+    for name, key in matches.items():
+        assert (_match_catalog(name) or ("",))[0] == key, name
+    for name in ("string-utils", "spring-boot-starter-web", "keyring", "openssl-sys", "boring"):
+        assert _match_catalog(name) is None, name
+
+
+def test_odd_manifests_neither_crash_nor_flood(tmp_path: Path) -> None:
+    root = _write(tmp_path, {
+        "web/package.json": "[]",
+        "api/package.json": '{"dependencies": ["jsonwebtoken"]}',
+        "ios/Package.resolved": '"x"',
+        "build.gradle": 'dependencies {\n  implementation group: "org.bouncycastle", name: "bcprov-jdk18on", version: "1.78"\n}\n',
+        "pom.xml": "<project><dependencies>\n" + "".join(
+            f"<dependency><artifactId>spring-boot-starter-{i}</artifactId></dependency>\n" for i in range(30))
+            + "<dependency><artifactId>bcprov-jdk18on</artifactId></dependency>\n</dependencies></project>\n",
+    })
+    deps = audit_repo_dependencies("s", str(root))
+    assert any("bcprov-jdk18on" in d["name"] and d["manifest_file"] == "build.gradle"
+               for d in deps.get("dependencies", [])), deps  # Gradle map notation
+    manifests = read_manifests(root)
+    assert not any("spring" in line for lines in manifests.values() for line in lines)
+    assert any("bcprov" in line for line in manifests["pom.xml"])

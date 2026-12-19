@@ -257,3 +257,58 @@ def test_go_hash_codemod_declines_on_shadowed_sha256_and_password_caller(tmp_pat
     (tmp_path / "auth.go").write_text("package p\nfunc login(password string) { Digest([]byte(password)) }\n", encoding="utf-8")
     res = codemod_fix(helper, algorithm="MD5", language="go", line_start=3, file_path="hash.go", repo_root=tmp_path)
     assert not res.applied and "auth.go:2" in res.reason
+
+
+# --------------------------------------------------------------------------- review fixes: never write broken code
+
+@pytest.mark.parametrize("path, source, algorithm, line, why", [
+    # C#: the declared type, or a fixed 16/20-byte destination, would have to change too
+    ("A.cs", "MD5 md5 = MD5.Create();\n", "MD5", 1, "declared as MD5/SHA1"),
+    ("A.cs", "using SHA1 sha = SHA1.Create();\n", "SHA-1", 1, "declared as MD5/SHA1"),
+    ("A.cs", "var id = new Guid(MD5.HashData(bytes));\n", "MD5", 1, "Guid"),
+    ("A.cs", "Span<byte> dst = stackalloc byte[16];\nMD5.HashData(bytes, dst);\n", "MD5", 2, "buffer"),
+    ("A.cs", "void H(byte[] b, byte[] dst) {\n  MD5.HashData(b, dst);\n}\n", "MD5", 2, "buffer"),
+    # TLS versions that are compared or matched, not configured
+    ("v.c", "switch (v) {\ncase TLS1_VERSION:\n  break;\n}\n", "TLS-Legacy", 2, "compared or matched"),
+    ("v.c", "if (SSL_version(ssl) == TLS1_VERSION) {}\n", "TLS-Legacy", 1, "compared or matched"),
+    ("A.cs", "switch (p) { case SslProtocols.Tls: break; }\n", "TLS-Legacy", 1, "compared or matched"),
+    ("A.cs", "if (p == SslProtocols.Tls11) {}\n", "TLS-Legacy", 1, "compared or matched"),
+    # Go: Sum returns a fixed-size array
+    ("p.go", 'package p\nimport "crypto/md5"\nfunc d(b []byte) [16]byte {\n\treturn md5.Sum(b)\n}\n', "MD5", 4, "[16]"),
+    ("p.go", 'package p\nimport "crypto/sha1"\nvar want [20]byte\nfunc ok(b []byte) bool {\n\treturn sha1.Sum(b) == want\n}\n',
+     "SHA-1", 5, "[16]"),
+    ("p.go", 'package p\nimport "crypto/md5"\nfunc d(b []byte) [16]byte {\n\ts := md5.Sum(b)\n\treturn s\n}\n', "MD5", 4, "[16]"),
+    # Go: an import layout the codemod can't edit
+    ("p.go", 'package p\nimport ( "crypto/md5"; "fmt" )\nfunc f() { fmt.Println(md5.New()) }\n', "MD5", 3, "imports"),
+])
+def test_unsafe_rewrites_decline(path: str, source: str, algorithm: str, line: int, why: str) -> None:
+    if path.endswith(".cs") and not parsers.available("csharp"):
+        pytest.skip("the regex rules don't find these C# calls; the codemod declines with 'no finding'")
+    r = fix(source, path, algorithm, line)
+    assert not r.applied and why in r.reason, r.reason
+
+
+@pytest.mark.parametrize("path, source, algorithm, line, expected", [
+    ("A.cs", "var p = SslProtocols.Tls11;\n", "TLS-Legacy", 1, "SslProtocols.Tls12 | SslProtocols.Tls13"),
+    ("p.go", ('package p\nimport (\n\t"crypto/md5"\n\t"encoding/hex"\n)\nfunc H(b []byte) string {\n\ts := md5.Sum(b)\n'
+              '\treturn hex.EncodeToString(s[:])\n}\n'), "MD5", 7, "s := sha256.Sum256(b)"),
+    ("p.go", ('package p\nimport (\n\t"crypto/md5"\n\t"fmt"\n)\nfunc f() {\n\th := md5.New()\n'
+              '\tfmt.Println(h, "a fairly long string literal") // like md5.Sum\n\tfmt.Println(sha256.Size)\n}\n'),
+     "MD5", 7, '"crypto/sha256"'),
+    ("main.tf", 'resource "aws_cloudfront_distribution" "d" {\n  minimum_protocol_version = "TLSv1"\n}\n', "TLS-Legacy", 2,
+     'minimum_protocol_version = "TLSv1.2_2021"'),
+    ("main.tf", 'resource "azurerm_mssql_server" "s" {\n  minimum_tls_version = "1.0"\n}\n', "TLS-Legacy", 2,
+     'minimum_tls_version = "1.2"'),
+    ("x.yaml", "apiVersion: v1\nkind: ConfigMap\ndata:\n  ssl-protocols: TLSv1 TLSv1.1 TLSv1.2 # keep old android\n",
+     "TLS-Legacy", 4, "ssl-protocols: TLSv1.2 TLSv1.3 # keep old android"),
+])
+def test_safe_rewrites_from_review(path: str, source: str, algorithm: str, line: int, expected: str) -> None:
+    if path.endswith(".cs") and not parsers.available("csharp"):
+        pytest.skip("needs the C# grammar")
+    r = fix(source, path, algorithm, line)
+    assert r.applied, r.reason
+    assert expected in r.content
+    if path.endswith(".go"):
+        assert '"crypto/md5"' not in r.content
+        if parsers.available("go"):
+            assert not parsers.parse("go", r.content.encode()).root_node.has_error

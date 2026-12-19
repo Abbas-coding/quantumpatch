@@ -157,14 +157,15 @@ _IDENT_PATTERNS: list[tuple[re.Pattern[str], str]] = [(re.compile(p), a) for p, 
     (r"^JWT_ALG_ES(?:256K?|384|512)$", "JWT-ES256"),
     (r"^JWT_ALG_EDDSA$", "Ed25519"),
     # Crypto++ qualified types
-    (r"^CryptoPP::(?:Weak::)?MD5$", "MD5"),
-    (r"^CryptoPP::SHA1$", "SHA-1"),
-    (r"^CryptoPP::DES$", "DES"),
-    (r"^CryptoPP::DES_EDE[23]$", "3DES"),
-    (r"^CryptoPP::ARC4$", "RC4"),
-    (r"^CryptoPP::Blowfish$", "Blowfish"),
-    (r"^CryptoPP::RSA(?:ES|SS)?$", "RSA"),
-    (r"^CryptoPP::ECDSA$", "ECDSA"),
+    # (prefixes: Weak1::MD5, RSA::PrivateKey, RSAES_OAEP_SHA_Encryptor, ECDSA<ECP, SHA256>::Signer, DES_EDE3_Encryption)
+    (r"^CryptoPP::(?:Weak1?::)?MD5\b", "MD5"),
+    (r"^CryptoPP::SHA1\b", "SHA-1"),
+    (r"^CryptoPP::DES(?:_Encryption|_Decryption)?\b", "DES"),
+    (r"^CryptoPP::DES_EDE[23](?:_\w+)?\b", "3DES"),
+    (r"^CryptoPP::(?:Weak1?::)?ARC4\b", "RC4"),
+    (r"^CryptoPP::Blowfish\b", "Blowfish"),
+    (r"^CryptoPP::RSA(?:ES|SS)?(?:_\w+)?\b", "RSA"),
+    (r"^CryptoPP::ECDSA\b", "ECDSA"),
 ]]
 
 
@@ -483,7 +484,9 @@ class _Analyzer:
             self._on_declaration(node)
         elif t == "parameter_declaration":
             tnode = node.child_by_field_name("type")
-            if tnode is not None:
+            if self._direct_init(node):
+                self._on_direct_init_arg(node)
+            elif tnode is not None:
                 self.quiet(tnode, "a parameter type, not a crypto call")
         elif t == "function_definition":
             tnode = node.child_by_field_name("type")
@@ -523,6 +526,30 @@ class _Analyzer:
 
         for c in node.children:
             self._walk(c, calls, idents)
+
+    def _direct_init(self, param: Any) -> bool:
+        """C++'s most vexing parse: `Digest d(EVP_md5());` or `bssl::UniquePtr<EC_KEY> k(EC_KEY_new_by_curve_name(nid));`
+        parses as a function declaration whose parameter "types" are really the constructor's arguments. Only
+        call shapes (`X()`) and known constant names are reported, which a real prototype's types never are."""
+        cur = param.parent
+        while cur is not None and cur.type in {"parameter_list", "parameter_declaration", "function_declarator",
+                                               "abstract_function_declarator", "pointer_declarator",
+                                               "reference_declarator", "init_declarator"}:
+            cur = cur.parent
+        return cur is not None and cur.type == "declaration"
+
+    def _on_direct_init_arg(self, param: Any) -> None:
+        """`EVP_md5()` read as a parameter of type EVP_md5 returning a function: really a call (or a constant)."""
+        tnode = param.child_by_field_name("type")
+        if tnode is None:
+            return
+        name = self.text(tnode)
+        decl = param.child_by_field_name("declarator")
+        is_call = decl is not None and decl.type == "abstract_function_declarator"
+        for pat, algo in (_CALL_PATTERNS if is_call else _IDENT_PATTERNS):
+            if pat.search(name):
+                self.add(param, algo, "c.api" if is_call else "c.const", param)
+                return
 
     def _is_std_stream_chain(self, node: Any) -> bool:
         cur = node

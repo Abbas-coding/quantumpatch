@@ -401,21 +401,46 @@ CRYPTO_DEP_CATALOG: dict[str, dict[str, str]] = {
 _PREFIX_FAMILIES = ("bcprov", "bouncycastle", "pqcrypto", "jjwt")
 
 
+# Other names for catalog entries (NuGet repackagings, Go module names).
+_ALIASES = {"portable.bouncycastle": "bouncycastlenet", "bouncycastle.netcore": "bouncycastlenet",
+            "go-jose": "jose", "square/go-jose": "jose"}
+_GO_MAJOR = re.compile(r"(?:/v\d+|\.v\d+)$")  # github.com/golang-jwt/jwt/v5, gopkg.in/square/go-jose.v2
+
+
+def _pep503(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name)
+
+
+_NORMALIZED = {_pep503(k): k for k in CRYPTO_DEP_CATALOG}
+
+
+def _lookup(name: str) -> tuple[str, dict[str, str]] | None:
+    key = _ALIASES.get(name, name)
+    if key in CRYPTO_DEP_CATALOG:
+        return key, CRYPTO_DEP_CATALOG[key]
+    key = _NORMALIZED.get(_pep503(name))  # Python names: python_jose == python-jose == Python.Jose
+    return (key, CRYPTO_DEP_CATALOG[key]) if key else None
+
+
 def _match_catalog(pkg_name: str) -> tuple[str, dict[str, str]] | None:
     """Match a dependency name against CRYPTO_DEP_CATALOG without blind substring collisions."""
     low = pkg_name.lower().strip()
     if not low:
         return None
-    if low in CRYPTO_DEP_CATALOG:
-        return low, CRYPTO_DEP_CATALOG[low]
+    found = _lookup(low)
+    if found:
+        return found
+    if low.startswith("org.bouncycastle:"):  # any BouncyCastle artifact: bcprov, bcpkix, bctls, bcpg...
+        return "bouncycastle", CRYPTO_DEP_CATALOG["bouncycastle"]
 
     # Normalize scoped/coordinate names: `@scope/pkg`, `group:artifact`, `github.com/org/repo.git`
-    tail = low.removesuffix(".git")
+    tail = _GO_MAJOR.sub("", low.removesuffix(".git"))
     for sep in (":", "/"):
         if sep in tail:
             tail = tail.rsplit(sep, 1)[-1]
-    if tail in CRYPTO_DEP_CATALOG:
-        return tail, CRYPTO_DEP_CATALOG[tail]
+    found = _lookup(tail)
+    if found:
+        return found
 
     # Exact prefix match for known multi-artifact families (e.g. bcprov-jdk18on, jjwt-impl, pqcrypto-kyber)
     for fam in _PREFIX_FAMILIES:
@@ -498,7 +523,12 @@ def _parse_package_json(text: str, rel_path: str) -> list[dict[str, Any]]:
         data = json.loads(text)
     except ValueError:
         return hits
-    deps = {**(data.get("dependencies") or {}), **(data.get("devDependencies") or {})}
+    if not isinstance(data, dict):
+        return hits
+    deps = {}
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(data.get(key), dict):
+            deps.update(data[key])
     for pkg, ver in deps.items():
         matched = _match_catalog(str(pkg))
         if matched:
@@ -511,6 +541,8 @@ def _parse_package_lock(text: str, rel_path: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(text)
     except ValueError:
+        return hits
+    if not isinstance(data, dict):
         return hits
     packages = data.get("packages") or {}
     seen: set[str] = set()
@@ -621,6 +653,8 @@ def _parse_package_resolved(text: str, rel_path: str) -> list[dict[str, Any]]:
         data = json.loads(text)
     except ValueError:
         return []
+    if not isinstance(data, dict):
+        return []
     pins = data.get("pins")
     if not isinstance(pins, list):
         obj = data.get("object")
@@ -688,14 +722,20 @@ def _parse_pom_xml(text: str, rel_path: str) -> list[dict[str, Any]]:
 _GRADLE_COORD_RE = re.compile(r"""['"]([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+)(?::([^'"]+))?['"]""")
 
 
+# Map notation: implementation group: "org.bouncycastle", name: "bcprov-jdk18on", version: "1.78"
+_GRADLE_MAP_RE = re.compile(
+    r"""group\s*[:=]\s*['"]([^'"]+)['"]\s*,\s*name\s*[:=]\s*['"]([^'"]+)['"]"""
+    r"""(?:\s*,\s*version\s*[:=]\s*['"]([^'"]+)['"])?""")
+
+
 def _parse_gradle(text: str, rel_path: str) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
-    for m in _GRADLE_COORD_RE.finditer(text):
-        coord = m.group(1)
-        ver = (m.group(2) or "*").strip()
+    coords = [(m.group(1), m.group(2)) for m in _GRADLE_COORD_RE.finditer(text)]
+    coords += [(f"{m.group(1)}:{m.group(2)}", m.group(3)) for m in _GRADLE_MAP_RE.finditer(text)]
+    for coord, ver in coords:
         matched = _match_catalog(coord)
         if matched:
-            hits.append(_entry(coord, ver, "gradle", rel_path, matched[1]))
+            hits.append(_entry(coord, (ver or "*").strip(), "gradle", rel_path, matched[1]))
     return hits
 
 

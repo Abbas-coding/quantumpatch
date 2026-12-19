@@ -370,3 +370,40 @@ def test_classifiers():
     assert go_ast.tls_cipher_suite_algos("TLS_RSA_WITH_3DES_EDE_CBC_SHA") == ["3DES"]
     assert go_ast.x509_sig_algos("SHA1WithRSA") == ["SHA-1", "RSA-Signature"]
     assert go_ast.x509_sig_algos("PureEd25519") == ["Ed25519"]
+
+
+# --------------------------------------------------------------------------- review fixes
+
+def test_versioned_jose_paths_jwt_method_types_and_pem_parsers() -> None:
+    assert ast_found('package a\nimport (\n\t"github.com/lestrrat-go/jwx/v2/jwa"\n\t"github.com/lestrrat-go/jwx/v2/jwt"\n)\n'
+                     'func f(k any) { jwt.Sign(t, jwt.WithKey(jwa.RS256, k)) }\n') == {(6, "JWT-RS256")}
+    assert ast_found('package a\nimport "github.com/lestrrat-go/jwx/v3/jwa"\nfunc f() { _ = jwa.RS256() }\n') == {(3, "JWT-RS256")}
+    assert ast_found('package a\nimport jose "gopkg.in/square/go-jose.v2"\nvar alg = jose.RS256\n') == {(3, "JWT-RS256")}
+    src = ('package a\nimport "github.com/golang-jwt/jwt/v5"\nfunc kf(t *jwt.Token) (any, error) {\n'
+           '\tif _, ok := t.Method.(*jwt.SigningMethodECDSA); !ok { return nil, nil }\n'
+           '\treturn jwt.ParseRSAPublicKeyFromPEM(pubPEM)\n}\n')
+    assert ast_found(src) == {(4, "JWT-ES256"), (5, "RSA")}
+    assert ast_found('package a\nimport "github.com/golang-jwt/jwt/v5"\nfunc f(t *jwt.Token) {}\n') == set()
+
+
+def test_prng_buffers_and_picked_characters() -> None:
+    token = ('package a\nimport "math/rand"\nfunc GenerateToken() string {\n\tb := make([]byte, 16)\n'
+             '\tfor i := range b {\n\t\tb[i] = letters[rand.Intn(len(letters))]\n\t}\n\treturn string(b)\n}\n')
+    assert ast_found(token) == {(6, "Weak-PRNG")}
+    assert ast_found(token.replace("GenerateToken", "Shuffle")) == set()
+    assert ast_found('package a\nimport "math/rand"\nfunc f() {\n\tkey := make([]byte, 32)\n\trand.Read(key)\n}\n') == {
+        (5, "Weak-PRNG")}
+    assert ast_found('package a\nimport "math/rand"\nfunc f(m map[string]int) {\n\tkey := rand.Intn(9)\n}\n') == set()
+
+
+def test_parameters_hide_constants_and_closures_see_their_function() -> None:
+    const = 'package a\nimport "github.com/golang-jwt/jwt/v5"\nconst alg = "RS256"\n'
+    assert ast_found(const + "func Pick(alg string) { jwt.GetSigningMethod(alg) }\n") == set()
+    assert ast_found(const + "func Pick() { jwt.GetSigningMethod(alg) }\n") == {(4, "JWT-RS256")}
+    closure = ('package a\nimport (\n\t"crypto/aes"\n\t"crypto/sha256"\n\t"net/http"\n)\n'
+               'func handler(password string) http.HandlerFunc {\n\tkey := make([]byte, 16)\n\th := sha256.New()\n'
+               '\treturn func(w http.ResponseWriter, r *http.Request) {\n\t\taes.NewCipher(key)\n'
+               '\t\th.Write([]byte(password))\n\t}\n}\n')
+    assert ast_found(closure) == {(11, "AES-128"), (12, "Weak-KDF")}
+    shadowed = closure.replace("\t\taes.NewCipher(key)", "\t\tkey := make([]byte, 32)\n\t\taes.NewCipher(key)")
+    assert (12, "AES-128") not in ast_found(shadowed)

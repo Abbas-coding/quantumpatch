@@ -49,7 +49,12 @@ _PREFILTER = re.compile(
 
 _UNKNOWN = object()
 _MAX_DEPTH = 8
-_VERSION_SUFFIX = re.compile(r"/v[2-9]\d*$")
+# Major versions anywhere in a module path: jwt/v5, jwx/v2/jwa, gopkg.in/square/go-jose.v2
+_VERSION_SUFFIX = re.compile(r"/v[2-9]\d*(?=/|$)|\.v\d+$")
+# golang-jwt method types and PEM key parsers: `t.Method.(*jwt.SigningMethodRSA)`, jwt.ParseRSAPublicKeyFromPEM
+_JWT_METHOD_TYPES = {"SigningMethodRSA": "RS256", "SigningMethodRSAPSS": "PS256", "SigningMethodECDSA": "ES256",
+                     "SigningMethodEd25519": "EdDSA"}
+_JWT_PEM_PARSERS = re.compile(r"Parse(RSA|EC|Ed)(?:Public|Private)KeyFrom(?:PEM|PEMWithPassword)")
 
 # Fallback stdlib names ONLY when scanning a bare snippet with no `package` clause.
 # `rand` is intentionally excluded: never guess `math/rand` vs `crypto/rand` without an import.
@@ -389,9 +394,24 @@ class _Analyzer:
             cur = cur.parent
         return 0
 
+    def _scopes(self, node: Any) -> list[int]:
+        """Enclosing function scopes, innermost first (a closure sees its outer functions), then 0."""
+        out, cur = [], node
+        while cur is not None:
+            if cur.type in {"function_declaration", "method_declaration", "func_literal"}:
+                out.append(cur.start_byte)
+            cur = cur.parent
+        return [*out, 0]
+
+    def _owner_scope(self, node: Any, name: str) -> int:
+        """The scope whose `name` this use refers to: the nearest that declares it (parameters included)."""
+        for scope in self._scopes(node):
+            if self.declared[(scope, name)] > 0:
+                return scope
+        return 0
+
     def _is_local_shadow(self, node: Any, name: str) -> bool:
-        scope = self._scope_id(node)
-        return scope != 0 and self.declared[(scope, name)] > 0
+        return self._owner_scope(node, name) != 0
 
     def _resolve_pkg(self, node: Any, name: str) -> str | None:
         if self._is_local_shadow(node, name):
@@ -448,14 +468,13 @@ class _Analyzer:
             return self.value(node.named_children[0], depth + 1) if node.named_children else _UNKNOWN
         if t == "identifier":
             name = self.text(node)
-            scope = self._scope_id(node)
-            for key in ((scope, name), (0, name)):
-                if key in self.decls and self.declared[key] == 1 and key not in self._resolving:
-                    self._resolving.add(key)
-                    try:
-                        return self.value(self.decls[key], depth + 1)
-                    finally:
-                        self._resolving.discard(key)
+            key = (self._owner_scope(node, name), name)
+            if key in self.decls and self.declared[key] == 1 and key not in self._resolving:
+                self._resolving.add(key)
+                try:
+                    return self.value(self.decls[key], depth + 1)
+                finally:
+                    self._resolving.discard(key)
             return _UNKNOWN
         if t == "binary_expression":
             op = node.child_by_field_name("operator")
@@ -558,7 +577,13 @@ class _Analyzer:
         elif t == "selector_expression":
             selectors.append(node)
         elif t == "qualified_type":
-            self.quiet(node, "a Go type, not a crypto call")
+            pkg_node, name_node = node.child_by_field_name("package"), node.child_by_field_name("name")
+            if (pkg_node is not None and name_node is not None and self.text(name_node) in _JWT_METHOD_TYPES
+                    and _norm_import_path(self.imports.get(self.text(pkg_node), "")) in _JWT_PKGS):
+                for algo in jws_algos(_JWT_METHOD_TYPES[self.text(name_node)]):
+                    self.add(node, algo, "go.jwt", node)
+            else:
+                self.quiet(node, "a Go type, not a crypto call")
         elif t == "composite_literal":
             composites.append(node)
 
@@ -672,12 +697,11 @@ class _Analyzer:
         if op is None or fld is None:
             return
         method = self.text(fld)
-        scope = self._scope_id(call)
 
         # Tracked hash writer: `h.Write([]byte(password))`
         if op.type == "identifier" and method == "Write":
             vname = self.text(op)
-            if ((scope, vname) in self.hash_vars or (0, vname) in self.hash_vars) and args:
+            if (self._owner_scope(call, vname), vname) in self.hash_vars and args:
                 if _is_password_expr(self.text(args[0])):
                     self.add(call, "Weak-KDF", "go.fast_hash_password", call, f"{vname}.Write(password)")
                     return
@@ -685,7 +709,7 @@ class _Analyzer:
         # Tracked math/rand instance: `r.Intn(...)`
         if op.type == "identifier" and method in _RAND_FUNCS:
             vname = self.text(op)
-            if (scope, vname) in self.rand_vars or (0, vname) in self.rand_vars:
+            if (self._owner_scope(call, vname), vname) in self.rand_vars:
                 self._check_prng_sink(call)
                 return
 
@@ -724,7 +748,7 @@ class _Analyzer:
         # AES-128 via tracked 16-byte key
         if full == "crypto/aes.NewCipher" and args and args[0].type == "identifier":
             kname = self.text(args[0])
-            ks = self.key_lengths.get((scope, kname)) or self.key_lengths.get((0, kname))
+            ks = self.key_lengths.get((self._owner_scope(call, kname), kname))
             if ks == 16:
                 self.add(args[0], "AES-128", "go.crypto.aes_key_size", call, f"{kname} is 16 bytes")
             return
@@ -747,6 +771,14 @@ class _Analyzer:
             if isinstance(v, str):
                 for algo in jws_algos(v):
                     self.add(args[0], algo, "go.jwt", call, self.note(args[0], v))
+            return
+
+        if pkg in _JWT_PKGS and (m := _JWT_PEM_PARSERS.fullmatch(sym)):
+            self.add(call, {"RSA": "RSA", "EC": "ECDSA", "Ed": "Ed25519"}[m.group(1)], "go.jwt", call)
+            return
+        if pkg in _JOSE_PKGS and not args:  # jwx v3: algorithms are functions, jwa.RS256()
+            for algo in jose_const_algos(sym):
+                self.add(call, algo, "go.jose", call)
             return
 
         if full in _SYMBOLS:
@@ -774,6 +806,10 @@ class _Analyzer:
         if pkg == "crypto/x509":
             for algo in x509_sig_algos(sym):
                 self.add(sel, algo, "go.x509", sel)
+            return
+        if pkg in _JWT_PKGS and sym in _JWT_METHOD_TYPES:
+            for algo in jws_algos(_JWT_METHOD_TYPES[sym]):
+                self.add(sel, algo, "go.jwt", sel)
             return
         if pkg in _JWT_PKGS and sym.startswith("SigningMethod"):
             alg = sym[len("SigningMethod"):]
@@ -851,8 +887,15 @@ class _Analyzer:
     # ------------------------------------------------------------------ PRNG sink tracking
 
     def _check_prng_sink(self, call: Any) -> None:
-        sink = self._prng_sink(call)
-        if sink and _sensitive(sink):
+        fn = call.child_by_field_name("function")
+        args = self._call_args(call)
+        if fn is not None and self.text(fn).endswith(".Read") and args and args[0].type == "identifier":
+            sink = self.text(args[0])  # rand.Read(key) fills key
+            fills = True
+        else:
+            sink, fills = self._prng_sink(call), False
+        # A buffer filled with random bytes and named `key` is a key (a bare `key` elsewhere is usually a map key).
+        if sink and (_sensitive(sink) or (fills and sink.strip("_").lower() in {"key", "keys"})):
             self.add(call, "Weak-PRNG", "go.random_secret", call, f"goes to {sink}")
 
     def _prng_sink(self, call: Any) -> str | None:
@@ -877,14 +920,22 @@ class _Analyzer:
             if t == "keyed_element":
                 key = parent.child_by_field_name("key")
                 return self.text(key).strip().strip('"`') if key is not None else None
+            if t == "index_expression" and parent.child_by_field_name("index") == node:
+                node = parent  # alphabet[rand.Intn(len(alphabet))]: the picked element
+                continue
             if t == "expression_list":
                 node = parent
                 continue
             if t in {"short_var_declaration", "assignment_statement"}:
                 left = parent.child_by_field_name("left")
-                if left is not None and left.named_children:
-                    return self.text(left.named_children[0])
-                return None
+                if left is None or not left.named_children:
+                    return None
+                target = left.named_children[0]
+                if target.type == "index_expression":  # b[i] = ...: filling a buffer, named or returned
+                    buf = target.child_by_field_name("operand")
+                    name = self.text(buf) if buf is not None else ""
+                    return name if _sensitive(name) else self._enclosing_func_name(parent)
+                return self.text(target)
             if t == "var_spec":
                 n = parent.child_by_field_name("name")
                 return self.text(n) if n is not None else None

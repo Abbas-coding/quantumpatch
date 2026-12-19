@@ -322,3 +322,42 @@ add_test(NAME inline COMMAND inline_check)
     got = detect_test_layout(root).reasons()
     assert set(got) == {"qa/", "unit_suite/", "checks/inline_check.c"}
     assert "src/" not in got and "src/crypto.c" not in got
+
+
+def test_cmake_and_csproj_never_mark_shipped_code(tmp_path: Path) -> None:
+    """The product's own program with a smoke test, programs/ folders, if() conditions that merely contain
+    'test' in a word, and test-helper libraries that ship are all real code, not tests."""
+    files = {
+        "CMakeLists.txt": (
+            "project(p C)\n"
+            "add_executable(mytool src/main.c src/crypto.c)\n"
+            "install(TARGETS mytool)\n"
+            "add_test(NAME smoke COMMAND mytool --version)\n"
+            "if(ENABLE_ATTESTATION)\n  add_subdirectory(attest)\nendif()\n"
+            "if(USE_LATEST)\n  add_subdirectory(latest)\nendif()\n"
+            "add_subdirectory(programs)\n"
+            "add_subdirectory(wire)\n"
+        ),
+        "src/main.c": "", "src/crypto.c": "",
+        "attest/CMakeLists.txt": "add_library(attest a.c)\n", "attest/a.c": "",
+        "latest/CMakeLists.txt": "add_executable(lat l.c)\n", "latest/l.c": "",
+        "programs/CMakeLists.txt": "add_executable(keygen keygen.c)\nadd_test(NAME kg COMMAND keygen)\n",
+        "programs/keygen.c": "",
+        # a library folder that also registers its own tests still ships
+        "wire/CMakeLists.txt": "add_library(wire w.c)\nadd_executable(wire_test t.c)\nadd_test(NAME c COMMAND wire_test)\n",
+        "wire/w.c": "", "wire/t.c": "",
+        "helpers/Helpers.csproj": "<Project><PropertyGroup><IsPackable>true</IsPackable></PropertyGroup>"
+                                  "<ItemGroup><PackageReference Include=\"xunit\" /></ItemGroup></Project>",
+        "src/App/App.csproj": "<Project><PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup>"
+                              "<ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>",
+    }
+    assert set(layout_of(tmp_path, files)) == {"wire/t.c"}  # only the test program's own source
+
+
+def test_strong_test_signals_mark_folders_whatever_their_name(tmp_path: Path) -> None:
+    files = {
+        "CMakeLists.txt": "if(BUILD_TESTING)\n  add_subdirectory(qa)\nendif()\nadd_subdirectory(unit_suite)\n",
+        "qa/CMakeLists.txt": "add_executable(qa_bin qa.c)\nadd_test(NAME qa COMMAND qa_bin)\n", "qa/qa.c": "",
+        "unit_suite/CMakeLists.txt": "add_executable(u u.c)\ngtest_discover_tests(u)\n", "unit_suite/u.c": "",
+    }
+    assert set(layout_of(tmp_path, files)) == {"qa/", "unit_suite/"}

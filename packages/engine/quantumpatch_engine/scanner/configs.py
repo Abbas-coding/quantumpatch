@@ -8,6 +8,7 @@ floors.
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -38,7 +39,7 @@ _CLASSICAL_CURVES = {
 
 _TF_LEGACY_MIN_TLS = {
     "SSLV3", "TLSV1", "TLSV1.0", "TLSV1.1", "TLS_1_0", "TLS_1_1", "TLS1_0", "TLS1_1",
-    "TLS10", "TLS11", "TLSV1_2016", "TLSV1.1_2016",
+    "TLS10", "TLS11", "TLSV1_2016", "TLSV1.1_2016", "1.0", "1.1",
 }
 _TF_TLS12_ONLY_PROFILES = {"TLSV1.2_2018", "TLSV1.2_2019"}
 _TF_SAFE_MIN_TLS = {"TLS_1_2", "TLS1_2", "TLS12", "TLSV1.2", "TLSV1.2_2021", "TLS_1_3", "TLS1_3", "TLS13", "TLSV1.3"}
@@ -166,12 +167,19 @@ def _weak_iana_cipher_suite(suite: str) -> str | None:
 
 # --------------------------------------------------------------------------- nginx
 
-def _iter_nginx_directives(text: str) -> list[tuple[int, int, str, list[str], str]]:
-    """Parse nginx statements into (start_line, end_line, name, args, raw_text)."""
-    directives: list[tuple[int, int, str, list[str], str]] = []
+def _iter_nginx_directives(text: str) -> list[tuple[int, int, str, list[str], str, int, int]]:
+    """Parse nginx statements into (start_line, end_line, name, args, raw_text, start_char, end_char).
+    Line numbers follow str.splitlines(), like the rest of the engine (form feeds, CR-only endings)."""
+    starts = [0]
+    for line in text.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+
+    def line_of(idx: int) -> int:
+        return bisect.bisect_right(starts, idx) if idx < len(text) else max(1, len(starts) - 1)
+
+    directives: list[tuple[int, int, str, list[str], str, int, int]] = []
     buf: list[str] = []
-    start_line = 1
-    line_no = 1
+    start_idx = 0
     in_quote: str | None = None
     in_comment = False
 
@@ -179,11 +187,10 @@ def _iter_nginx_directives(text: str) -> list[tuple[int, int, str, list[str], st
     n = len(text)
     while i < n:
         ch = text[i]
-        if ch == "\n":
+        if ch in "\n\r":  # a comment runs to the end of the line (nginx: LF; CR for old Mac files)
             in_comment = False
             if buf:
                 buf.append(" ")
-            line_no += 1
             i += 1
             continue
         if in_comment:
@@ -205,7 +212,7 @@ def _iter_nginx_directives(text: str) -> list[tuple[int, int, str, list[str], st
             continue
         if ch in {"'", '"'}:
             if not buf:
-                start_line = line_no
+                start_idx = i
             in_quote = ch
             buf.append(ch)
             i += 1
@@ -219,12 +226,13 @@ def _iter_nginx_directives(text: str) -> list[tuple[int, int, str, list[str], st
             if raw:
                 toks = [t.strip("\"'") for t in re.findall(r'"[^"]*"|\'[^\']*\'|\S+', raw)]
                 if toks:
-                    directives.append((start_line, line_no, toks[0].lower(), toks[1:], raw + ";"))
+                    directives.append((line_of(start_idx), line_of(i), toks[0].lower(), toks[1:], raw + ";",
+                                       start_idx, i + 1))
             buf.clear()
             i += 1
             continue
         if not ch.isspace() and not buf:
-            start_line = line_no
+            start_idx = i
         if buf or not ch.isspace():
             buf.append(ch)
         i += 1
@@ -234,25 +242,33 @@ def _iter_nginx_directives(text: str) -> list[tuple[int, int, str, list[str], st
 def _analyze_nginx(text: str) -> ConfigAnalysis:
     out = _build_analysis(text)
     seen: set[tuple[int, str]] = set()
-    for start_ln, end_ln, name, args, raw in _iter_nginx_directives(text):
+
+    def quiet(start: int, end: int, why: str, algos: frozenset[str] | None = None) -> None:
+        """Only this directive (`ssl_protocols ...;`), not others sharing its line."""
+        b0 = len(text[:start].encode("utf-8", "replace"))
+        out.quiet.append((b0, b0 + len(text[start:end].encode("utf-8", "replace")), algos, why))
+
+    for start_ln, end_ln, name, args, raw, c0, c1 in _iter_nginx_directives(text):
         if name == "ssl_protocols" and args:
             algo, is_safe = _classify_ssl_protocols(args)
             if algo:
                 _add_hit(out, seen, start_ln, end_ln, algo, "config.nginx.ssl_protocols", raw)
             elif is_safe:
-                _quiet_lines(out, start_ln, end_ln, "nginx ssl_protocols allows TLS 1.3")
+                quiet(c0, c1, "nginx ssl_protocols allows TLS 1.3")
         elif name == "ssl_ciphers" and args:
             spec = " ".join(args)
             weak = _weak_openssl_ciphers(spec)
             if weak:
                 for algo in weak:
                     _add_hit(out, seen, start_ln, end_ln, algo, "config.nginx.ssl_ciphers", raw)
+                if "RC4" not in weak:  # the regex reports any weak cipher string as RC4
+                    quiet(c0, c1, "nginx ssl_ciphers enables no RC4 suite", frozenset({"RC4"}))
             else:
-                _quiet_lines(out, start_ln, end_ln, "nginx ssl_ciphers only negates weak ciphers")
+                quiet(c0, c1, "nginx ssl_ciphers only negates weak ciphers")
         elif name == "ssl_ecdh_curve" and args:
             curves = [c.strip().upper() for a in args for c in a.split(":") if c.strip()]
             if any("MLKEM" in c or "KYBER" in c for c in curves):
-                _quiet_lines(out, start_ln, end_ln, "nginx ssl_ecdh_curve includes PQC hybrid group")
+                quiet(c0, c1, "nginx ssl_ecdh_curve includes PQC hybrid group")
             elif any(c in _CLASSICAL_CURVES for c in curves):
                 _add_hit(out, seen, start_ln, end_ln, "ECDH", "config.nginx.ssl_ecdh_curve", raw)
         elif name == "ssl_dhparam" and args:
@@ -306,14 +322,17 @@ def _strip_hcl_comments(text: str) -> str:
     return "".join(out)
 
 
-_HCL_RESOURCE_RE = re.compile(r'^\s*(?:resource|data)\s+"([^"]+)"\s+"[^"]*"')
-_HCL_ASSIGN_STR_RE = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]+)"')
+_HCL_RESOURCE_RE = re.compile(r'^\s*(?:resource|data|ephemeral)\s+"([^"]+)"\s+"[^"]*"')
+# every `key = "value"` on the line: also inside a one-line block (resource "x" "y" { algorithm = "RSA" })
+_HCL_ASSIGN_STR_RE = re.compile(r'(?:^|[{\s;,])([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]+)"')
 
 
 def _classify_elb_policy(val: str) -> tuple[str | None, bool]:
     u = val.strip().upper()
     if not u.startswith("ELBSECURITYPOLICY-"):
         return None, False
+    if "TLS13-1-0" in u or "TLS13-1-1" in u:  # TLS 1.3 offered, but 1.0 / 1.1 still allowed
+        return "TLS-Legacy", False
     if "TLS13" in u:
         return None, True
     if any(tok in u for tok in ("2015-", "2016-08", "TLS-1-0", "TLS-1-1", "FS-2018-06", "FS-1-1")):
@@ -352,8 +371,7 @@ def _analyze_terraform(text: str) -> ConfigAnalysis:
             if "]" in line:
                 in_custom_features = False
 
-        am = _HCL_ASSIGN_STR_RE.match(line)
-        if am:
+        for am in _HCL_ASSIGN_STR_RE.finditer(line):
             key, val = am.group(1).lower(), am.group(2).strip()
             uval = val.upper()
             if key == "ssl_policy":
@@ -383,6 +401,8 @@ def _analyze_terraform(text: str) -> ConfigAnalysis:
                     _add_hit(out, seen, lineno, lineno, "RSA-Signature", "config.tf.kms_key_spec", raw_line)
                 elif uval.startswith("RSA_DECRYPT_"):
                     _add_hit(out, seen, lineno, lineno, "RSA", "config.tf.kms_key_spec", raw_line)
+                elif uval.startswith("EC_SIGN_ED25519"):
+                    _add_hit(out, seen, lineno, lineno, "Ed25519", "config.tf.kms_key_spec", raw_line)
                 elif uval.startswith("EC_SIGN_"):
                     _add_hit(out, seen, lineno, lineno, "ECDSA", "config.tf.kms_key_spec", raw_line)
             elif key == "key_type" and current_resource == "azurerm_key_vault_key":
@@ -419,16 +439,23 @@ def _sanitize_helm(text: str) -> str:
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # libyaml when available: ~10x faster
+_K8S_KEYS = re.compile(r"^apiVersion\s*:.*^kind\s*:|^kind\s*:.*^apiVersion\s*:", re.MULTILINE | re.DOTALL)
+_MAX_YAML_DEPTH = 64
+_MAX_YAML_NODES = 200_000
+
+
 def _compose_yaml_docs(text: str) -> list[Any]:
-    try:
-        return [d for d in yaml.compose_all(text) if d is not None]
-    except yaml.YAMLError:
-        if "{{" not in text:
-            return []
+    """Compose (not construct) the documents. Deeply nested input raises RecursionError in PyYAML's
+    composer: treated like a parse error."""
+    for candidate in (text, _sanitize_helm(text) if "{{" in text else None):
+        if candidate is None:
+            continue
         try:
-            return [d for d in yaml.compose_all(_sanitize_helm(text)) if d is not None]
-        except yaml.YAMLError:
-            return []
+            return [d for d in yaml.compose_all(candidate, Loader=_YAML_LOADER) if d is not None]
+        except (yaml.YAMLError, RecursionError):
+            continue
+    return []
 
 
 def _mapping_dict(node: Any) -> dict[str, tuple[Any, Any]]:
@@ -446,6 +473,8 @@ def _scalar_str(node: Any) -> str | None:
 
 
 def _analyze_k8s_yaml(text: str) -> ConfigAnalysis | None:
+    if not _K8S_KEYS.search(text):  # Kubernetes manifests have top-level apiVersion and kind
+        return None
     docs = _compose_yaml_docs(text)
     if not docs:
         return None
@@ -457,7 +486,8 @@ def _analyze_k8s_yaml(text: str) -> ConfigAnalysis | None:
     def line_snippet(ln: int) -> str:
         return raw_lines[ln - 1].strip() if 0 < ln <= len(raw_lines) else ""
 
-    def walk(node: Any, path: tuple[str, ...], kind: str) -> None:
+    def walk(node: Any, path: tuple[str, ...], kind: str, stack: list) -> None:
+        """One level: report what this mapping holds and push its children (iterative, see below)."""
         if isinstance(node, yaml.MappingNode):
             for k, v in node.value:
                 if not isinstance(k, yaml.ScalarNode):
@@ -524,10 +554,10 @@ def _analyze_k8s_yaml(text: str) -> ConfigAnalysis | None:
                                 _add_hit(out, seen, ln, ln, algo, "config.k8s.cipher_suites", line_snippet(ln))
                     continue
 
-                walk(v, subpath, kind)
+                stack.append((v, subpath))
         elif isinstance(node, yaml.SequenceNode):
             for item in node.value:
-                walk(item, path, kind)
+                stack.append((item, path))
 
     for doc in docs:
         top = _mapping_dict(doc)
@@ -535,7 +565,16 @@ def _analyze_k8s_yaml(text: str) -> ConfigAnalysis | None:
             continue  # Not a Kubernetes manifest: leave non-K8s YAML alone
         found_k8s = True
         kind = _scalar_str(top["kind"][1]) or ""
-        walk(doc, (), kind)
+        # Iterative, each node once: aliases share nodes, so a recursive walk can loop (`&a` inside itself)
+        # or grow exponentially (billion laughs).
+        stack: list[tuple[Any, tuple[str, ...]]] = [(doc, ())]
+        visited: set[int] = set()
+        while stack and len(visited) < _MAX_YAML_NODES:
+            node, path = stack.pop()
+            if id(node) in visited or len(path) > _MAX_YAML_DEPTH:
+                continue
+            visited.add(id(node))
+            walk(node, path, kind, stack)
 
     if not found_k8s:
         return None
