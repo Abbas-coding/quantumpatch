@@ -77,6 +77,35 @@ def _ssl_protocols(m: re.Match[str]) -> str:
     return f"{m.group(1)}TLSv1.2 TLSv1.3{m.group(3)}"
 
 
+def _tf_min_tls_replace(m: re.Match[str]) -> str:
+    """Upgrade a legacy Terraform TLS minimum version to the matching 1.2+ floor."""
+    prefix, val, quote = m.group(1), m.group(2), m.group(3)
+    u = val.upper()
+    if u.endswith(("_2016", "_2018", "_2019")):
+        new_val = "TLSv1.2_2021"
+    elif u.startswith("POLICY-MIN-TLS-1-0"):
+        new_val = "Policy-Min-TLS-1-2-2019-07"
+    elif u in {"TLS_1_0", "TLS_1_1"}:
+        new_val = "TLS_1_2"
+    elif u in {"TLS1_0", "TLS1_1"}:
+        new_val = "TLS1_2"
+    elif u in {"TLS10", "TLS11"}:
+        new_val = "TLS12"
+    else:
+        new_val = "TLSv1.2"
+    return f"{prefix}{new_val}{quote}"
+
+
+def _k8s_tls_min_replace(m: re.Match[str]) -> str:
+    new_val = "VersionTLS12" if m.group(2).lower().startswith("version") else "TLSV1_2"
+    return f"{m.group(1)}{new_val}{m.group(3)}"
+
+
+def _k8s_tls_max_replace(m: re.Match[str]) -> str:
+    new_val = "VersionTLS13" if m.group(2).lower().startswith("version") else "TLSV1_3"
+    return f"{m.group(1)}{new_val}{m.group(3)}"
+
+
 RULES: list[_Rule] = [
     # ---- MD5 / SHA-1 -> SHA-256 (same API, longer digest)
     _rule("py.hashlib", HASHES, {"python"}, r"\bhashlib\.(?:md5|sha1)\b", "hashlib.sha256", "hashlib -> sha256"),
@@ -116,6 +145,24 @@ RULES: list[_Rule] = [
           "ssl.TLSVersion.TLSv1_2", "TLSVersion -> TLSv1_2"),
     _rule("c.tls_version", {"TLS-Legacy"}, {"c", "cpp"}, r"\b(?:SSL3_VERSION|TLS1_VERSION|TLS1_1_VERSION)\b",
           "TLS1_2_VERSION", "OpenSSL legacy TLS version -> TLS1_2_VERSION"),
+    _rule("tf.tls_policy", {"TLS-Legacy"}, {"terraform"},
+          r"\bELBSecurityPolicy-(?:2015-\d+|2016-08|TLS-1-[01]|FS-2018-06|FS-1-1)[-\w]*\b",
+          "ELBSecurityPolicy-TLS13-1-2-2021-06", "ELB ssl_policy -> ELBSecurityPolicy-TLS13-1-2-2021-06"),
+    _rule("tf.tls_policy_12", {"TLS-1.2"}, {"terraform"},
+          r"\bELBSecurityPolicy-(?:TLS-1-2|FS-1-2)[-\w]*\b",
+          "ELBSecurityPolicy-TLS13-1-2-2021-06", "ELB TLS 1.2 policy -> ELBSecurityPolicy-TLS13-1-2-2021-06"),
+    _rule("tf.min_tls", {"TLS-Legacy", "TLS-1.2"}, {"terraform"},
+          r"""(\b(?:minimum_protocol_version|min_tls_version|minimum_tls_version|security_policy|tls_security_policy)\s*=\s*")([^"]+)(")""",
+          _tf_min_tls_replace, "Terraform TLS version -> TLS 1.2+"),
+    _rule("k8s.tls_min", {"TLS-Legacy"}, {"yaml"},
+          r"""(\b(?:minVersion|minProtocolVersion)\s*:\s*['"]?)(VersionTLS1[01]|TLSV1_[01])(['"]?)""",
+          _k8s_tls_min_replace, "Kubernetes TLS minVersion -> TLS 1.2"),
+    _rule("k8s.tls_max", {"TLS-1.2"}, {"yaml"},
+          r"""(\b(?:maxVersion|maxProtocolVersion)\s*:\s*['"]?)(VersionTLS12|TLSV1_2)(['"]?)""",
+          _k8s_tls_max_replace, "Kubernetes TLS maxVersion -> TLS 1.3"),
+    _rule("k8s.ssl_protocols", {"TLS-Legacy", "TLS-1.2"}, {"yaml"},
+          r"""((?:nginx\.ingress\.kubernetes\.io/)?ssl-protocols\s*:\s*['"]?)([^'"\n]+)(['"]?)""",
+          lambda m: f"{m.group(1)}TLSv1.2 TLSv1.3{m.group(3)}", "Kubernetes ssl-protocols -> TLSv1.2 TLSv1.3"),
     # ---- TLS 1.2 as the ceiling: allow 1.3
     _rule("js.maxVersion", {"TLS-1.2"}, JS, r"""\bmaxVersion(\s*:\s*)(['"])TLSv1\.2\2""",
           lambda m: f"maxVersion{m.group(1)}{m.group(2)}TLSv1.3{m.group(2)}", "maxVersion -> TLSv1.3"),

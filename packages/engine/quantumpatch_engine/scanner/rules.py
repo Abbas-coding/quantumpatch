@@ -177,7 +177,7 @@ def _weak_kdf(line: str, match: re.Match[str], language: str) -> bool:
 CODE = {"python", "javascript", "typescript", "java", "kotlin", "go", "csharp", "c", "cpp", "php", "ruby"}
 JS = {"javascript", "typescript"}
 JVM = {"java", "kotlin"}
-CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini", "env", "dockerfile"}
+CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini", "env", "dockerfile", "terraform"}
 
 # The COSE patterns have no literal prefix, so they're slow on big files: skip files without these.
 _COSE = ("COSE", "AlgorithmID", "alg:", "alg :", "alg\":", "alg\" :", "alg':", "alg' :")
