@@ -11,12 +11,18 @@ from typing import Any
 import click
 
 from quantumpatch_engine import (
-    apply_deterministic_tier1_fix,
+    Finding,
+    FixTier,
+    ScanDetail,
+    ScanMetrics,
+    ScanStatus,
+    TLSProbeError,
     apply_policy,
     audit_repo_dependencies,
     build_cbom,
     build_executive_report,
     build_sarif,
+    codemod_fix,
     compute_readiness_score,
     evaluate_gates,
     load_policy,
@@ -27,8 +33,6 @@ from quantumpatch_engine import (
     scan_repo_detailed,
     verify_patch,
 )
-from quantumpatch_engine.schemas import Finding, FixTier, ScanDetail, ScanMetrics, ScanStatus
-from quantumpatch_engine.tls import TLSProbeError
 
 
 def _write_or_echo(text: str, out_path: str | None) -> None:
@@ -46,11 +50,13 @@ def _format_table(
     suppressed_count: int,
     violations: list[str],
     compliance_profile: str,
+    noise_hidden_count: int = 0,
 ) -> str:
     active = [f for f in findings if not f.is_false_positive]
+    extra = f", noise hidden: {noise_hidden_count}" if noise_hidden_count else ""
     lines = [
         f"QuantumPatch PQC Scan ({compliance_profile}) | Readiness: {readiness_score:.1f}/100 | "
-        f"Findings: {len(active)} (suppressed: {suppressed_count})",
+        f"Findings: {len(active)} (suppressed: {suppressed_count}{extra})",
     ]
     if not active:
         lines.append("No active quantum-vulnerable cryptography detected.")
@@ -116,9 +122,18 @@ def _build_pr_markdown_summary(
     return "\n".join(lines)
 
 
-def _candidates_to_findings(scan_id: str, scan_result: Any) -> list[Finding]:
+def _candidates_to_findings(
+    scan_id: str,
+    scan_result: Any,
+    *,
+    include_noise: bool = False,
+) -> tuple[list[Finding], int]:
     out: list[Finding] = []
+    noise_hidden = 0
     for c in scan_result.candidates:
+        if c.likely_noise and not include_noise:
+            noise_hidden += 1
+            continue
         f = c.to_finding(
             scan_id,
             is_false_positive=bool(c.in_comment or c.detector == "mention"),
@@ -127,7 +142,7 @@ def _candidates_to_findings(scan_id: str, scan_result: Any) -> list[Finding]:
             exposure_score=7.0 if not c.in_test_file else 3.0,
         )
         out.append(f)
-    return out
+    return out, noise_hidden
 
 
 def _make_scan_detail(
@@ -208,6 +223,7 @@ def cli() -> None:
 @click.option("--markdown-summary", default=None, help="Write PR sticky summary Markdown to this file.")
 @click.option("--min-score", type=float, default=None, help="Override minimum readiness score gate (0-100).")
 @click.option("--fail-on-tier1", is_flag=True, default=False, help="Fail gate if any active Tier-1 finding remains.")
+@click.option("--include-noise", is_flag=True, default=False, help="Include likely_noise findings (hidden by default).")
 @click.option("--repo-url", default="", help="Optional repository URL for SARIF/CBOM metadata.")
 def scan_cmd(
     path: Path,
@@ -221,6 +237,7 @@ def scan_cmd(
     markdown_summary: str | None,
     min_score: float | None,
     fail_on_tier1: bool,
+    include_noise: bool,
     repo_url: str,
 ) -> None:
     """Run a deterministic PQC scan (full workspace or git diff) with policy gates."""
@@ -253,7 +270,7 @@ def scan_cmd(
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
 
-    raw_findings = _candidates_to_findings("cli", scan_result)
+    raw_findings, noise_hidden = _candidates_to_findings("cli", scan_result, include_noise=include_noise)
     active_findings, suppressed = apply_policy(raw_findings, policy)
     readiness = compute_readiness_score(active_findings, exclude_verified_fixes=False)
     gate_res = evaluate_gates(
@@ -305,6 +322,8 @@ def scan_cmd(
             "tier1_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_1_AUTO),
             "tier2_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_2_REVIEW),
             "suppressed_count": len(suppressed),
+            "noise_hidden_count": noise_hidden,
+            "test_paths": dict(scan_result.test_paths),
             "gate": gate_res.model_dump(),
             "findings": [f.model_dump(mode="json") for f in confirmed],
         }
@@ -319,6 +338,7 @@ def scan_cmd(
             suppressed_count=len(suppressed),
             violations=gate_res.violations,
             compliance_profile=policy.compliance_profile,
+            noise_hidden_count=noise_hidden,
         )
 
     _write_or_echo(rendered, out_path)
@@ -349,7 +369,7 @@ def fix_cmd(
         raise click.ClickException(str(exc)) from exc
 
     scan_res = scan_repo_detailed(root, max_candidates=10_000, per_algorithm_cap=10_000)
-    raw_findings = _candidates_to_findings("cli", scan_res)
+    raw_findings, _noise_hidden = _candidates_to_findings("cli", scan_res, include_noise=False)
     findings, _suppressed = apply_policy(raw_findings, policy)
     before_score = compute_readiness_score(findings, exclude_verified_fixes=True)
 
@@ -375,14 +395,30 @@ def fix_cmd(
         if cur_text is None:
             cur_text = target_file.read_text(encoding="utf-8", errors="replace")
 
-        patched_text = apply_deterministic_tier1_fix(cur_text, f.algorithm)
-        if patched_text == cur_text:
+        cm = codemod_fix(
+            cur_text,
+            algorithm=f.algorithm,
+            language=f.language,
+            line_start=f.line_start,
+            line_end=f.line_end,
+            file_path=f.file_path,
+            fingerprint=f.fingerprint,
+            repo_root=root,
+        )
+        if not cm.applied or cm.content == cur_text:
             updated_findings.append(f)
             results_summary.append(
-                {"file_path": f.file_path, "algorithm": f.algorithm, "status": "no_codemod"}
+                {
+                    "file_path": f.file_path,
+                    "line_start": f.line_start,
+                    "algorithm": f.algorithm,
+                    "status": "declined" if cm.reason else "no_codemod",
+                    "reason": cm.reason,
+                }
             )
             continue
 
+        patched_text = cm.content
         if verify:
             outcome = asyncio.run(verify_patch(root, f, patched_text, apply=(not dry_run)))
             passed = outcome.passed
@@ -400,8 +436,11 @@ def fix_cmd(
             results_summary.append(
                 {
                     "file_path": f.file_path,
+                    "line_start": f.line_start,
                     "algorithm": f.algorithm,
                     "status": status_label,
+                    "rule": cm.rule,
+                    "summary": cm.summary,
                     "syntax_ok": outcome.verification.syntax_ok,
                     "rescan_clean": outcome.verification.rescan_clean,
                     "errors": outcome.verification.errors,
@@ -415,8 +454,11 @@ def fix_cmd(
             results_summary.append(
                 {
                     "file_path": f.file_path,
+                    "line_start": f.line_start,
                     "algorithm": f.algorithm,
                     "status": "dry_run_unverified" if dry_run else "applied_unverified",
+                    "rule": cm.rule,
+                    "summary": cm.summary,
                 }
             )
 
@@ -437,7 +479,8 @@ def fix_cmd(
 
     click.echo(f"Readiness Score: {before_score:.1f} -> {after_score:.1f} ({'dry-run' if dry_run else 'applied'})")
     for item in results_summary:
-        click.echo(f"  [{item['status']}] {item['file_path']} ({item['algorithm']})")
+        reason = f" — {item['reason']}" if item.get("reason") else ""
+        click.echo(f"  [{item['status']}] {item['file_path']}:{item.get('line_start', 1)} ({item['algorithm']}){reason}")
 
 
 @cli.command("cbom")
@@ -446,6 +489,7 @@ def fix_cmd(
 @click.option("--profile", type=click.Choice(["NIST_PQC", "CNSA_2_0", "EU_PQC"]), default="NIST_PQC")
 @click.option("--shelf-life", type=click.IntRange(1, 50), default=10)
 @click.option("--repo-url", default="")
+@click.option("--include-noise", is_flag=True, default=False, help="Include likely_noise findings (hidden by default).")
 @click.option("--validate", is_flag=True, default=False, help="Validate CycloneDX 1.6 required structure.")
 def cbom_cmd(
     path: Path,
@@ -453,13 +497,15 @@ def cbom_cmd(
     profile: str,
     shelf_life: int,
     repo_url: str,
+    include_noise: bool,
     validate: bool,
 ) -> None:
     """Export and optionally validate a CycloneDX 1.6 Cryptographic Bill of Materials."""
     root = path.resolve()
     scan_res = scan_repo_detailed(root, max_candidates=10_000, per_algorithm_cap=10_000)
+    raw_findings, _noise_hidden = _candidates_to_findings("cli", scan_res, include_noise=include_noise)
     findings = rescore_findings(
-        _candidates_to_findings("cli", scan_res),
+        raw_findings,
         compliance_profile=profile,
         data_shelf_life_years=shelf_life,
     )

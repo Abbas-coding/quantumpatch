@@ -10,7 +10,7 @@ Licensed under **Apache-2.0** (see [`LICENSE`](LICENSE)).
 - **Native MCP config:** [`mcp_config.json`](mcp_config.json) registers `quantumpatch-mcp` using Antigravity's plugin MCP schema.
 - **Always-on guardrails:** [`rules/AGENTS.md`](rules/AGENTS.md) enforces Tier-1 vs Tier-2 boundaries whenever the plugin is enabled.
 - **Read-only subagent:** [`agents/pqc-auditor.md`](agents/pqc-auditor.md) declares `subagent: true`, `mainAgent: false`, and `tools: [read_file]` for isolated full-repo scans.
-- **Native `PostToolUse` hook (disabled by default):** [`hooks.json`](hooks.json) uses Antigravity's named-hook format with `"enabled": false`, matching `edit_file|write_file`, and runs `hooks/post_edit_scan.py --agent antigravity` (camelCase `toolCall.args.Path` stdin + strict protojson stdout).
+- **Native `PostToolUse` hook (disabled by default):** [`hooks.json`](hooks.json) uses Antigravity's named-hook format with `"enabled": false`, matching `edit_file|write_file`, and runs `./hooks/post_edit_scan.py --agent antigravity` (Antigravity executes plugin hooks with CWD set to the plugin folder and provides `PLUGIN_ROOT` in the environment; the script reads camelCase `toolCall.args.Path`, skips failed edits when `error` is present so tool errors are never hidden, and returns strict protojson `{}` / `overwriteResult`).
 
 ## Prerequisites
 

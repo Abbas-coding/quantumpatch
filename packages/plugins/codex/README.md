@@ -6,9 +6,9 @@ Licensed under **Apache-2.0** (see [`LICENSE`](LICENSE)).
 
 ## Codex-specific features
 
-- **Agent Plugins 1.0 manifest:** [`plugin.json`](plugin.json) declares `skills`, `mcpServers`, and `extensions.com.openai.interface` (`displayName`, `category: "Security"`, starter `defaultPrompt` entries), paired with [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json) for compatibility.
+- **Agent Plugins 1.0 manifest:** [`plugin.json`](plugin.json) declares `skills`, `mcpServers`, and `extensions.com.openai.interface` (`displayName`, `category: "Security"`, starter `defaultPrompt` entries).
 - **Clean Codex skills:** All four `SKILL.md` files use standard `name` / `description` frontmatter tuned for Codex's terminal and patch-verification workflow.
-- **Native `PostToolUse` hook:** [`hooks.json`](hooks.json) targets `Write|Edit` and runs `hooks/post_edit_scan.py --agent codex`, returning Codex's `{"additionalContext": "..."}` JSON format (off by default).
+- **Native `PostToolUse` hook:** [`hooks.json`](hooks.json) targets `Write|Edit`, resolves the script via `${CODEX_PLUGIN_ROOT}/hooks/post_edit_scan.py`, and runs with `--agent codex` (returning Codex's `{"additionalContext": "..."}` JSON format; off by default).
 
 ## Prerequisites
 

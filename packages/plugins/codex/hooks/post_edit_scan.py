@@ -1,7 +1,7 @@
 """Universal optional PostToolUse hook for QuantumPatch across Claude Code, Codex, and Antigravity.
 
 Off by default. Set ``QUANTUMPATCH_POST_EDIT_HOOK=1`` (or ``true``/``yes``/``on``) to enable.
-Uses only public ``quantumpatch_engine`` APIs.
+Imports exclusively from the top-level ``quantumpatch_engine`` public API.
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def extract_file_and_cwd(payload: dict) -> tuple[str | None, str | None]:
     return None, cwd
 
 
-def resolve_edited_file(payload: dict) -> tuple[Path, str] | None:
+def resolve_edited_file(payload: dict) -> tuple[Path, str, Path] | None:
     raw_path, cwd_raw = extract_file_and_cwd(payload)
     if not raw_path:
         return None
@@ -74,22 +74,22 @@ def resolve_edited_file(payload: dict) -> tuple[Path, str] | None:
         rel = target.relative_to(cwd).as_posix()
     except ValueError:
         rel = target.name
-    return target, rel
+    return target, rel, cwd
 
 
-def scan_edited_file(target: Path, rel_path: str) -> list[dict]:
+def scan_edited_file(target: Path, rel_path: str, cwd: Path) -> list[dict]:
     if target.stat().st_size > MAX_FILE_BYTES:
         return []
 
-    from quantumpatch_engine import scan_text
-    from quantumpatch_engine.scanner.engine import detect_language
+    from quantumpatch_engine import detect_language, detect_test_layout, scan_text
 
     lang = detect_language(target)
     if not lang:
         return []
 
     text = target.read_text(encoding="utf-8", errors="replace")
-    candidates = scan_text(rel_path, text, lang, False)
+    layout = detect_test_layout(cwd) if cwd.is_dir() else None
+    candidates = scan_text(rel_path, text, lang, include_mentions=False, test_layout=layout)
     return [
         {
             "line": c.line_start,
@@ -98,7 +98,7 @@ def scan_edited_file(target: Path, rel_path: str) -> list[dict]:
             "recommended_target": c.recommended_target,
         }
         for c in candidates
-        if not c.in_comment and c.detector != "mention"
+        if not c.in_comment and not c.likely_noise and c.detector != "mention"
     ]
 
 
@@ -116,7 +116,8 @@ def format_summary(rel_path: str, findings: list[dict], agent: str) -> str:
 
 def format_output(agent: str, summary: str) -> dict:
     if agent == "antigravity":
-        # Antigravity PostToolUse uses strict protojson: only {} or {"overwriteResult": "..."} is valid.
+        # Antigravity PostToolUse uses strict protojson ({} or {"overwriteResult": "..."}).
+        # Never called when payload["error"] is present so tool errors are never hidden.
         return {"overwriteResult": f"File updated.\n\n{summary}"}
     if agent == "codex":
         return {"additionalContext": summary}
@@ -155,13 +156,24 @@ def main(argv: list[str] | None = None) -> int:
         return _emit_noop(args.agent)
 
     agent = detect_agent(payload, args.agent)
+
+    # Never overwrite or hide a failed edit/write tool call (critical for Antigravity overwriteResult).
+    if payload.get("error"):
+        return _emit_noop(agent)
+
     resolved = resolve_edited_file(payload)
     if resolved is None:
         return _emit_noop(agent)
 
-    target, rel_path = resolved
+    target, rel_path, cwd = resolved
     try:
-        findings = scan_edited_file(target, rel_path)
+        findings = scan_edited_file(target, rel_path, cwd)
+    except ImportError as exc:
+        sys.stderr.write(
+            f"quantumpatch post-edit hook: could not import quantumpatch_engine ({exc}). "
+            "Install quantumpatch-engine in this Python interpreter or unset QUANTUMPATCH_POST_EDIT_HOOK.\n"
+        )
+        return _emit_noop(agent)
     except Exception:
         return _emit_noop(agent)
 

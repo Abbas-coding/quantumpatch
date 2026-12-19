@@ -21,26 +21,34 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from quantumpatch_engine import (
+    ALGOS,
+    CRYPTO_TARGET_MATRIX,
+    Finding,
+    FixTier,
+    PolicyConfig,
+    ScanDetail,
+    ScanStatus,
+    Severity,
     apply_deterministic_tier1_fix,
     apply_policy,
     audit_repo_dependencies,
     build_cbom,
+    codemod_fix,
     compute_readiness_score,
+    detect_language,
+    detect_test_layout,
     evaluate_gates,
     load_policy,
+    make_unified_diff,
     probe_tls,
     render_starter_policy_yaml,
     rescore_findings,
+    safe_resolve_path,
     scan_git_diff as engine_scan_git_diff,
     scan_repo_detailed,
     scan_text,
     verify_patch,
 )
-from quantumpatch_engine.scanner.engine import detect_language
-from quantumpatch_engine.scanner.rules import ALGOS
-from quantumpatch_engine.schemas import Finding, FixTier, ScanDetail, ScanStatus, Severity
-from quantumpatch_engine.tools import safe_resolve_path
-from quantumpatch_engine.verifier import make_unified_diff
 from quantumpatch_mcp.http_auth import (
     APIKeyAuthMiddleware,
     APIKeyVerifier,
@@ -75,17 +83,14 @@ async def scan_workspace(
     compliance_profile: str = "",
     data_shelf_life_years: int = 0,
     include_policy: bool = True,
+    include_noise: bool = False,
 ) -> dict[str, Any]:
     """Scan a local repository workspace for quantum-vulnerable cryptography with policy & readiness score."""
     root = Path(workspace_path).resolve()
     if not root.is_dir():
         raise ValueError(f"Workspace directory not found: {workspace_path}")
 
-    policy = await asyncio.to_thread(load_policy, root) if include_policy else await asyncio.to_thread(load_policy, root, None)
-    if not include_policy:
-        from quantumpatch_engine.policy import PolicyConfig
-
-        policy = PolicyConfig()
+    policy = await asyncio.to_thread(load_policy, root) if include_policy else PolicyConfig()
 
     if compliance_profile.strip():
         policy = policy.model_copy(update={"compliance_profile": compliance_profile.strip()})
@@ -93,16 +98,21 @@ async def scan_workspace(
         policy = policy.model_copy(update={"data_shelf_life_years": max(1, min(50, int(data_shelf_life_years)))})
 
     scan_res = await asyncio.to_thread(scan_repo_detailed, root, 10_000, 10_000)
-    raw_findings = [
-        c.to_finding(
-            "mcp",
-            is_false_positive=bool(c.in_comment or c.detector == "mention"),
-            base_urgency_score=min(10.0, max(4.0, round(c.vulnerability_score * 0.85, 2))),
-            urgency_score=min(10.0, max(4.0, round(c.vulnerability_score * 0.85, 2))),
-            exposure_score=7.0 if not c.in_test_file else 3.0,
+    noise_hidden = 0
+    raw_findings: list[Finding] = []
+    for c in scan_res.candidates:
+        if c.likely_noise and not include_noise:
+            noise_hidden += 1
+            continue
+        raw_findings.append(
+            c.to_finding(
+                "mcp",
+                is_false_positive=bool(c.in_comment or c.detector == "mention"),
+                base_urgency_score=min(10.0, max(4.0, round(c.vulnerability_score * 0.85, 2))),
+                urgency_score=min(10.0, max(4.0, round(c.vulnerability_score * 0.85, 2))),
+                exposure_score=7.0 if not c.in_test_file else 3.0,
+            )
         )
-        for c in scan_res.candidates
-    ]
     findings, suppressed = apply_policy(raw_findings, policy)
     score = compute_readiness_score(findings, exclude_verified_fixes=False)
     gate = evaluate_gates(findings, readiness_score=score, policy=policy, is_diff_mode=False, suppressed_count=len(suppressed))
@@ -117,13 +127,19 @@ async def scan_workspace(
         "tier1_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_1_AUTO),
         "tier2_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_2_REVIEW),
         "suppressed_count": len(suppressed),
+        "noise_hidden_count": noise_hidden,
+        "test_paths": dict(scan_res.test_paths),
         "gate": gate.model_dump(),
         "findings": [f.model_dump(mode="json") for f in confirmed],
     }
 
 
 @mcp.tool()
-async def scan_file(workspace_path: str, file_path: str) -> dict[str, Any]:
+async def scan_file(
+    workspace_path: str,
+    file_path: str,
+    include_noise: bool = False,
+) -> dict[str, Any]:
     """Scan a single path-jailed file inside a workspace for weak or quantum-vulnerable crypto."""
     root = Path(workspace_path).resolve()
     target = safe_resolve_path(root, file_path)
@@ -132,26 +148,38 @@ async def scan_file(workspace_path: str, file_path: str) -> dict[str, Any]:
     rel = target.relative_to(root).as_posix()
     text = await asyncio.to_thread(target.read_text, encoding="utf-8", errors="replace")
     lang = detect_language(target) or "unknown"
-    candidates = await asyncio.to_thread(scan_text, rel, text, lang, False)
+    layout = await asyncio.to_thread(detect_test_layout, root)
+    candidates = await asyncio.to_thread(scan_text, rel, text, lang, include_mentions=False, test_layout=layout)
+    noise_hidden = sum(1 for c in candidates if c.likely_noise and not include_noise)
+    visible = [c for c in candidates if include_noise or not c.likely_noise]
     return {
         "file_path": rel,
         "language": lang,
-        "findings_count": len(candidates),
-        "findings": [c.model_dump() for c in candidates],
+        "findings_count": len(visible),
+        "noise_hidden_count": noise_hidden,
+        "findings": [c.model_dump() for c in visible],
     }
 
 
 @mcp.tool()
-async def scan_git_diff(workspace_path: str, diff_ref: str = "HEAD") -> dict[str, Any]:
+async def scan_git_diff(
+    workspace_path: str,
+    diff_ref: str = "HEAD",
+    include_noise: bool = False,
+) -> dict[str, Any]:
     """Scan only lines added or modified relative to a git ref (e.g. 'HEAD' or 'origin/main...HEAD')."""
     root = Path(workspace_path).resolve()
     res = await asyncio.to_thread(engine_scan_git_diff, root, diff_ref, 10_000, 10_000)
+    non_comment = [c for c in res.candidates if not c.in_comment]
+    noise_hidden = sum(1 for c in non_comment if c.likely_noise and not include_noise)
+    visible = [c for c in non_comment if include_noise or not c.likely_noise]
     return {
         "workspace_path": str(root),
         "diff_ref": diff_ref,
         "files_scanned": res.files_scanned,
         "total_candidates": res.total_candidates,
-        "findings": [c.model_dump() for c in res.candidates if not c.in_comment],
+        "noise_hidden_count": noise_hidden,
+        "findings": [c.model_dump() for c in visible],
     }
 
 
@@ -162,6 +190,8 @@ async def suggest_and_verify_fix(
     algorithm: str,
     patched_content: str = "",
     apply: bool = False,
+    line_start: int = 0,
+    fingerprint: str = "",
 ) -> dict[str, Any]:
     """Generate and self-verify a PQC fix. Tier-2 asymmetric migrations are NEVER auto-applied."""
     root = Path(workspace_path).resolve()
@@ -193,19 +223,115 @@ async def suggest_and_verify_fix(
             "patch_diff": diff,
         }
 
-    candidate_text = patched_content if patched_content else apply_deterministic_tier1_fix(original, algorithm)
+    codemod_rule = ""
+    codemod_summary = ""
+    decline_reason = ""
+    effective_line = line_start if line_start > 0 else 1
+
+    if patched_content:
+        candidate_text = patched_content
+    elif line_start > 0:
+        cm = await asyncio.to_thread(
+            codemod_fix,
+            original,
+            algorithm=algorithm,
+            language=lang,
+            line_start=line_start,
+            file_path=rel,
+            fingerprint=fingerprint,
+            repo_root=root,
+        )
+        if not cm.applied:
+            return {
+                "file_path": rel,
+                "algorithm": algorithm,
+                "fix_tier": FixTier.TIER_1_AUTO.value,
+                "recommended_target": recommended_target,
+                "standard_ref": standard_ref,
+                "applied": False,
+                "auto_apply_blocked": False,
+                "codemod_applied": False,
+                "decline_reason": cm.reason,
+                "syntax_ok": True,
+                "rescan_clean": False,
+                "errors": [cm.reason] if cm.reason else ["No deterministic codemod available."],
+                "patch_diff": "",
+            }
+        candidate_text = cm.content
+        codemod_rule = cm.rule
+        codemod_summary = cm.summary
+    else:
+        layout = await asyncio.to_thread(detect_test_layout, root)
+        candidates = await asyncio.to_thread(scan_text, rel, original, lang, include_mentions=False, test_layout=layout)
+        matching = [
+            c
+            for c in candidates
+            if not c.in_comment and not c.likely_noise and c.algorithm.lower() == algorithm.strip().lower()
+        ]
+        if matching:
+            cur_text = original
+            applied_any = False
+            rules_used: list[str] = []
+            summaries: list[str] = []
+            declines: list[str] = []
+            effective_line = matching[0].line_start
+            for cand in matching:
+                cm = await asyncio.to_thread(
+                    codemod_fix,
+                    cur_text,
+                    algorithm=cand.algorithm,
+                    language=cand.language or lang,
+                    line_start=cand.line_start,
+                    line_end=cand.line_end,
+                    file_path=rel,
+                    fingerprint=cand.fingerprint,
+                    repo_root=root,
+                )
+                if cm.applied:
+                    cur_text = cm.content
+                    applied_any = True
+                    if cm.rule:
+                        rules_used.append(cm.rule)
+                    if cm.summary:
+                        summaries.append(cm.summary)
+                elif cm.reason:
+                    declines.append(cm.reason)
+            if not applied_any:
+                decline_reason = "; ".join(dict.fromkeys(declines)) or "No deterministic codemod available."
+                return {
+                    "file_path": rel,
+                    "algorithm": algorithm,
+                    "fix_tier": FixTier.TIER_1_AUTO.value,
+                    "recommended_target": recommended_target,
+                    "standard_ref": standard_ref,
+                    "applied": False,
+                    "auto_apply_blocked": False,
+                    "codemod_applied": False,
+                    "decline_reason": decline_reason,
+                    "syntax_ok": True,
+                    "rescan_clean": False,
+                    "errors": [decline_reason],
+                    "patch_diff": "",
+                }
+            candidate_text = cur_text
+            codemod_rule = ",".join(dict.fromkeys(rules_used))
+            codemod_summary = "; ".join(dict.fromkeys(summaries))
+        else:
+            candidate_text = apply_deterministic_tier1_fix(original, algorithm)
+
     finding = Finding(
         id="mcp-fix",
         scan_id="mcp",
         file_path=rel,
-        line_start=1,
-        line_end=1,
+        line_start=effective_line,
+        line_end=effective_line,
         language=lang,
         algorithm=algorithm,
         standard_ref=standard_ref,
         severity=Severity.HIGH,
         fix_tier=FixTier.TIER_1_AUTO,
         recommended_target=recommended_target,
+        fingerprint=fingerprint,
     )
     outcome = await verify_patch(root, finding, candidate_text, apply=apply)
     return {
@@ -216,6 +342,10 @@ async def suggest_and_verify_fix(
         "standard_ref": standard_ref,
         "applied": outcome.applied,
         "auto_apply_blocked": False,
+        "codemod_applied": bool(codemod_rule) or not bool(patched_content),
+        "codemod_rule": codemod_rule,
+        "codemod_summary": codemod_summary,
+        "decline_reason": decline_reason,
         "syntax_ok": outcome.verification.syntax_ok,
         "rescan_clean": outcome.verification.rescan_clean,
         "errors": outcome.verification.errors,
@@ -229,6 +359,7 @@ async def generate_cbom(
     repo_url: str = "",
     compliance_profile: str = "NIST_PQC",
     data_shelf_life_years: int = 10,
+    include_noise: bool = False,
 ) -> dict[str, Any]:
     """Generate a CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) for a local workspace."""
     root = Path(workspace_path).resolve()
@@ -236,7 +367,11 @@ async def generate_cbom(
         raise ValueError(f"Workspace directory not found: {workspace_path}")
     scan_res = await asyncio.to_thread(scan_repo_detailed, root, 10_000, 10_000)
     findings = rescore_findings(
-        [c.to_finding("mcp") for c in scan_res.candidates if not c.in_comment],
+        [
+            c.to_finding("mcp")
+            for c in scan_res.candidates
+            if not c.in_comment and (include_noise or not c.likely_noise)
+        ],
         compliance_profile=compliance_profile,
         data_shelf_life_years=data_shelf_life_years,
     )
@@ -271,8 +406,6 @@ async def probe_tls_endpoint(domain: str, port: int = 443) -> dict[str, Any]:
 @mcp.resource("quantumpatch://target-matrix")
 def get_target_matrix() -> str:
     """Return the locked NIST FIPS 203/204/205 PQC Cryptography Target Matrix."""
-    from quantumpatch_engine.llm.prompts import CRYPTO_TARGET_MATRIX
-
     return CRYPTO_TARGET_MATRIX
 
 

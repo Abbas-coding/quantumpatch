@@ -150,9 +150,8 @@ def test_codex_plugin_tailored_structure() -> None:
     assert iface["category"] == "Security"
     assert isinstance(iface["defaultPrompt"], list) and len(iface["defaultPrompt"]) == 3
 
-    compat = json.loads((root / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    assert compat["name"] == manifest["name"]
-    assert compat["version"] == manifest["version"]
+    compat = root / ".codex-plugin" / "plugin.json"
+    assert not compat.exists(), "Codex plugin should have a single root plugin.json (no duplicate .codex-plugin manifest)"
 
     mcp = json.loads((root / ".mcp.json").read_text(encoding="utf-8"))
     assert mcp["mcpServers"]["quantumpatch"]["command"] == "quantumpatch-mcp"
@@ -167,6 +166,7 @@ def test_codex_plugin_tailored_structure() -> None:
     hooks = json.loads((root / "hooks.json").read_text(encoding="utf-8"))
     entry = hooks["hooks"]["PostToolUse"][0]
     assert entry["matcher"] == "Write|Edit"
+    assert "${CODEX_PLUGIN_ROOT}/hooks/post_edit_scan.py" in entry["hooks"][0]["command"]
     assert "--agent codex" in entry["hooks"][0]["command"]
 
 
@@ -218,6 +218,7 @@ def test_antigravity_plugin_tailored_structure() -> None:
     assert hook_def["enabled"] is False
     entry = hook_def["PostToolUse"][0]
     assert entry["matcher"] == "edit_file|write_file"
+    assert "./hooks/post_edit_scan.py" in entry["hooks"][0]["command"]
     assert "--agent antigravity" in entry["hooks"][0]["command"]
 
 
@@ -300,3 +301,66 @@ def test_hook_clean_file_and_malformed_input(tmp_path: Path) -> None:
         assert res_claude.returncode == 0 and res_claude.stdout.strip() == ""
         res_agy = _run_hook("antigravity", raw, enabled=True)
         assert res_agy.returncode == 0 and json.loads(res_agy.stdout) == {}
+
+
+def test_antigravity_hook_never_hides_tool_error(tmp_path: Path) -> None:
+    vuln = tmp_path / "weak.py"
+    vuln.write_text("import hashlib\nd = hashlib.md5(b'data').hexdigest()\n", encoding="utf-8")
+
+    # Even when the file contains weak crypto, a failed edit (payload.error set) must NOT emit overwriteResult.
+    agy_error_payload = json.dumps({
+        "cwd": str(tmp_path),
+        "hookEventName": "PostToolUse",
+        "error": "edit_file failed: target text not found",
+        "toolCall": {"name": "edit_file", "args": {"Path": str(vuln)}},
+    })
+    res = _run_hook("antigravity", agy_error_payload, enabled=True)
+    assert res.returncode == 0
+    assert json.loads(res.stdout) == {}
+
+
+def test_hook_prints_stderr_hint_when_engine_import_fails(tmp_path: Path) -> None:
+    vuln = tmp_path / "weak.py"
+    vuln.write_text("import hashlib\nd = hashlib.md5(b'data').hexdigest()\n", encoding="utf-8")
+    payload = json.dumps({"cwd": str(tmp_path), "tool_input": {"file_path": "weak.py"}})
+
+    # Shadow quantumpatch_engine with a broken stub via PYTHONPATH so ImportError triggers cleanly.
+    fake_pkg = tmp_path / "shadow_pkg"
+    fake_pkg.mkdir()
+    (fake_pkg / "quantumpatch_engine.py").write_text("raise ImportError('simulated missing engine')\n", encoding="utf-8")
+
+    env = dict(os.environ, QUANTUMPATCH_POST_EDIT_HOOK="1", PYTHONPATH=str(fake_pkg))
+    res = subprocess.run(
+        [sys.executable, str(PLUGINS_ROOT / "shared" / "post_edit_scan.py"), "--agent", "claude"],
+        input=payload,
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert res.returncode == 0
+    assert res.stdout.strip() == ""
+    assert "could not import quantumpatch_engine" in res.stderr
+
+
+def test_consumers_import_only_from_engine_public_api() -> None:
+    """Enforce that plugins, CLI, and MCP import exclusively from top-level quantumpatch_engine."""
+    import ast
+
+    packages_root = PLUGINS_ROOT.parent
+    files_to_check = [
+        PLUGINS_ROOT / "shared" / "post_edit_scan.py",
+        *sorted((packages_root / "cli" / "quantumpatch_cli").glob("*.py")),
+        *sorted((packages_root / "mcp" / "quantumpatch_mcp").glob("*.py")),
+    ]
+    violations: list[str] = []
+    for path in files_to_check:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("quantumpatch_engine."):
+                violations.append(f"{path.relative_to(packages_root)}:{node.lineno} imports {node.module}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("quantumpatch_engine."):
+                        violations.append(f"{path.relative_to(packages_root)}:{node.lineno} imports {alias.name}")
+    assert violations == [], f"Private engine submodule imports found:\n" + "\n".join(violations)

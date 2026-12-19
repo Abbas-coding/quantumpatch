@@ -122,3 +122,43 @@ async def test_mcp_scan_git_diff(tmp_path: Path) -> None:
     res = await scan_git_diff(str(tmp_path), diff_ref="HEAD")
     algos = [item["algorithm"] for item in res["findings"]]
     assert algos == ["MD5"]
+
+
+async def test_mcp_hides_likely_noise_uses_test_layout_and_codemod_fix(tmp_path: Path) -> None:
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = qa_suite\n", encoding="utf-8")
+    qa_dir = tmp_path / "qa_suite"
+    qa_dir.mkdir()
+    (qa_dir / "check_hash.py").write_text(
+        "import hashlib\ndef test_md5():\n    return hashlib.md5(b'a').hexdigest()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "passwords.py").write_text(
+        "import hashlib\ndef hash_password(password: str) -> str:\n    return hashlib.md5(password.encode()).hexdigest()\n",
+        encoding="utf-8",
+    )
+
+    # 1. scan_workspace hides likely_noise by default and reports test_paths
+    ws_default = await scan_workspace(str(tmp_path))
+    assert any(k.rstrip("/") == "qa_suite" for k in ws_default["test_paths"])
+    assert ws_default["noise_hidden_count"] >= 1
+    assert all(f["file_path"] == "passwords.py" for f in ws_default["findings"])
+
+    ws_noisy = await scan_workspace(str(tmp_path), include_noise=True)
+    assert ws_noisy["noise_hidden_count"] == 0
+    assert ws_noisy["confirmed_count"] > ws_default["confirmed_count"]
+
+    # 2. scan_file wires detect_test_layout(root) so qa_suite/check_hash.py is recognized as test noise
+    sf_default = await scan_file(str(tmp_path), "qa_suite/check_hash.py")
+    assert sf_default["findings_count"] == 0
+    assert sf_default["noise_hidden_count"] == 1
+
+    sf_noisy = await scan_file(str(tmp_path), "qa_suite/check_hash.py", include_noise=True)
+    assert sf_noisy["findings_count"] == 1
+    assert sf_noisy["findings"][0]["in_test_file"] is True
+
+    # 3. suggest_and_verify_fix uses codemod_fix and declines password-hashing MD5 instead of swapping to SHA-256
+    declined = await suggest_and_verify_fix(str(tmp_path), "passwords.py", "MD5", apply=True)
+    assert declined["applied"] is False
+    assert declined["codemod_applied"] is False
+    assert declined["decline_reason"]
+    assert "hashlib.md5" in (tmp_path / "passwords.py").read_text(encoding="utf-8")
