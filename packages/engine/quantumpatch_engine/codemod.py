@@ -33,6 +33,7 @@ from quantumpatch_engine.scanner.engine import (
     iter_source_files,
     scan_text,
 )
+from quantumpatch_engine.scanner.layout import detect_test_layout
 from quantumpatch_engine.scanner.rules import PASSWORD_NAME
 
 
@@ -152,7 +153,9 @@ def _enclosing_function(lines: list[str], line_no: int) -> str | None:
 def _password_caller(repo_root: Path, language: str, func: str) -> str | None:
     """"path:line" of a call to `func` that passes a password-named value (product code before tests)."""
     call = re.compile(rf"\b{re.escape(func)}\s*\(([^\n]*)")
-    files = sorted(iter_source_files(repo_root), key=lambda f: is_test_path(f[0].relative_to(repo_root).as_posix()))
+    layout = detect_test_layout(repo_root)
+    files = sorted(iter_source_files(repo_root),
+                   key=lambda f: is_test_path(f[0].relative_to(repo_root).as_posix(), layout))
     for path, lang in files:
         if lang not in _CALLER_LANGS.get(language, {language}):
             continue

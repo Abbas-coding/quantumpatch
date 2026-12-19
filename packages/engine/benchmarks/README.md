@@ -44,12 +44,20 @@ next detector needs a new one.
 | Detector | Held-out repo | Shown | Precision shown | Recall | Recall shown |
 |---|---|---:|---:|---:|---:|
 | JS/TS Tree-sitter analyzer (2026-12) | openid-client | 34 (regex only: 40) | 15% (regex only: 12%) | 100% | 83% |
+| Test folders from the project's test setup (2026-12) | web-push | 6 | 67% | 80% | 80% |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
 doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
 (`throw CodedTypeError("...")`) wasn't treated as a message. Factory-made errors and `test-*` file names
 were fixed afterwards (now 28 shown, 18%). Recognising test folders from what a project's `package.json`
-test scripts run is left for the manifest work, rather than adding these folder names to a list.
+test scripts run came next (scanner/layout.py): openid-client went to 5 shown, all real.
+
+What web-push showed: its tests are in `test/`, so the new detector had nothing to add there, but its
+test script (`mocha test/test*`) exposed a bug (a glob was cut at the wildcard, giving `test/test`; now
+cut back to the folder). Its other false positives are a curve name taken for the wrong algorithm:
+`createECDH('prime256v1')` is reported as ECDSA too, which is wrong where the key agreement happens and
+right where the same call only generates a VAPID signing key. Telling them apart needs following the
+keys, so it's left. The older `aesgcm` Web Push encoding (AES-128-GCM) is a miss.
 
 ## Labelling rules
 

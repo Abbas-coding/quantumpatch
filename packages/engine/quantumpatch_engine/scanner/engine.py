@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from quantumpatch_engine.scanner import js_ast
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.keys import find_keys
+from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
 from quantumpatch_engine.scanner.rules import (
     ALGOS,
     MENTION_RULES,
@@ -49,7 +50,9 @@ SKIP_SUFFIXES = (".min.js", ".map", "-lock.json", ".lock", ".bundle.js")
 MAX_FILE_BYTES = 512 * 1024
 # Folders whose code doesn't ship: tests, fixtures, examples and documentation.
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures", "fixture", "mocks",
-             "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata", "docs", "doc"}
+             "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata", "docs", "doc",
+             # Gradle / Android source sets and Cypress (tool conventions)
+             "androidtest", "integrationtest", "testfixtures", "cypress"}
 TEST_FILE_RE = re.compile(r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Test\.java$)")
 
 
@@ -66,10 +69,13 @@ def compute_fingerprint(file_path: str, algorithm: str, line_text: str, occurren
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
-def is_test_path(rel: str) -> bool:
-    """Path-segment based: tests/x.py, test_x.py, x_test.go, x.spec.js -> True; key_tester.py -> False."""
+def is_test_path(rel: str, layout: TestLayout | None = None) -> bool:
+    """tests/x.py, test_x.py, x_test.go, x.spec.js -> True; key_tester.py -> False. With the repo's
+    `layout` (detect_test_layout), also the folders and files its own test setup runs."""
     parts = rel.split("/")
-    return any(d.lower() in TEST_DIRS for d in parts[:-1]) or bool(TEST_FILE_RE.match(parts[-1]))
+    if any(d.lower() in TEST_DIRS for d in parts[:-1]) or TEST_FILE_RE.match(parts[-1]):
+        return True
+    return bool(layout and layout.contains(rel))
 
 
 class Candidate(BaseModel):
@@ -90,7 +96,7 @@ class Candidate(BaseModel):
     snippet_start_line: int
     in_comment: bool = False
     in_test_file: bool = False
-    # In a comment, in a test file, or only a mention of the name. In the benchmark 552 of 553 such hits
+    # In a comment, in a test file, or only a mention of the name. In the benchmark 601 of 602 such hits
     # were noise, so consumers hide these by default; they stay in the results for a full inventory.
     likely_noise: bool = False
     # Stable identity across commits (see compute_fingerprint); use it to match suppressions and
@@ -122,6 +128,8 @@ class ScanResult(BaseModel):
     all_candidates: list[Candidate] = Field(default_factory=list)
     total_candidates: int = 0
     files_scanned: int = 0
+    # Folders ("tap/") and files the repo's own test setup runs, with the reason (see scanner/layout.py).
+    test_paths: dict[str, str] = Field(default_factory=dict)
     languages: dict[str, int] = Field(default_factory=dict)
     algorithms: dict[str, int] = Field(default_factory=dict)
     duration_ms: int = 0
@@ -145,11 +153,11 @@ def _snippet(lines: list[str], start: int, end: int, ctx: int = 3) -> tuple[str,
 
 def _make_candidate(rel: str, language: str, lines: list[str], line_start: int, line_end: int,
                     algorithm: str, rule_id: str, detector: str, confidence: float,
-                    matched: str, in_comment: bool = False) -> Candidate | None:
+                    matched: str, in_comment: bool = False, layout: TestLayout | None = None) -> Candidate | None:
     info = ALGOS.get(algorithm)
     if info is None:
         return None
-    in_test = is_test_path(rel)
+    in_test = is_test_path(rel, layout)
     snippet, snip_start = _snippet(lines, line_start, line_end)
     rank = info.vulnerability * confidence * (0.4 if in_comment else 1.0) * (0.7 if in_test else 1.0)
     cid = hashlib.sha256(f"{rel}:{line_start}:{algorithm}".encode()).hexdigest()[:12]
@@ -308,15 +316,16 @@ def _password_name(args: list[ast.AST]) -> str | None:
 # --------------------------------------------------------------------------- engine
 
 def scan_text(rel_path: str, text: str, language: str | None = None,
-              include_mentions: bool = True) -> list[Candidate]:
-    """Scan a single file's text (also used by the verifier's re-scan)."""
+              include_mentions: bool = True, test_layout: TestLayout | None = None) -> list[Candidate]:
+    """Scan a single file's text (also used by the verifier's re-scan). Pass the repo's `test_layout`
+    (detect_test_layout) so tests outside the usual folder names are marked too."""
     language = language or detect_language(Path(rel_path)) or "unknown"
     lines = text.splitlines()
     found: dict[tuple[int, str], Candidate] = {}
 
     if language == "python":
         for ls, le, algo, rule, matched in scan_python_ast(text) or []:
-            c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", 0.95, matched)
+            c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", 0.95, matched, layout=test_layout)
             if c:
                 found[(ls, algo)] = c
 
@@ -325,7 +334,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     if js:
         for ls, le, algo, rule, matched in js.hits:
             conf = 0.85 if rule == "js.random_secret" else 0.95
-            c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", conf, matched)
+            c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", conf, matched, layout=test_layout)
             if c:
                 found[(ls, algo)] = c
 
@@ -335,7 +344,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
         if comments is None:
             comments = CommentMap(text, language)
         c = _make_candidate(rel_path, language, lines, hit.line, hit.line, hit.algorithm, "key.parsed", "key",
-                            0.95, hit.detail, comments.in_comment(hit.line, hit.col))
+                            0.95, hit.detail, comments.in_comment(hit.line, hit.col), layout=test_layout)
         if c:
             found[(hit.line, hit.algorithm)] = c
 
@@ -378,7 +387,8 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                 if detector == "regex" and quiet(m):
                     hit_detector, confidence = "mention", 0.3
                 c = _make_candidate(rel_path, language, lines, idx, idx, rule.algorithm, rule.rule_id,
-                                    hit_detector, confidence, m.group(0), comments.in_comment(idx, m.start()))
+                                    hit_detector, confidence, m.group(0), comments.in_comment(idx, m.start()),
+                                    layout=test_layout)
                 if c:
                     found[(idx, rule.algorithm)] = c
         hit_lines = {k[0] for k in found}
@@ -431,13 +441,14 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
     all_cands: list[Candidate] = []
     langs: Counter[str] = Counter()
     files = 0
+    layout = detect_test_layout(root)
     for p, lang in iter_source_files(root):
         text = _read_text(p)
         if text is None:
             continue
         files += 1
         langs[lang] += 1
-        all_cands.extend(scan_text(p.relative_to(root).as_posix(), text, lang))
+        all_cands.extend(scan_text(p.relative_to(root).as_posix(), text, lang, test_layout=layout))
 
     # Finding ids are unique per workspace: salt with root path so rescanning never collides.
     salt = root.as_posix()
@@ -465,6 +476,7 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
         all_candidates=ranked,
         total_candidates=len(all_cands),
         files_scanned=files,
+        test_paths=layout.reasons(),
         languages=dict(langs),
         algorithms=dict(Counter(c.algorithm for c in all_cands)),
         duration_ms=int((time.perf_counter() - t0) * 1000),
