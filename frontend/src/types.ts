@@ -108,7 +108,16 @@ export interface Finding {
   patch_diff: string;
   /** Backend types this as VerificationResult | dict; may be {} before a fix. */
   verification_json: Partial<VerificationResult>;
+  /** Engine stateful-data classifier: "stored" / "external" mean swapping the algorithm would break
+   *  existing data or another system, so the finding is Tier 2c (migrate, never auto-patched). */
+  data_impact?: DataImpact;
+  data_impact_reason?: string;
+  /** Migration steps for Tier 2c findings (rehash on login, dual-write, dual-read...). */
+  data_impact_plan?: string;
 }
+
+export type { DataImpact } from "@/lib/data-impact";
+import type { DataImpact } from "@/lib/data-impact";
 
 export interface ScanMetrics {
   total_candidates: number;

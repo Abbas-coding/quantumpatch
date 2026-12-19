@@ -38,6 +38,7 @@ from quantumpatch_engine.scanner.engine import (
 )
 from quantumpatch_engine.scanner.layout import detect_test_layout
 from quantumpatch_engine.scanner.rules import PASSWORD_NAME
+from quantumpatch_engine.stateful import PLANS, classify_data_impact
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,9 @@ class CodemodResult:
     rule: str = ""        # the rule(s) that applied, e.g. "py.hashlib"
     summary: str = ""     # what changed, for logs and PR text
     reason: str = ""      # why it was declined
+    # When declined because existing data or another system depends on the algorithm (Tier-2c): the steps
+    # to migrate instead (rehash on login, dual-write, dual-read...). See stateful.classify_data_impact.
+    migration_plan: str = ""
 
 
 @dataclass(frozen=True)
@@ -244,8 +248,8 @@ def _password_caller(repo_root: Path, language: str, func: str) -> str | None:
     return None
 
 
-def _decline(content: str, reason: str) -> CodemodResult:
-    return CodemodResult(False, content, reason=reason)
+def _decline(content: str, reason: str, plan: str = "") -> CodemodResult:
+    return CodemodResult(False, content, reason=reason, migration_plan=plan)
 
 
 def _hits(content: str, file_path: str, language: str) -> list:
@@ -492,15 +496,22 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
         return _decline(content, "ssl.PROTOCOL_* becomes PROTOCOL_TLS_CLIENT or PROTOCOL_TLS_SERVER depending on "
                                  "whether this is a client or a server")
     if algorithm in HASHES and any(PASSWORD_NAME.search(w) for w in re.findall(r"[A-Za-z_]\w*", window)):
-        return _decline(content, "a password is hashed here: use Argon2id or bcrypt, not a faster hash")
+        return _decline(content, "a password is hashed here: use Argon2id or bcrypt, not a faster hash",
+                        PLANS["password"])
     if algorithm == "MD5" and _INTEROP.search(window):
-        return _decline(content, "a protocol or file format here expects MD5 (Content-MD5, ETag, .md5 files)")
+        return _decline(content, "a protocol or file format here expects MD5 (Content-MD5, ETag, .md5 files)",
+                        PLANS["external"])
     if algorithm in HASHES and repo_root is not None:
         func = _enclosing_function(content.splitlines(), first)
         caller = _password_caller(Path(repo_root), language, func) if func else None
         if caller:
             return _decline(content, f"{func}() is called with a password at {caller}: use Argon2id or bcrypt "
-                                     "and migrate the stored hashes")
+                                     "and migrate the stored hashes", PLANS["password"])
+    impact = classify_data_impact(content, algorithm=algorithm, language=language, line_start=first, line_end=last,
+                                  file_path=file_path, repo_root=repo_root)
+    if impact.blocks_auto_fix:
+        return _decline(content, f"existing data depends on {algorithm} here: {impact.reason} (Tier-2c, "
+                                 "migrate instead of swapping)", impact.plan)
 
     comments = CommentMap(content, language)
     rules = [r for r in RULES if algorithm in r.algorithms and language in r.languages]

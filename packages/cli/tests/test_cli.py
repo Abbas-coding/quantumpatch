@@ -197,6 +197,7 @@ def test_cli_fix_uses_codemod_fix_and_declines_password_hash(tmp_path: Path) -> 
     # Password hashing must be declined by codemod_fix with a clear reason, not swapped to SHA-256
     assert by_file["passwords.py"]["status"] == "declined"
     assert by_file["passwords.py"]["reason"]
+    assert "Rehash on login" in by_file["passwords.py"]["migration_plan"]
     assert "hashlib.md5" in (tmp_path / "passwords.py").read_text(encoding="utf-8")
 
 

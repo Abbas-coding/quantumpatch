@@ -7,6 +7,7 @@ change between releases. See "Public API" in the README and tests/test_public_ap
 
 from quantumpatch_engine.cbom import build_cbom, generate_cbom
 from quantumpatch_engine.codemod import CodemodResult, apply_deterministic_tier1_fix, codemod_fix
+from quantumpatch_engine.stateful import DataImpact, classify_data_impact
 from quantumpatch_engine.diff_scan import get_git_diff_changed_lines, scan_git_diff
 from quantumpatch_engine.policy import (
     PolicyConfig,
@@ -66,12 +67,14 @@ __all__ = [
     "Severity",
     "TLSProbeError",
     "CodemodResult",
+    "DataImpact",
     "apply_deterministic_tier1_fix",
     "apply_policy",
     "audit_repo_dependencies",
     "build_cbom",
     "build_executive_report",
     "build_sarif",
+    "classify_data_impact",
     "codemod_fix",
     "compute_fingerprint",
     "compute_readiness_score",

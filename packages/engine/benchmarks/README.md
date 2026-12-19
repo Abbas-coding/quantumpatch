@@ -18,6 +18,21 @@ python packages/engine/benchmarks/run.py --update-results    # rewrite RESULTS.m
   (comment, test file, mention-only), which is what users see by default. If "Recall shown" drops
   below "Recall", a real use is being hidden as noise.
 
+## Data impact (Tier 2c)
+
+`data_impact.py` measures the stateful-data classifier the same way. Each `data_impact/<repo>.yaml`
+pins a repository and labels every shown hash or cipher finding `block` (swapping it would break stored
+or external data) or `safe`. Recall is the share of `block` findings the classifier blocks, precision
+the share of blocked findings that should be. It exits 1 when a finding has no label.
+
+```bash
+python packages/engine/benchmarks/data_impact.py
+```
+
+mybb was held out while the classifier was written: at freeze it blocked 12 of 89 unsafe swaps (13%
+recall, 92% precision); after fixing the general causes it found (digests used as keys, values saved
+through arrays, string contents deciding "cache", protocol hints a few lines away) 84 of 89 (94%, 95%).
+
 ## When the scanner changes
 
 Every hit must have a label, or the run fails. After changing rules or detectors:

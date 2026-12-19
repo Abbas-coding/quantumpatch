@@ -71,25 +71,41 @@ async def test_codemod_fixes_what_is_safe_and_skips_the_rest_without_an_llm(tmp_
     assert "+    return hashlib.sha256(data).hexdigest()" in checksum["patch_diff"]
 
     # Same file, same algorithm: the password one must not count as fixed just because the file
-    # has fewer MD5 hits now.
+    # has fewer MD5 hits now. It is Tier 2c (stored hashes), so the reason says why and points to the plan.
     assert password["skipped"] is True
-    assert "password" in password["skip_reason"]
+    assert "password" in password["skip_reason"] and "Tier-2c" in password["skip_reason"]
     assert not password["syntax_ok"]
     text = (repo / "app.py").read_text()
     assert "return hashlib.sha256(data)" in text and "hashlib.md5(password.encode())" in text
 
 
+TLS_SOURCE = (
+    "import hashlib\n"
+    "import ssl\n"
+    "\n"
+    "def checksum(data):\n"
+    "    return hashlib.md5(data).hexdigest()\n"
+    "\n"
+    "\n"
+    "\n"
+    "\n"
+    "ctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)\n"
+)
+
+
+class ConfiguredRouter:
+    is_configured = True
+    config = SimpleNamespace(strong_model="fake-strong", fast_model="fake-fast")
+
+
 async def test_ai_is_only_asked_when_no_codemod_applies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scan_id, repo, _ = await make_scan(tmp_path)
+    # ssl.PROTOCOL_TLSv1: the codemod can't tell a client from a server, so the AI is asked.
+    scan_id, repo, _ = await make_scan(tmp_path, TLS_SOURCE)
     asked: list[int] = []
 
     async def fake_ai(*, finding, original_content, **_):
         asked.append(finding.line_start)
-        return original_content.replace("hashlib.md5(password.encode())", "argon2_hash(password)")
-
-    class ConfiguredRouter:
-        is_configured = True
-        config = SimpleNamespace(strong_model="fake-strong", fast_model="fake-fast")
+        return original_content.replace("ssl.PROTOCOL_TLSv1", "ssl.PROTOCOL_TLS_CLIENT")
 
     monkeypatch.setattr(fix_graph, "LLMRouter", ConfiguredRouter)
     monkeypatch.setattr(fix_graph, "_generate_remediated_content", fake_ai)
@@ -97,10 +113,30 @@ async def test_ai_is_only_asked_when_no_codemod_applies(tmp_path: Path, monkeypa
     after = by_line((await db.get_scan(scan_id)).findings)
 
     assert asked == [10]
-    assert after[4]["method"].startswith("codemod")
+    assert after[5]["method"].startswith("codemod")
     assert after[10]["method"] == "AI patch (fake-strong)"
     assert after[10]["syntax_ok"] and after[10]["rescan_clean"]
-    assert "argon2_hash(password)" in (repo / "app.py").read_text()
+    assert "ssl.PROTOCOL_TLS_CLIENT" in (repo / "app.py").read_text()
+
+
+async def test_a_tier_2c_finding_gets_a_review_diff_but_is_never_applied(tmp_path: Path,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    # Stored password hashes: swapping MD5 would lock every user out, so the AI drafts a migration for review.
+    scan_id, repo, findings = await make_scan(tmp_path)
+    password = next(f for f in findings if f.line_start == 10)
+    assert (password.fix_tier.value, password.data_impact) == ("tier_2_review", "stored")
+
+    async def fake_ai(*, finding, original_content, **_):
+        return original_content.replace("hashlib.md5(password.encode())", "argon2_hash(password)")
+
+    monkeypatch.setattr(fix_graph, "LLMRouter", ConfiguredRouter)
+    monkeypatch.setattr(fix_graph, "_generate_remediated_content", fake_ai)
+    await fix_graph.run_fix_pipeline(scan_id)
+    after = by_line((await db.get_scan(scan_id)).findings)
+
+    assert "+    user.pw = argon2_hash(password)" in after[10]["patch_diff"]   # a review diff...
+    assert "hashlib.md5(password.encode())" in (repo / "app.py").read_text()  # ...never applied
+    assert after[4]["method"].startswith("codemod")                           # the checksum still is
 
 
 async def test_a_patch_that_leaves_the_finding_in_place_is_not_verified(tmp_path: Path,

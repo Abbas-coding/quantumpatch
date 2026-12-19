@@ -12,6 +12,7 @@ import type { Finding, SuppressionKind } from "@/types";
 import { isVerified, severityTone, shikiLang, snippetStartLine, WAVE_LABEL } from "@/lib/format";
 import { CodeBlock } from "./CodeBlock";
 import { DiffView } from "./DiffView";
+import { isTier2c } from "@/lib/data-impact";
 import { TierBadge, VerifyBadges } from "./FindingsTable";
 import { PatchRefiner } from "./PatchRefiner";
 
@@ -129,6 +130,10 @@ function Factor({ label, value, hint }: { label: string; value: number; hint: st
   );
 }
 
+function capitalize(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
 export function FindingDrawer({
   finding,
   shelfLife,
@@ -182,8 +187,10 @@ export function FindingDrawer({
                   ) : (
                     <>
                       <span className="rounded border border-abyss-3 px-1.5 py-0.5 capitalize text-vellum/80">{f.severity}</span>
-                      <span className="rounded border border-abyss-3 px-1.5 py-0.5 text-vellum/80">{WAVE_LABEL[f.migration_wave]}</span>
-                      <TierBadge tier={f.fix_tier} />
+                      <span className="rounded border border-abyss-3 px-1.5 py-0.5 text-vellum/80">
+                        {isTier2c(f) ? `Wave ${f.migration_wave} · Data migration` : WAVE_LABEL[f.migration_wave]}
+                      </span>
+                      <TierBadge tier={f.fix_tier} impact={f.data_impact} />
                       <VerifyBadges f={f} />
                     </>
                   )}
@@ -205,6 +212,24 @@ export function FindingDrawer({
                   </div>
                 </section>
 
+                {!f.is_false_positive && isTier2c(f) && (
+                  <section aria-labelledby="impact-h" className="rounded-lg border border-brass/30 bg-brass/[0.05] p-4 sm:p-5">
+                    <h3 id="impact-h" className="text-sm font-medium text-brass">
+                      {f.data_impact === "stored" ? "Existing data depends on this" : "Another system depends on this"}
+                    </h3>
+                    <p className="mt-2 max-w-[72ch] text-[15px] leading-relaxed text-vellum/90">
+                      {capitalize(f.data_impact_reason ?? "")}. Swapping the algorithm in place would break it, so
+                      this is never auto-patched.
+                    </p>
+                    {f.data_impact_plan && (
+                      <>
+                        <h4 className="mt-4 text-[13px] text-mist">Migration plan</h4>
+                        <p className="mt-1 max-w-[72ch] text-[14px] leading-relaxed text-vellum/90">{f.data_impact_plan}</p>
+                      </>
+                    )}
+                  </section>
+                )}
+
                 <section aria-labelledby="ai-h" className="rounded-lg border border-lattice/20 bg-lattice/[0.04] p-4 sm:p-5">
                   <h3 id="ai-h" className="text-sm font-medium text-lattice">
                     AI reasoning
@@ -225,7 +250,7 @@ export function FindingDrawer({
                         <dd className="mt-0.5 text-vellum/90">{f.standard_ref}</dd>
                       </div>
                     )}
-                    {!f.is_false_positive && f.fix_tier === "tier_2_review" && (
+                    {!f.is_false_positive && f.fix_tier === "tier_2_review" && !isTier2c(f) && (
                       <div>
                         <dt className="flex items-center gap-1 text-mist">
                           <Clock className="size-3.5" /> Harvest-now, decrypt-later window
@@ -278,7 +303,10 @@ export function FindingDrawer({
                       )}
                       {f.fix_tier === "tier_2_review" && (
                         <span className="inline-flex items-center gap-1.5 text-xs text-brass">
-                          <TriangleAlert className="size-3.5" /> Needs human review. Asymmetric changes are never auto-applied.
+                          <TriangleAlert className="size-3.5" />{" "}
+                          {isTier2c(f)
+                            ? "Needs a data migration. Changes to stored or shared data are never auto-applied."
+                            : "Needs human review. Asymmetric changes are never auto-applied."}
                         </span>
                       )}
                     </div>

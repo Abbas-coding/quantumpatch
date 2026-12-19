@@ -449,6 +449,20 @@ def fix_cmd(
     staged_texts: dict[str, str] = {}
 
     for f in findings:
+        if not f.is_false_positive and f.data_impact in {"stored", "external"}:
+            # Tier 2c: the swap would break existing data or another system. Say why, with the migration plan.
+            updated_findings.append(f)
+            results_summary.append(
+                {
+                    "file_path": f.file_path,
+                    "line_start": f.line_start,
+                    "algorithm": f.algorithm,
+                    "status": "declined",
+                    "reason": f"Tier-2c, existing data depends on it: {f.data_impact_reason}",
+                    "migration_plan": f.data_impact_plan,
+                }
+            )
+            continue
         if f.is_false_positive or f.fix_tier != FixTier.TIER_1_AUTO:
             updated_findings.append(f)
             continue
@@ -481,6 +495,7 @@ def fix_cmd(
                     "algorithm": f.algorithm,
                     "status": "declined" if cm.reason else "no_codemod",
                     "reason": cm.reason,
+                    **({"migration_plan": cm.migration_plan} if cm.migration_plan else {}),
                 }
             )
             continue
@@ -548,6 +563,8 @@ def fix_cmd(
     for item in results_summary:
         reason = f" — {item['reason']}" if item.get("reason") else ""
         click.echo(f"  [{item['status']}] {item['file_path']}:{item.get('line_start', 1)} ({item['algorithm']}){reason}")
+        if item.get("migration_plan"):
+            click.echo(f"      Migration plan: {item['migration_plan']}")
 
 
 @cli.command("cbom")

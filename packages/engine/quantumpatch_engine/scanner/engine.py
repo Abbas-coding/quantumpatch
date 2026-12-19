@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from quantumpatch_engine import stateful
 from quantumpatch_engine.scanner import (
     c_ast,
     configs,
@@ -117,6 +118,11 @@ class Candidate(BaseModel):
     # to recognise the same finding in a later scan.
     fingerprint: str = ""
     fix_tier: str
+    # Would swapping the algorithm break data that already exists (see stateful.py)? "stored" or "external"
+    # moves a Tier-1 finding to Tier-2c (review, with a migration plan); "none" is safe; "" is unknown.
+    data_impact: str = ""
+    data_impact_reason: str = ""
+    data_impact_plan: str = ""
     recommended_target: str
     standard_ref: str
     severity: str
@@ -131,7 +137,8 @@ class Candidate(BaseModel):
             standard_ref=self.standard_ref, severity=Severity(self.severity),
             vulnerability_score=self.vulnerability_score, code_snippet=self.code_snippet,
             fix_tier=FixTier(self.fix_tier), recommended_target=self.recommended_target,
-            fingerprint=self.fingerprint,
+            fingerprint=self.fingerprint, data_impact=self.data_impact,
+            data_impact_reason=self.data_impact_reason, data_impact_plan=self.data_impact_plan,
         )
         data.update(overrides)
         return Finding(**data)
@@ -452,7 +459,19 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
         key = (c.algorithm, " ".join(line_text.split()))
         c.fingerprint = compute_fingerprint(rel_path, c.algorithm, line_text, seen[key])
         seen[key] += 1
+        _set_data_impact(c, text)
     return ordered
+
+
+def _set_data_impact(c: Candidate, text: str, repo_root: Path | None = None, memo: dict | None = None) -> None:
+    """Classify a Tier-1 finding's data impact; one that would break stored or external data becomes Tier-2c."""
+    if c.likely_noise or c.fix_tier != "tier_1_auto":
+        return
+    impact = stateful._classify(text, algorithm=c.algorithm, line_start=c.line_start, line_end=c.line_end,
+                                file_path=c.file_path, repo_root=repo_root, memo=memo)
+    c.data_impact, c.data_impact_reason, c.data_impact_plan = impact.kind, impact.reason, impact.plan
+    if impact.blocks_auto_fix:
+        c.fix_tier = "tier_2_review"
 
 
 def iter_source_files(root: Path):
@@ -495,13 +514,19 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
     langs: Counter[str] = Counter()
     files = 0
     layout = detect_test_layout(root)
+    memo: dict = {}
     for p, lang in iter_source_files(root):
         text = _read_text(p)
         if text is None:
             continue
         files += 1
         langs[lang] += 1
-        all_cands.extend(scan_text(p.relative_to(root).as_posix(), text, lang, test_layout=layout))
+        found = scan_text(p.relative_to(root).as_posix(), text, lang, test_layout=layout)
+        # A helper's impact depends on its callers: look across the repository when the file alone can't tell.
+        for c in found:
+            if c.fix_tier == "tier_1_auto" and not c.likely_noise and not c.data_impact:
+                _set_data_impact(c, text, root, memo)
+        all_cands.extend(found)
 
     # Finding ids are unique per workspace: salt with root path so rescanning never collides.
     salt = root.as_posix()

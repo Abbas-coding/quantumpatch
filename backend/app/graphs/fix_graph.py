@@ -287,6 +287,21 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                                  "attempt": attempt_num, "method": method},
                     )
                     results.append(f.model_copy(update={"patch_diff": diff_text, "verification_json": {"method": method}}))
+                elif f.data_impact in {"stored", "external"} and not router.is_configured:
+                    # Tier 2c without an LLM: nothing to draft. Record why it isn't fixed (the migration plan
+                    # is on the finding itself).
+                    reason = (f"Tier-2c: existing data depends on {f.algorithm} here ({f.data_impact_reason}); "
+                              "migrate with the plan instead of swapping. Set an LLM key for a draft migration diff")
+                    await emit_event(
+                        scan_id=scan_id,
+                        event_type=TraceEventType.FIX_STATUS,
+                        stage="remediator",
+                        message=f"No automatic fix for {f.file_path}:{f.line_start} ({f.algorithm}): {reason}",
+                        payload={"finding_id": f.id, "file_path": f.file_path, "skipped": True, "reason": reason},
+                    )
+                    results.append(f.model_copy(update={
+                        "verification_json": {"skipped": True, "skip_reason": reason, "method": "none"},
+                    }))
                 else:
                     new_content = await _generate_remediated_content(
                         finding=f,

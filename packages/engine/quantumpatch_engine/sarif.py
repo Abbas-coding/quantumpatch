@@ -106,6 +106,8 @@ def build_sarif(
                     "risk_score": f.risk_score,
                     "recommended_target": f.recommended_target,
                     "standard_ref": f.standard_ref,
+                    **({"data_impact": f.data_impact, "data_impact_reason": f.data_impact_reason,
+                        "migration_plan": f.data_impact_plan} if f.data_impact else {}),
                 },
             }
         )

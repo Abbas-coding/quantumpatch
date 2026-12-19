@@ -16,6 +16,9 @@ class CandidateFinding(TypedDict, total=False):
     code_snippet: str
     context_hint: str
     fix_tier: str
+    data_impact: str
+    data_impact_reason: str
+    data_impact_plan: str
 
 
 class ScanGraphState(TypedDict, total=False):

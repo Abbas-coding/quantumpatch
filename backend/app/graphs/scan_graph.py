@@ -87,6 +87,22 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
+_BLOCKING_IMPACTS = {"stored", "external"}
+
+
+def _data_impact(candidate: dict) -> dict[str, str]:
+    """The engine's data-impact fields for a candidate (see quantumpatch_engine.stateful)."""
+    return {k: str(candidate.get(k) or "") for k in ("data_impact", "data_impact_reason", "data_impact_plan")}
+
+
+def _guard_data_impact(candidate: dict, fix_tier: FixTier) -> FixTier:
+    """Tier-2c guardrail: a swap that would break stored or external data is never Tier-1, whatever the
+    algorithm table or the LLM says."""
+    if str(candidate.get("data_impact") or "") in _BLOCKING_IMPACTS:
+        return FixTier.TIER_2_REVIEW
+    return fix_tier
+
+
 def _default_matrix_metadata(algorithm: str, fix_tier_hint: str = "") -> tuple[FixTier, str, str]:
     """Return (fix_tier, standard_ref, recommended_target) aligned with the locked crypto matrix.
 
@@ -257,6 +273,7 @@ def _heuristic_analyze_candidate(
         fp_reason = f"Non-security checksum/cache usage at {file_path}:{candidate['line_start']}; carries no HNDL confidentiality impact."
 
     fix_tier, std_ref, target = _default_matrix_metadata(algo, candidate.get("fix_tier", ""))
+    fix_tier = _guard_data_impact(candidate, fix_tier)
 
     # Infer HNDL data context & exposure from path + snippet
     if any(tok in low_path + low_snip for tok in ("auth", "login", "password", "jwt", "token", "session", "user")):
@@ -283,11 +300,13 @@ def _heuristic_analyze_candidate(
         urgency = 0.0
         exposure = 0.0
     else:
-        tier_note = (
-            "Eligible for Tier-1 automated remediation and syntax/re-scan verification."
-            if fix_tier == FixTier.TIER_1_AUTO
-            else "Shor-broken asymmetric primitive; classified as Tier-2 review-only (never auto-applied)."
-        )
+        if fix_tier == FixTier.TIER_1_AUTO:
+            tier_note = "Eligible for Tier-1 automated remediation and syntax/re-scan verification."
+        elif candidate.get("data_impact") in _BLOCKING_IMPACTS:
+            tier_note = (f"Tier-2c: existing data depends on it ({candidate.get('data_impact_reason')}); "
+                         "migrate with the plan instead of swapping (never auto-applied).")
+        else:
+            tier_note = "Shor-broken asymmetric primitive; classified as Tier-2 review-only (never auto-applied)."
         reasoning = (
             f"Confirmed {algo} usage at {file_path}:{candidate['line_start']} handling {data_context.lower()} "
             f"Target: {target} ({std_ref}). {tier_note}"
@@ -317,6 +336,7 @@ def _heuristic_analyze_candidate(
         recommended_target=target,
         patch_diff="",
         verification_json={},
+        **_data_impact(candidate),
     )
 
 
@@ -419,6 +439,8 @@ async def _run_llm_analyst_loop(
         f"- Language: {candidate.get('language', 'unknown')}\n"
         f"- Detected Algorithm: {algo}\n"
         f"- Scanner Detector/Hint: {candidate.get('detector', 'regex')} | {candidate.get('context_hint', '')}\n"
+        f"- Data impact (engine): {candidate.get('data_impact') or 'unknown'}"
+        f"{' - ' + str(candidate.get('data_impact_reason')) if candidate.get('data_impact_reason') else ''}\n"
         f"- Compliance Profile: {compliance_profile}\n"
         f"- Data Shelf-Life Horizon: {data_shelf_life_years} years\n\n"
         f"Candidate snippet:\n{wrap_untrusted(candidate.get('code_snippet', ''), source=file_path)}\n\n"
@@ -527,6 +549,7 @@ async def _run_llm_analyst_loop(
             fix_tier = FixTier.TIER_1_AUTO
         else:
             fix_tier = default_tier
+        fix_tier = _guard_data_impact(candidate, fix_tier)
 
         is_fp = bool(parsed.get("is_false_positive", False))
         raw_sev = str(parsed.get("severity") or ("info" if is_fp else "high")).lower()
@@ -557,6 +580,7 @@ async def _run_llm_analyst_loop(
             recommended_target=str(parsed.get("recommended_target") or default_target),
             patch_diff="",
             verification_json={},
+            **_data_impact(candidate),
         )
     except Exception as exc:
         await emit_event(
