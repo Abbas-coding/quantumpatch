@@ -79,7 +79,8 @@ def _algo_component(algorithm: str, findings: list[Finding]) -> dict[str, Any]:
         "evidence": {
             "occurrences": [
                 {"location": f.file_path, "line": f.line_start,
-                 "additionalContext": (f.code_snippet.splitlines() or [""])[0][:120] if f.code_snippet else ""}
+                 "additionalContext": (f.code_snippet.splitlines() or [""])[0][:120] if f.code_snippet else "",
+                 **({"bom-ref": f"occurrence:{f.fingerprint}"} if f.fingerprint else {})}
                 for f in findings
             ]
         },

@@ -42,8 +42,22 @@ async def create_org_suppression(
     body: CreateSuppressionRequest,
     ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> dict[str, object]:
-    """Create a finding suppression / risk-acceptance record and optionally rescore an active scan."""
-    fp = body.fingerprint or compute_finding_fingerprint(body.file_path, body.algorithm, body.line_start)
+    """Create a finding suppression / risk-acceptance record and optionally rescore an active scan.
+
+    Scope: a suppression made from a finding (`scan_id` + `finding_id`) covers only that finding,
+    through its fingerprint, which survives code moving. So does an explicit `fingerprint` or
+    `line_start`. With none of these it covers every hit of `algorithm` in `file_path`.
+    """
+    scan = await db.get_scan(body.scan_id, include_findings=True, org_id=ctx.org_id) if body.scan_id else None
+    finding = next((f for f in scan.findings if f.id == body.finding_id), None) if scan and body.finding_id else None
+    if body.fingerprint:
+        fp: str | None = body.fingerprint
+    elif finding is not None:
+        fp = finding.fingerprint or compute_finding_fingerprint(finding.file_path, finding.algorithm, finding.line_start)
+    elif "line_start" in body.model_fields_set:
+        fp = compute_finding_fingerprint(body.file_path, body.algorithm, body.line_start)
+    else:
+        fp = None
     created = await db.create_suppression(
         org_id=ctx.org_id,
         file_path=body.file_path.strip(),
@@ -55,42 +69,40 @@ async def create_org_suppression(
         created_by=ctx.actor_id,
         expires_at=body.expires_at,
     )
-    if body.scan_id:
-        scan = await db.get_scan(body.scan_id, include_findings=True, org_id=ctx.org_id)
-        if scan:
-            updated_findings, matched = db.apply_suppressions_to_findings(
-                scan.findings,
-                [created],
-                only_finding_id=body.finding_id,
+    if scan:
+        updated_findings, matched = db.apply_suppressions_to_findings(
+            scan.findings,
+            [created],
+            only_finding_id=body.finding_id,
+        )
+        if matched > 0:
+            new_before = compute_readiness_score(updated_findings, exclude_verified_fixes=False)
+            new_after = (
+                compute_readiness_score(updated_findings, exclude_verified_fixes=True)
+                if scan.after_score is not None
+                else None
             )
-            if matched > 0:
-                new_before = compute_readiness_score(updated_findings, exclude_verified_fixes=False)
-                new_after = (
-                    compute_readiness_score(updated_findings, exclude_verified_fixes=True)
-                    if scan.after_score is not None
-                    else None
-                )
-                new_cbom = generate_cbom(
-                    scan_id=scan.id,
-                    repo_url=scan.repo_url,
-                    findings=updated_findings,
-                    compliance_profile=scan.compliance_profile,
-                    data_shelf_life_years=scan.data_shelf_life_years,
-                    before_score=new_before,
-                    after_score=new_after,
-                )
-                await db.save_findings(scan.id, updated_findings)
-                await db.update_scan(
-                    scan.id,
-                    before_score=new_before,
-                    after_score=new_after,
-                    cbom_json=new_cbom,
-                )
-                created["rescored_scan"] = {
-                    "scan_id": scan.id,
-                    "before_score": new_before,
-                    "after_score": new_after,
-                }
+            new_cbom = generate_cbom(
+                scan_id=scan.id,
+                repo_url=scan.repo_url,
+                findings=updated_findings,
+                compliance_profile=scan.compliance_profile,
+                data_shelf_life_years=scan.data_shelf_life_years,
+                before_score=new_before,
+                after_score=new_after,
+            )
+            await db.save_findings(scan.id, updated_findings)
+            await db.update_scan(
+                scan.id,
+                before_score=new_before,
+                after_score=new_after,
+                cbom_json=new_cbom,
+            )
+            created["rescored_scan"] = {
+                "scan_id": scan.id,
+                "before_score": new_before,
+                "after_score": new_after,
+            }
     return created
 
 

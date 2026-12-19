@@ -30,7 +30,7 @@ async def create_suppression(
         id=f"sup_{new_id()}",
         org_id=org_id,
         repo_id=repo_id,
-        fingerprint=fingerprint or compute_finding_fingerprint(file_path, algorithm),
+        fingerprint=fingerprint,  # None: matches every hit of `algorithm` in `file_path`
         file_path=file_path,
         algorithm=algorithm,
         kind=kind,
@@ -114,12 +114,15 @@ def apply_suppressions_to_findings(
     if not suppressions:
         return findings, 0
 
+    # A suppression with a fingerprint covers exactly one finding; one without covers every hit of
+    # its algorithm in its file (suppressions created through the API without a finding).
     by_fp: dict[str, dict[str, Any]] = {}
     by_path_alg: dict[tuple[str, str], dict[str, Any]] = {}
     for s in suppressions:
         if s.get("fingerprint"):
             by_fp[str(s["fingerprint"])] = s
-        by_path_alg[(_norm_repo_path(str(s["file_path"])), str(s["algorithm"]).strip().upper())] = s
+        else:
+            by_path_alg[(_norm_repo_path(str(s["file_path"])), str(s["algorithm"]).strip().upper())] = s
 
     updated: list[Finding] = []
     matched = 0
@@ -130,8 +133,12 @@ def apply_suppressions_to_findings(
         if only_finding_id and f.id != only_finding_id:
             updated.append(f)
             continue
-        fp = compute_finding_fingerprint(f.file_path, f.algorithm, f.line_start)
-        sup = by_fp.get(fp) or by_path_alg.get((_norm_repo_path(f.file_path), f.algorithm.strip().upper()))
+        legacy_fp = compute_finding_fingerprint(f.file_path, f.algorithm, f.line_start)  # older suppressions
+        sup = (
+            (by_fp.get(f.fingerprint) if f.fingerprint else None)
+            or by_fp.get(legacy_fp)
+            or by_path_alg.get((_norm_repo_path(f.file_path), f.algorithm.strip().upper()))
+        )
         if sup is None:
             updated.append(f)
             continue

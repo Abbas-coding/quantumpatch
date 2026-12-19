@@ -38,6 +38,12 @@ of them was noise. They stay in the results so a full inventory can still includ
 rank after all other hits.
 `Candidate.to_finding(scan_id)` turns it into a `Finding`, the stored and reported form.
 
+`fingerprint` (on `Candidate` and `Finding`) identifies a finding across commits: it is built from
+the file, the algorithm and the line's code, not the line number (`compute_fingerprint`), so it
+survives code moving and changes when the line itself changes. Use it to match suppressions and
+to recognise a finding in a later scan. SARIF output carries it as `partialFingerprints`, and the
+CBOM as each occurrence's `bom-ref`.
+
 **Rules for changing it** (enforced by `tests/test_public_api.py`):
 - Adding names or fields is always fine.
 - Removing or renaming a public name or a `Candidate`/`Finding` field breaks other packages:

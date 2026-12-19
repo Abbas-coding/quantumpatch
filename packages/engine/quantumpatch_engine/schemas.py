@@ -90,6 +90,8 @@ class Finding(BaseModel):
     recommended_target: str = ""
     patch_diff: str = ""
     verification_json: VerificationResult | dict[str, Any] = Field(default_factory=dict)
+    # Stable across commits (file + algorithm + line text, not line number); "" for older records.
+    fingerprint: str = ""
 
 
 class ScanMetrics(BaseModel):

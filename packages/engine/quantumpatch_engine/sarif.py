@@ -97,6 +97,7 @@ def build_sarif(
                         }
                     }
                 ],
+                **({"partialFingerprints": {"quantumpatch/v1": f.fingerprint}} if f.fingerprint else {}),
                 "properties": {
                     "finding_id": f.id,
                     "algorithm": f.algorithm,

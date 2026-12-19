@@ -45,7 +45,8 @@ def _finding_to_row(f: Finding, scan_id: str) -> FindingRow:
     return FindingRow(
         id=data["id"],
         scan_id=scan_id,
-        fingerprint=compute_finding_fingerprint(data["file_path"], data["algorithm"], data["line_start"]),
+        fingerprint=data.get("fingerprint")
+        or compute_finding_fingerprint(data["file_path"], data["algorithm"], data["line_start"]),
         file_path=data["file_path"],
         line_start=int(data["line_start"]),
         line_end=int(data["line_end"]),
@@ -138,6 +139,7 @@ async def list_findings(scan_id: str) -> list[Finding]:
                 recommended_target=row.recommended_target,
                 patch_diff=row.patch_diff,
                 verification_json=_load(row.verification_json, {}),
+                fingerprint=row.fingerprint or "",
             )
         )
     return out

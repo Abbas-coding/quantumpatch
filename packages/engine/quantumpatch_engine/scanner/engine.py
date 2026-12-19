@@ -51,6 +51,19 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures
 TEST_FILE_RE = re.compile(r"(^test_.*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Test\.java$)")
 
 
+def compute_fingerprint(file_path: str, algorithm: str, line_text: str, occurrence: int = 0) -> str:
+    """A finding's identity across commits: the file, the algorithm and the line's code, not its number.
+
+    Code moving up or down keeps the fingerprint; editing the line itself changes it. Indentation and
+    runs of spaces don't count. `occurrence` counts earlier hits in the same file with the same algorithm and line text,
+    so identical lines stay distinct.
+    """
+    path = file_path.replace("\\", "/").lstrip("./").lower()
+    code = " ".join(line_text.split())
+    raw = "\0".join((path, algorithm.strip().upper(), code, str(occurrence)))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
 def is_test_path(rel: str) -> bool:
     """Path-segment based: tests/x.py, test_x.py, x_test.go, x.spec.js -> True; key_tester.py -> False."""
     parts = rel.split("/")
@@ -78,6 +91,9 @@ class Candidate(BaseModel):
     # In a comment, in a test file, or only a mention of the name. The benchmark found every such hit
     # to be noise, so consumers hide these by default; they stay in the results for a full inventory.
     likely_noise: bool = False
+    # Stable identity across commits (see compute_fingerprint); use it to match suppressions and
+    # to recognise the same finding in a later scan.
+    fingerprint: str = ""
     fix_tier: str
     recommended_target: str
     standard_ref: str
@@ -93,6 +109,7 @@ class Candidate(BaseModel):
             standard_ref=self.standard_ref, severity=Severity(self.severity),
             vulnerability_score=self.vulnerability_score, code_snippet=self.code_snippet,
             fix_tier=FixTier(self.fix_tier), recommended_target=self.recommended_target,
+            fingerprint=self.fingerprint,
         )
         data.update(overrides)
         return Finding(**data)
@@ -345,7 +362,14 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                 if c:
                     found[(idx, rule.algorithm)] = c
         hit_lines = {k[0] for k in found}
-    return sorted(found.values(), key=lambda c: c.line_start)
+    ordered = sorted(found.values(), key=lambda c: (c.line_start, c.algorithm))
+    seen: Counter[tuple[str, str]] = Counter()
+    for c in ordered:
+        line_text = lines[c.line_start - 1] if 0 < c.line_start <= len(lines) else ""
+        key = (c.algorithm, " ".join(line_text.split()))
+        c.fingerprint = compute_fingerprint(rel_path, c.algorithm, line_text, seen[key])
+        seen[key] += 1
+    return ordered
 
 
 def iter_source_files(root: Path):
@@ -439,11 +463,14 @@ def _context_hint(c: Candidate) -> str:
     return "; ".join(hints)
 
 
-def scan_repo(repo_local_path: str | Path, max_candidates: int = 15) -> list[dict]:
-    """Return list of candidate dicts (Candidate keys + context_hint + total_candidates), top-N ranked."""
-    result = scan_repo_detailed(repo_local_path, max_candidates)
+def scan_repo(repo_local_path: str | Path, max_candidates: int | None = 15) -> list[dict]:
+    """Return list of candidate dicts (Candidate keys + context_hint + total_candidates), top-N ranked.
+
+    `max_candidates=None` returns every hit, ranked (likely noise last).
+    """
+    result = scan_repo_detailed(repo_local_path, 15 if max_candidates is None else max_candidates)
     out = []
-    for c in result.candidates:
+    for c in (result.all_candidates if max_candidates is None else result.candidates):
         d = c.model_dump()
         d["context_hint"] = _context_hint(c)
         d["total_candidates"] = result.total_candidates

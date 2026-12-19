@@ -26,7 +26,11 @@ class Base(DeclarativeBase):
 
 
 def compute_finding_fingerprint(file_path: str, algorithm: str, line_start: int = 1) -> str:
-    """Deterministic fingerprint for tracking findings & suppressions across commits."""
+    """Legacy line-based fingerprint (path + algorithm + line number).
+
+    Findings now carry the engine's content-based fingerprint (quantumpatch_engine.compute_fingerprint),
+    which survives code moving. This one is still computed to match suppressions created before that.
+    """
     norm_path = file_path.replace("\\", "/").lstrip("./").lower()
     raw = f"{norm_path}:{algorithm.strip().upper()}:{int(line_start or 1)}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
