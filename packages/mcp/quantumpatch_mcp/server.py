@@ -1,13 +1,24 @@
-"""Production local MCP server built on the official `mcp` Python SDK (`MCPServer`)."""
+"""Production MCP server built on the official `mcp` Python SDK (`MCPServer`).
+
+Supports both local ``stdio`` transport (default) and authenticated ``streamable-http``
+transport for shared team deployments.
+"""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from quantumpatch_engine import (
     apply_deterministic_tier1_fix,
@@ -30,6 +41,12 @@ from quantumpatch_engine.scanner.rules import ALGOS
 from quantumpatch_engine.schemas import Finding, FixTier, ScanDetail, ScanStatus, Severity
 from quantumpatch_engine.tools import safe_resolve_path
 from quantumpatch_engine.verifier import make_unified_diff
+from quantumpatch_mcp.http_auth import (
+    APIKeyAuthMiddleware,
+    APIKeyVerifier,
+    BackendAPIKeyVerifier,
+    validate_http_config,
+)
 
 mcp = MCPServer("quantumpatch")
 
@@ -291,8 +308,138 @@ def pqc_migration_plan(
     )
 
 
-def main() -> None:
-    mcp.run(transport="stdio")
+async def _healthz(_request: Request) -> JSONResponse:
+    return JSONResponse({"status": "ok", "service": "quantumpatch-mcp", "transport": "streamable-http"})
+
+
+def _build_transport_security(allowed_hosts: list[str] | None) -> TransportSecuritySettings | None:
+    if not allowed_hosts:
+        return None
+    cleaned = [h.strip() for h in allowed_hosts if h.strip()]
+    if not cleaned:
+        return None
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=cleaned,
+    )
+
+
+def build_streamable_http_app(
+    *,
+    host: str = "127.0.0.1",
+    streamable_http_path: str = "/mcp",
+    backend_url: str = "",
+    allow_unauthenticated_local: bool = False,
+    stateless_http: bool = False,
+    json_response: bool = False,
+    allowed_hosts: list[str] | None = None,
+    verifier: APIKeyVerifier | None = None,
+) -> Any:
+    """Build the Streamable HTTP ASGI application with mandatory API-key auth (unless local dev flag is set)."""
+    if verifier is None:
+        normalized_url = validate_http_config(
+            host=host,
+            backend_url=backend_url,
+            allow_unauthenticated_local=allow_unauthenticated_local,
+        )
+    else:
+        normalized_url = backend_url.strip().rstrip("/")
+
+    starlette_app = mcp.streamable_http_app(
+        streamable_http_path=streamable_http_path,
+        json_response=json_response,
+        stateless_http=stateless_http,
+        transport_security=_build_transport_security(allowed_hosts),
+        host=host,
+    )
+    starlette_app.routes.append(Route("/healthz", _healthz, methods=["GET"]))
+
+    if allow_unauthenticated_local and verifier is None:
+        return starlette_app
+
+    active_verifier = verifier or BackendAPIKeyVerifier(normalized_url)
+    return APIKeyAuthMiddleware(starlette_app, active_verifier)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="quantumpatch-mcp",
+        description="QuantumPatch Model Context Protocol (MCP) server (stdio default, optional streamable HTTP).",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http"),
+        default="stdio",
+        help="MCP transport to serve (default: stdio).",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind host for streamable-http transport (default: 127.0.0.1).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8001,
+        help="Bind port for streamable-http transport (default: 8001).",
+    )
+    parser.add_argument(
+        "--path",
+        default="/mcp",
+        help="HTTP endpoint path for streamable-http transport (default: /mcp).",
+    )
+    parser.add_argument(
+        "--backend-url",
+        default=os.environ.get("QP_BACKEND_URL", ""),
+        help="QuantumPatch backend base URL used to validate X-API-Key tokens (default: $QP_BACKEND_URL).",
+    )
+    parser.add_argument(
+        "--stateless",
+        action="store_true",
+        help="Run streamable-http in stateless mode (no server-side MCP session state).",
+    )
+    parser.add_argument(
+        "--json-response",
+        action="store_true",
+        help="Return application/json instead of SSE streams for streamable-http responses.",
+    )
+    parser.add_argument(
+        "--allowed-hosts",
+        default="",
+        help="Comma-separated Host headers allowed by DNS-rebinding protection (e.g. mcp.example.com:443).",
+    )
+    parser.add_argument(
+        "--allow-unauthenticated-local",
+        action="store_true",
+        help="DEV ONLY: disable API-key auth in streamable-http mode (refused unless --host is loopback).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+        return
+
+    allowed_hosts = [h.strip() for h in args.allowed_hosts.split(",") if h.strip()] if args.allowed_hosts else None
+    try:
+        app = build_streamable_http_app(
+            host=args.host,
+            streamable_http_path=args.path,
+            backend_url=args.backend_url,
+            allow_unauthenticated_local=args.allow_unauthenticated_local,
+            stateless_http=args.stateless,
+            json_response=args.json_response,
+            allowed_hosts=allowed_hosts,
+        )
+    except ValueError as exc:
+        sys.stderr.write(f"quantumpatch-mcp: error: {exc}\n")
+        raise SystemExit(2) from exc
+
+    import uvicorn
+
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 
 if __name__ == "__main__":
