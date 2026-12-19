@@ -1,4 +1,4 @@
-"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS and Java/Kotlin when installed, regex for everything."""
+"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS, Java/Kotlin and Go when installed, regex for everything."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from quantumpatch_engine.scanner import js_ast, jvm_ast
+from quantumpatch_engine.scanner import go_ast, js_ast, jvm_ast
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
@@ -331,10 +331,11 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if c:
                 found[(ls, algo)] = c
 
-    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin): its hits, and strings that are only mentions.
+    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin, Go): its hits, and strings that are only mentions.
     ast_analysis = (
         js_ast.analyze(text, rel_path, language) if language in {"javascript", "typescript"}
         else jvm_ast.analyze(text, rel_path, language) if language in {"java", "kotlin"}
+        else go_ast.analyze(text, rel_path, language) if language == "go"
         else None
     )
     if ast_analysis:

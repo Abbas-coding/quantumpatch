@@ -80,6 +80,14 @@ CBOM as each occurrence's `bom-ref`.
   BouncyCastle, OkHttp `TlsVersion` and Android `KeyProperties`; flags fast hashes over passwords
   and weak PRNGs into secrets; and marks strings in comparisons, `switch`/`when` labels, logs,
   exceptions and deprecation/suppression annotations as mentions.
+- **Go with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each `.go` file is
+  also read as a Tree-sitter syntax tree (`scanner/go_ast.py`). That follows import aliases, dot
+  imports and `/vN` module paths (ignoring blank imports and distinguishing `crypto/rand` from
+  `math/rand` and `math/rand/v2`); tracks constants, hash writers, 16-byte AES keys and `rand.New`
+  instances per function; reads `crypto/*`, `golang.org/x/crypto/*`, `tls.Config` versions and
+  cipher suites, `crypto/x509` signature constants, `golang-jwt/jwt`, `go-jose`, `jwx/jwa` and
+  `goxmldsig`; quiets `hmac.New(sha1.New, ...)`, `pbkdf2.Key(..., sha1.New)`, safe TLS versions,
+  comparisons, `switch` labels, `strings` checks, logs and errors.
 - **Keys and certificates** (`.pem`, `.key`, `.crt`, `.cer`, `.csr`, `.pub`, `id_rsa`, `authorized_keys`,
   and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
   type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
@@ -109,12 +117,14 @@ rewrites one finding with a fixed rule (no AI) and returns a `CodemodResult`: `a
 line (located by fingerprint, so earlier fixes that shift lines don't matter), and afterwards checks
 that the finding is gone, nothing new appeared and Python still parses.
 
-It covers MD5/SHA-1 -> SHA-256 (Python, Node, CryptoJS, Java, C#, PHP, Ruby), legacy TLS versions
-(nginx, Node, Go, Java, Python `TLSVersion`) and weak randomness (Python `random`, Java `Random`). It
-declines, with the reason, when the swap isn't safe on its own: a password is hashed (use Argon2id or
-bcrypt), a hash helper is called with a password elsewhere in the repository (`repo_root`), a
-protocol expects MD5 (Content-MD5, ETag, `.md5` files), ciphers, AES key sizes and KDF costs (key
-sizes or stored data change), Python `ssl.PROTOCOL_*` (client or server?), and Go (imports change).
+It covers MD5/SHA-1 -> SHA-256 (Python, Node, CryptoJS, Java/Kotlin, Go with automatic import
+updates, C#, PHP, Ruby), legacy TLS versions (nginx, Node, Go including `VersionSSL30`, Java/Kotlin,
+Python `TLSVersion`) and weak randomness (Python `random`, Java `Random`). It declines, with the
+reason, when the swap isn't safe on its own: a password is hashed (use Argon2id or bcrypt), a hash
+helper is called with a password elsewhere in the repository (`repo_root`), a protocol expects MD5
+(Content-MD5, ETag, `.md5` files), ciphers, AES key sizes and KDF costs (key sizes or stored data
+change), Python `ssl.PROTOCOL_*` (client or server?), and Go hashes using `[16]byte`/`[20]byte`,
+custom/dot import aliases, or a shadowed `sha256` identifier.
 Declined findings go to the AI remediator or a person.
 
 `apply_deterministic_tier1_fix` is the older entry point; give it `line_start`/`fingerprint`,
