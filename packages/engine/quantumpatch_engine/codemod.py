@@ -10,7 +10,9 @@ remediator or a reviewer:
 - protocols that require MD5 (Content-MD5 headers, ETags, `.md5` checksum files) can't change alone;
 - ciphers, AES key sizes and KDF costs change key sizes or stored data: they need a migration;
 - Python's ssl.PROTOCOL_* constants: the right fix depends on whether the code is a client or a server;
-- Go: the import would have to change too.
+- Go hashes that use a fixed-size `[16]byte`/`[20]byte` type, custom/dot import aliases, or a
+  shadowed `sha256` identifier (simple `md5`/`sha1` `.New()` and `.Sum(...)` rewrite cleanly and
+  update the Go `import` block automatically).
 
 Codemods assume the hash or setting isn't compared with stored values (a database column of MD5
 digests, say). Re-running the tests of the project, and later the stateful-data classifier, cover that.
@@ -25,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from quantumpatch_engine.scanner import parsers
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.engine import (
     _read_text,
@@ -90,6 +93,10 @@ RULES: list[_Rule] = [
     _rule("php.hash", HASHES, {"php"}, r"\b(?:md5|sha1)(_file)?\(",
           lambda m: f"hash{m.group(1) or ''}('sha256', ", "-> hash('sha256', ...)"),
     _rule("rb.digest", HASHES, {"ruby"}, r"\bDigest::(?:MD5|SHA1)\b", "Digest::SHA256", "Digest -> SHA256"),
+    _rule("go.hash_new", HASHES, {"go"}, r"\b(?:md5|sha1)\.New\(\s*\)", "sha256.New()",
+          "md5/sha1.New -> sha256.New"),
+    _rule("go.hash_sum", HASHES, {"go"}, r"\b(?:md5|sha1)\.Sum\(", "sha256.Sum256(",
+          "md5/sha1.Sum -> sha256.Sum256"),
     # ---- legacy TLS: raise the floor to 1.2 (1.3-only could lock out older clients)
     _rule("conf.ssl_protocols", {"TLS-Legacy", "TLS-1.2"}, {"nginx", "config"},
           r"(\bssl_protocols\s+)([^;\n]*)(;)", _ssl_protocols, "ssl_protocols -> TLSv1.2 TLSv1.3"),
@@ -98,8 +105,8 @@ RULES: list[_Rule] = [
     _rule("js.secureProtocol", {"TLS-Legacy"}, JS,
           r"""\bsecureProtocol(\s*:\s*)(['"])(?:TLSv1|TLSv1_1|SSLv3|SSLv23)_method\2""",
           lambda m: f"minVersion{m.group(1)}{m.group(2)}TLSv1.2{m.group(2)}", "secureProtocol -> minVersion TLSv1.2"),
-    _rule("go.tls_version", {"TLS-Legacy"}, {"go"}, r"\btls\.VersionTLS1[01]\b", "tls.VersionTLS12",
-          "tls.VersionTLS10/11 -> VersionTLS12"),
+    _rule("go.tls_version", {"TLS-Legacy"}, {"go"}, r"\btls\.(?:VersionSSL30|VersionTLS1[01])\b", "tls.VersionTLS12",
+          "tls.VersionSSL30/TLS10/TLS11 -> VersionTLS12"),
     _rule("java.tls_string", {"TLS-Legacy"}, JVM, r'"TLSv1(?:\.1)?"', '"TLSv1.2"', '"TLSv1" -> "TLSv1.2"'),
     _rule("py.tls_version", {"TLS-Legacy"}, {"python"}, r"\bssl\.TLSVersion\.(?:SSLv3|TLSv1|TLSv1_1)\b",
           "ssl.TLSVersion.TLSv1_2", "TLSVersion -> TLSv1_2"),
@@ -131,12 +138,13 @@ _INTEROP = re.compile(r"content-md5|\betag\b|x-amz-|md5sum|\.md5(?=['\"`])", re.
 # A function definition, to find the helper a flagged hash lives in.
 _FUNC_DEF = re.compile(
     r"^\s*(?:export\s+)?(?:async\s+)?(?:def|function)\s+(\w+)\s*\("                           # def f( / function f(
+    r"|^\s*func\s+(?:\([^)]*\)\s*)?(\w+)\s*\("                                                # Go func f( / func (s *S) f(
     r"|^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|\w+\s*=>)"  # const f = (..) =>
     r"|^(?!\s*(?:return|new|throw|else)\b)\s*[\w<>\[\],\s]+\s+(\w+)\s*\([^;]*\)\s*(?:throws [\w., ]+)?\{\s*$"  # Java/C#
 )
 _CALLER_LANGS = {"python": {"python"}, "javascript": {"javascript", "typescript"},
-                 "typescript": {"javascript", "typescript"}, "java": JVM, "kotlin": JVM, "csharp": {"csharp"},
-                 "php": {"php"}, "ruby": {"ruby"}}
+                 "typescript": {"javascript", "typescript"}, "java": JVM, "kotlin": JVM,
+                 "go": {"go"}, "csharp": {"csharp"}, "php": {"php"}, "ruby": {"ruby"}}
 
 
 def _enclosing_function(lines: list[str], line_no: int) -> str | None:
@@ -187,6 +195,124 @@ def _code_counts(content: str, file_path: str, language: str) -> Counter[tuple[s
     return Counter((c.algorithm, " ".join(lines[c.line_start - 1].split())) for c in _hits(content, file_path, language))
 
 
+_GO_FIXED_DIGEST = re.compile(r"\[(?:16|20)\]\s*byte\b")
+_GO_SINGLE_IMPORT = re.compile(r"""^([ \t]*import[ \t]+)(?:(\.|[A-Za-z_]\w*)[ \t]+)?(["`])([^"`]+)\3([ \t]*(?://[^\r\n]*)?)(\r?\n|$)""")
+_GO_GROUP_SPEC = re.compile(r"""^([ \t]*)(?:(\.|[A-Za-z_]\w*)[ \t]+)?(["`])([^"`]+)\3([ \t]*(?://[^\r\n]*)?)(\r?\n|$)""")
+_GO_STRING_LIT = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
+_GO_SHA256_SHADOW = re.compile(
+    r"(?:\bsha256\s*:=|\bvar\s+sha256\b|\bconst\s+sha256\b|\bfunc\s+(?:\([^)]*\)\s*)?sha256\s*\(|\(\s*[^)]*\bsha256\b[^)]*\))"
+)
+
+
+def _go_import_entries(content: str) -> tuple[list[dict], set[int]]:
+    """Locate every import spec line in a Go file and return (entries, import_line_indices)."""
+    lines = content.splitlines(keepends=True)
+    entries: list[dict] = []
+    import_lines: set[int] = set()
+    in_group = False
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not in_group:
+            if stripped.startswith("import") and "(" in stripped and ")" not in stripped:
+                in_group = True
+                import_lines.add(idx)
+                continue
+            m = _GO_SINGLE_IMPORT.match(line)
+            if m:
+                import_lines.add(idx)
+                entries.append({
+                    "idx": idx, "grouped": False, "prefix": m.group(1),
+                    "alias": m.group(2) or "", "quote": m.group(3),
+                    "pkg": m.group(4), "comment": m.group(5), "eol": m.group(6),
+                })
+        else:
+            import_lines.add(idx)
+            if stripped.startswith(")"):
+                in_group = False
+                continue
+            m = _GO_GROUP_SPEC.match(line)
+            if m:
+                entries.append({
+                    "idx": idx, "grouped": True, "prefix": m.group(1),
+                    "alias": m.group(2) or "", "quote": m.group(3),
+                    "pkg": m.group(4), "comment": m.group(5), "eol": m.group(6),
+                })
+    return entries, import_lines
+
+
+def _go_hash_decline_reason(content: str, flagged: str) -> str | None:
+    if _GO_FIXED_DIGEST.search(flagged):
+        return "changing MD5/SHA-1 to SHA-256 changes the array size from [16]/[20]byte to [32]byte"
+    entries, import_lines = _go_import_entries(content)
+    for e in entries:
+        if e["pkg"] in {"crypto/md5", "crypto/sha1"} and e["alias"]:
+            return f"Go file uses a custom or dot import alias ({e['alias']}) for {e['pkg']}"
+        if e["pkg"] == "crypto/sha256" and e["alias"] not in {"", "sha256"}:
+            return f"crypto/sha256 is already imported under alias {e['alias']}"
+    comments = CommentMap(content, "go")
+    for idx, line in enumerate(content.splitlines(), start=1):
+        if (idx - 1) in import_lines:
+            continue
+        code = _GO_STRING_LIT.sub('""', line)
+        spans = comments.spans(idx)
+        if spans:
+            chars = list(code)
+            for s, e in spans:
+                for i in range(s, min(e, len(chars))):
+                    chars[i] = " "
+            code = "".join(chars)
+        if _GO_SHA256_SHADOW.search(code):
+            return "sha256 is already bound as a local identifier in this file"
+    return None
+
+
+def _go_pkg_still_used(content: str, short_name: str, import_lines: set[int]) -> bool:
+    comments = CommentMap(content, "go")
+    pat = re.compile(rf"\b{re.escape(short_name)}\s*\.")
+    for idx, line in enumerate(content.splitlines(), start=1):
+        if (idx - 1) in import_lines:
+            continue
+        code = _GO_STRING_LIT.sub('""', line)
+        spans = comments.spans(idx)
+        if spans:
+            chars = list(code)
+            for s, e in spans:
+                for i in range(s, min(e, len(chars))):
+                    chars[i] = " "
+            code = "".join(chars)
+        if pat.search(code):
+            return True
+    return False
+
+
+def _update_go_imports(content: str, old_pkg: str, new_pkg: str) -> str:
+    """Update Go imports after swapping `old_pkg` calls to `new_pkg` (handles all 4 cases)."""
+    entries, import_lines = _go_import_entries(content)
+    old_entry = next((e for e in entries if e["pkg"] == old_pkg), None)
+    if old_entry is None:
+        return content
+    has_new = any(e["pkg"] == new_pkg for e in entries)
+    old_short = old_pkg.rsplit("/", 1)[-1]
+    still_used = _go_pkg_still_used(content, old_short, import_lines)
+    eol = "\r\n" if "\r\n" in content else "\n"
+    lines = content.splitlines(keepends=True)
+    idx = old_entry["idx"]
+    q = old_entry["quote"]
+    end = old_entry["eol"] or eol
+
+    if not still_used and not has_new:
+        lines[idx] = f'{old_entry["prefix"]}{q}{new_pkg}{q}{old_entry["comment"]}{old_entry["eol"]}'
+    elif not still_used and has_new:
+        del lines[idx]
+    elif still_used and not has_new:
+        added = f'{old_entry["prefix"]}{q}{new_pkg}{q}{end}'
+        if not old_entry["eol"]:
+            lines[idx] += eol
+        lines.insert(idx + 1, added)
+    # still_used and has_new -> leave imports unchanged
+    return "".join(lines)
+
+
 def _add_python_import(content: str, statement: str) -> str:
     """Add `statement` after the module docstring and `from __future__` imports, unless present."""
     module = statement.split()[-1]
@@ -234,7 +360,9 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
     window = "".join(lines[max(0, first - 1 - _PASSWORD_WINDOW):last + _PASSWORD_WINDOW])
 
     if language == "go" and algorithm in HASHES:
-        return _decline(content, "in Go the import (crypto/md5, crypto/sha1) must change too")
+        reason = _go_hash_decline_reason(content, flagged)
+        if reason:
+            return _decline(content, reason)
     if language == "python" and "PROTOCOL_" in flagged:
         return _decline(content, "ssl.PROTOCOL_* becomes PROTOCOL_TLS_CLIENT or PROTOCOL_TLS_SERVER depending on "
                                  "whether this is a client or a server")
@@ -272,13 +400,23 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
     patched = rewritten
     for statement in sorted({r.python_import for r in used if r.python_import}):
         patched = _add_python_import(patched, statement)
+    if language == "go" and algorithm in HASHES:
+        for old_short in ("md5", "sha1"):
+            if re.search(rf"\b{old_short}\.(?:New|Sum)\(", flagged) and not re.search(
+                rf"\b{old_short}\.(?:New|Sum)\(", "".join(new_lines[first - 1:last])
+            ):
+                patched = _update_go_imports(patched, f"crypto/{old_short}", "crypto/sha256")
 
-    # Check our own work: still valid Python, the finding is gone, and nothing new appeared.
+    # Check our own work: still valid syntax, the finding is gone, and nothing new appeared.
     if language == "python":
         try:
             ast.parse(patched)
         except SyntaxError as exc:
             return _decline(content, f"the rewrite would not parse ({exc.msg})")
+    elif language == "go" and re.search(r"^\s*package\s+\w+", patched, re.MULTILINE) and parsers.available("go"):
+        tree = parsers.parse("go", patched.encode("utf-8", "replace"))
+        if tree is not None and tree.root_node.has_error:
+            return _decline(content, "the rewrite would not parse as valid Go")
     span = range(first, last + 1)
 
     def split(text: str) -> tuple[set[str], Counter[tuple[int, str]]]:

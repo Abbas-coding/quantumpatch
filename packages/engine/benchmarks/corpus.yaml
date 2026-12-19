@@ -67,3 +67,23 @@ repos:
     url: https://github.com/auth0/Auth0.Android
     commit: bee9a8a8ff3ab3a1a411a6ac6bccd0bbc20b600d
     about: Auth0 Android SDK (Kotlin/Java, Gradle); held out while the Java/Kotlin Tree-sitter analyzer was written
+
+  - name: govwa
+    url: https://github.com/0c34/govwa
+    commit: 4058f79f31eeb4a36d8f1e64bba1f0c899646e6f
+    about: Go Vulnerable Web Application (Go, stdlib crypto and math/rand)
+
+  - name: golang-jwt
+    url: https://github.com/golang-jwt/jwt
+    commit: fbcecfe98dc2c57aade2cf21eea0ff1e757ae201
+    about: Standard Go JSON Web Token library (Go, RSA/ECDSA/Ed25519 signing methods)
+
+  - name: go-webauthn
+    url: https://github.com/go-webauthn/webauthn
+    commit: e1c5719e0530de85d6d490ddaef3c754e955e715
+    about: FIDO2/WebAuthn passkey library for Go (Go, COSE, ECDSA/RSA/Ed25519, x509)
+
+  - name: certmagic
+    url: https://github.com/caddyserver/certmagic
+    commit: 39d4023d8819502fd6ed74445c418af9b2a6ec70
+    about: Automated TLS certificate management library for Go (Go, TLS/x509/ACME); held out while the Go Tree-sitter analyzer was written

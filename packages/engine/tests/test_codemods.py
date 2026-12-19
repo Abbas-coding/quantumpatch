@@ -30,7 +30,9 @@ def fix(source: str, path: str, algorithm: str, line: int, **kw):
     ("a.js", "tls.createServer({ minVersion: 'TLSv1' })", "TLS-Legacy", "tls.createServer({ minVersion: 'TLSv1.2' })"),
     ("a.js", "https.request({ secureProtocol: 'TLSv1_method' })", "TLS-Legacy",
      "https.request({ minVersion: 'TLSv1.2' })"),
-    ("a.go", "cfg := &tls.Config{MinVersion: tls.VersionTLS10}", "TLS-Legacy",
+    ("a.go", 'package p\nimport "crypto/md5"\nfunc f(data []byte) { sum := md5.Sum(data); _ = sum }\n', "MD5",
+     "func f(data []byte) { sum := sha256.Sum256(data); _ = sum }"),
+    ("a.go", "cfg := &tls.Config{MinVersion: tls.VersionSSL30}", "TLS-Legacy",
      "cfg := &tls.Config{MinVersion: tls.VersionTLS12}"),
     ("a.js", "const o = { maxVersion: 'TLSv1.2' }", "TLS-1.2", "const o = { maxVersion: 'TLSv1.3' }"),
     ("A.java", "Random rng = new Random();", "Weak-PRNG", "Random rng = new java.security.SecureRandom();"),
@@ -75,7 +77,8 @@ def test_python_random_gets_secrets_and_the_import_goes_in_the_right_place() -> 
     ("a.js", "res.setHeader('Content-MD5', crypto.createHash('md5').update(b).digest('base64'))", "MD5", "expects MD5"),
     ("a.mjs", "const h = crypto.createHash('md5').update(c).digest('hex')\nawait fs.writeFile(`${p}.md5`, h)",
      "MD5", "expects MD5"),
-    ("a.go", "import \"crypto/md5\"\nsum := md5.Sum(data)\n", "MD5", "import"),
+    ("a.go", 'package p\nimport "crypto/md5"\nfunc f() { var sum [16]byte = md5.Sum(nil); _ = sum }\n', "MD5", "[16]/[20]byte"),
+    ("a.go", 'package p\nimport mymd5 "crypto/md5"\nfunc f() { _ = mymd5.New() }\n', "MD5", "alias"),
     ("a.py", "import ssl\nctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)\n", "TLS-Legacy", "client or a server"),
     ("a.js", "const c = crypto.createCipheriv('des', key, iv)", "DES", "migration"),
     ("a.py", "from Crypto.Cipher import AES\nc = AES.new(key, AES.MODE_ECB)\n", "AES-ECB", "nonce"),
@@ -84,6 +87,11 @@ def test_python_random_gets_secrets_and_the_import_goes_in_the_right_place() -> 
     ("a.py", "import hashlib\nh = hashlib.md5(x)\n", "MD5", "no MD5 finding at line 1"),
 ])
 def test_unsafe_or_unknown_rewrites_are_declined(path: str, source: str, algorithm: str, reason: str) -> None:
+    if path == "a.go" and reason == "alias":
+        from quantumpatch_engine.scanner import parsers
+
+        if not parsers.available("go"):
+            pytest.skip("aliased Go import detection requires tree-sitter-go")
     hits = [c for c in scan_text(path, source + "\n", include_mentions=False) if c.algorithm == algorithm]
     line = 1 if "at line 1" in reason else hits[0].line_start
     result = fix(source + "\n", path, algorithm, line)
@@ -168,6 +176,7 @@ def test_python_helper_and_test_callers_rank_after_product_code(tmp_path) -> Non
     ("export async function makeHash(v) {\n  return md5(v)\n}\n", 2, "makeHash"),
     ("const h = (v: string): string => md5(v)\n", 1, "h"),
     ("  public String hashIt(String v) {\n    return md5(v);\n  }\n", 2, "hashIt"),
+    ("func (s *Svc) hashGo(v []byte) {\n\t_ = md5.Sum(v)\n}\n", 2, "hashGo"),
     ("x = md5(y)\n", 1, None),
     ("def b():\n    pass\nx = md5(y)\n", 3, None),                           # a def above at the same indent
     ("  void run() {\n    return new Thread() {\n      md5(x);\n", 3, "run"),  # not a method named Thread
@@ -176,3 +185,43 @@ def test_enclosing_function(source: str, line: int, name: str | None) -> None:
     from quantumpatch_engine.codemod import _enclosing_function
 
     assert _enclosing_function(source.splitlines(), line) == name
+
+
+def test_go_hash_codemods_update_imports_all_four_cases() -> None:
+    # 1. Single import replaced in place
+    s1 = 'package p\n\nimport "crypto/md5"\n\nfunc f(d []byte) { _ = md5.Sum(d) }\n'
+    r1 = fix(s1, "p.go", "MD5", 5)
+    assert r1.applied, r1.reason
+    assert 'import "crypto/sha256"' in r1.content and '"crypto/md5"' not in r1.content
+    assert "sha256.Sum256(d)" in r1.content
+
+    # 2. Grouped import replaced in place
+    s2 = 'package p\n\nimport (\n\t"crypto/sha1"\n\t"fmt"\n)\n\nfunc f() { _ = sha1.New(); fmt.Println() }\n'
+    r2 = fix(s2, "p.go", "SHA-1", 8)
+    assert r2.applied, r2.reason
+    assert '\t"crypto/sha256"\n' in r2.content and '"crypto/sha1"' not in r2.content
+    assert "sha256.New()" in r2.content
+
+    # 3. No remaining uses and crypto/sha256 already imported -> remove unused import
+    s3 = 'package p\n\nimport (\n\t"crypto/md5"\n\t"crypto/sha256"\n)\n\nfunc f(d []byte) { _ = md5.Sum(d); _ = sha256.New() }\n'
+    r3 = fix(s3, "p.go", "MD5", 8)
+    assert r3.applied, r3.reason
+    assert '"crypto/md5"' not in r3.content and r3.content.count('"crypto/sha256"') == 1
+
+    # 4. Remaining use of md5 elsewhere and crypto/sha256 not imported -> keep md5 and add sha256
+    s4 = 'package p\n\nimport (\n\t"crypto/md5"\n)\n\nfunc a(d []byte) { _ = md5.Sum(d) }\nfunc b(d []byte) { _ = md5.Sum(d) }\n'
+    r4 = fix(s4, "p.go", "MD5", 7)
+    assert r4.applied, r4.reason
+    assert '"crypto/md5"' in r4.content and '"crypto/sha256"' in r4.content
+
+
+def test_go_hash_codemod_declines_on_shadowed_sha256_and_password_caller(tmp_path) -> None:
+    shadowed = 'package p\nimport "crypto/md5"\nfunc f(d []byte) { sha256 := 1; _ = sha256; _ = md5.Sum(d) }\n'
+    r = fix(shadowed, "p.go", "MD5", 3)
+    assert not r.applied and "sha256" in r.reason
+
+    helper = 'package p\nimport "crypto/md5"\nfunc Digest(v []byte) { _ = md5.Sum(v) }\n'
+    (tmp_path / "hash.go").write_text(helper, encoding="utf-8")
+    (tmp_path / "auth.go").write_text("package p\nfunc login(password string) { Digest([]byte(password)) }\n", encoding="utf-8")
+    res = codemod_fix(helper, algorithm="MD5", language="go", line_start=3, file_path="hash.go", repo_root=tmp_path)
+    assert not res.applied and "auth.go:2" in res.reason

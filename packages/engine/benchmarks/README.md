@@ -46,6 +46,7 @@ next detector needs a new one.
 | JS/TS Tree-sitter analyzer (2026-12) | openid-client | 34 (regex only: 40) | 15% (regex only: 12%) | 100% | 83% |
 | Test folders from the project's test setup (2026-12) | web-push | 6 | 67% | 80% | 80% |
 | Java/Kotlin Tree-sitter analyzer (2026-12) | auth0-android | 19 (regex only: 8) | 79% (regex only: 88%) | 100% (regex only: 47%) | 100% |
+| Go Tree-sitter analyzer (2026-12) | certmagic | 10 (regex only: 11) | 100% (regex only: 73%) | 100% (regex only: 80%) | 100% |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
 doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
@@ -68,6 +69,12 @@ while keeping `RSA/ECB/OAEPWithSHA-1AndMGF1Padding` out of `AES-ECB`. Its 4 fals
 are `KeyProperties.BLOCK_MODE_ECB` on an RSA `KeyGenParameterSpec` (not AES-ECB), two `Cipher.getInstance`
 calls duplicating the `OAEPParameterSpec` SHA-1 config already reported above, and a `secp256r1` curve
 param duplicating the EC `KeyPairGenerator` on the preceding line.
+
+What certmagic showed: with regex only, precision shown was 73% (11 shown, 8 real) and recall was
+80% (8 of 10) because import paths and Go type expressions (`*ecdsa.PrivateKey`) triggered `\bECDSA\b`
+and `x509.ParsePKCS1PrivateKey` / `x509.ParseECPrivateKey` were missed. The frozen Go Tree-sitter
+analyzer reached 100% precision shown (10 of 10), 100% recall (10 of 10) and 100% recall@15, while
+rightly skipping `crypto/rand` and non-secret `math/rand/v2` jitter/shuffling uses.
 
 ## Labelling rules
 
