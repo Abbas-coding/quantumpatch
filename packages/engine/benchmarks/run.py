@@ -9,6 +9,9 @@ Precision: of the hits the scanner reports, the share that are real (see README.
 "real" means). Recall: of the real uses listed in the labels, the share the scanner found.
 Recall@15 does the same for the top 15 hits, which is all the AI analyst sees.
 
+With the Tree-sitter parsers installed (pip install "quantumpatch-engine[parsers]") the corpus is
+scanned twice, with and without them, and RESULTS.md shows both totals. --update-results needs them.
+
 Every hit must be labelled. Hits without a label make the run fail (exit code 1), so a scanner
 change that produces new hits can't silently change the numbers: label them first.
 Repos are cloned once at their pinned commit into ~/.cache/quantumpatch-bench (or $QP_BENCH_CACHE).
@@ -29,6 +32,7 @@ from pathlib import Path
 import quantumpatch_engine
 import yaml
 from quantumpatch_engine import Candidate, detect_language, scan_repo_detailed
+from quantumpatch_engine.scanner import parsers
 
 HERE = Path(__file__).resolve().parent
 CACHE = Path(os.environ.get("QP_BENCH_CACHE", Path.home() / ".cache" / "quantumpatch-bench"))
@@ -163,14 +167,39 @@ def table(rows: dict[str, dict[str, int]], prefix: str, title: str) -> list[str]
     return out
 
 
-def report(runs: list[RepoResult], corpus: list[dict]) -> str:
+def parser_note() -> str:
+    grammars = [g for g, ok in parsers.installed().items() if ok]
+    return f"Tree-sitter grammars: {', '.join(grammars)}" if grammars else "regex only (Tree-sitter parsers not installed)"
+
+
+def comparison(with_parsers: dict[str, dict[str, int]], regex_only: dict[str, dict[str, int]]) -> list[str]:
+    out = ["| Scanner | Hits | Shown | Precision shown | Real uses | Found | Recall | Recall@15 |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for label, rows in (("Regex only", regex_only), ("With Tree-sitter", with_parsers)):
+        r = rows["total"]
+        out.append(f"| {label} | {r['hits']} | {r['shown']} | {ratio(r['shown_real'], r['shown'])} | {r['real_total']} "
+                   f"| {r['found']} | {ratio(r['found'], r['real_total'])} | {ratio(r['found_top'], r['real_total'])} |")
+    return out
+
+
+def report(runs: list[RepoResult], corpus: list[dict], regex_runs: list[RepoResult] | None = None) -> str:
     rows = summarise(runs)
     about = {r["name"]: r for r in corpus}
+    compare = ([
+        "## With and without Tree-sitter",
+        "",
+        ("The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the regex rules find "
+         "alone. Tree-sitter adds imports, aliases, constants and library APIs, and marks strings that are only "
+         "compared against, logged or used as a type."),
+        "",
+        *comparison(rows, summarise(regex_runs)),
+        "",
+    ] if regex_runs else [])
     lines = [
         "# Scanner benchmark results",
         "",
         (f"_Generated {date.today().isoformat()} by `packages/engine/benchmarks/run.py`, "
-         f"engine {quantumpatch_engine.__version__}, deterministic scanner only (no LLM)._"),
+         f"engine {quantumpatch_engine.__version__}, deterministic scanner only (no LLM), {parser_note()}._"),
         "",
         ("Precision = real hits / labelled hits. Recall = real uses found / real uses in the labels "
          "(including ones found by manual review). \"Shown\" columns count only hits that aren't marked "
@@ -182,6 +211,7 @@ def report(runs: list[RepoResult], corpus: list[dict]) -> str:
         ("¹ Hits not marked `likely_noise`. A hit is likely noise when it is in a comment, in a test file, or "
          "only a mention of an algorithm name; those are hidden by default but kept for the full inventory."),
         "",
+        *compare,
         "## By algorithm",
         "",
         *table(rows, "algo:", "Algorithm"),
@@ -212,28 +242,43 @@ def main(argv: list[str] | None = None) -> int:
     if args.repo and len(selected) != len(args.repo):
         raise SystemExit(f"unknown repo; corpus has: {', '.join(r['name'] for r in corpus)}")
 
+    if args.update_results and not any(parsers.installed().values()):
+        raise SystemExit('--update-results needs the parsers: pip install "quantumpatch-engine[parsers]"')
+
     runs = []
     for repo in selected:
         print(f"scanning {repo['name']} @ {repo['commit'][:12]} ...", file=sys.stderr)
         runs.append(measure(repo))
+    regex_runs = None
+    if any(parsers.installed().values()):
+        previous = os.environ.get("QP_PARSERS")
+        os.environ["QP_PARSERS"] = "off"
+        try:
+            print("scanning again without Tree-sitter ...", file=sys.stderr)
+            regex_runs = [measure(repo) for repo in selected]
+        finally:
+            if previous is None:
+                os.environ.pop("QP_PARSERS", None)
+            else:
+                os.environ["QP_PARSERS"] = previous
 
-    unlabeled = [(run.name, c) for run in runs for c in run.unlabeled]
+    unlabeled = [(run.name, c) for run in runs + (regex_runs or []) for c in run.unlabeled]
+    unlabeled = list({(name, c.file_path, c.line_start, c.algorithm): (name, c) for name, c in unlabeled}.values())
     if unlabeled:
         print(f"\n{len(unlabeled)} hit(s) have no label:", file=sys.stderr)
         for name, c in unlabeled:
             print(f"  {name}: {c.file_path}:{c.line_start} {c.algorithm} ({c.detector}) {c.matched_text.strip()[:70]!r}",
                   file=sys.stderr)
         if args.write_unlabeled:
-            for run in runs:
-                if run.unlabeled:
-                    append_unlabeled(run.name, run.unlabeled)
+            for name in dict.fromkeys(n for n, _ in unlabeled):
+                append_unlabeled(name, [c for n, c in unlabeled if n == name])
             print("Added them to labels/*.yaml with verdict \"?\": fill in real or noise, then run again.",
                   file=sys.stderr)
         else:
             print("Label them (or run with --write-unlabeled to add stubs), then run again.", file=sys.stderr)
         return 1
 
-    text = report(runs, corpus)
+    text = report(runs, corpus, regex_runs)
     print(text)
     if args.update_results:
         if args.repo:

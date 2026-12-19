@@ -1,4 +1,4 @@
-"""Deterministic crypto scanner: Python AST + regex for JS/TS/Java/Go/configs."""
+"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS when installed, regex for everything."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from quantumpatch_engine.scanner import js_ast
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.rules import (
@@ -32,7 +33,7 @@ from quantumpatch_engine.schemas import Finding, FixTier, Severity
 
 EXT_LANG = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
-    ".ts": "typescript", ".tsx": "typescript", ".java": "java", ".kt": "java", ".go": "go", ".cs": "csharp",
+    ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript", ".java": "java", ".kt": "java", ".go": "go", ".cs": "csharp",
     ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
     ".properties": "properties", ".conf": "nginx", ".cnf": "config", ".toml": "toml", ".ini": "ini",
     ".cfg": "ini", ".env": "env", ".pem": "pem", ".key": "pem", ".crt": "pem", ".cer": "pem", ".pub": "pem",
@@ -46,9 +47,10 @@ SKIP_DIRS = {
 }
 SKIP_SUFFIXES = (".min.js", ".map", "-lock.json", ".lock", ".bundle.js")
 MAX_FILE_BYTES = 512 * 1024
+# Folders whose code doesn't ship: tests, fixtures, examples and documentation.
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures", "fixture", "mocks",
-             "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata"}
-TEST_FILE_RE = re.compile(r"(^test_.*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Test\.java$)")
+             "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata", "docs", "doc"}
+TEST_FILE_RE = re.compile(r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Test\.java$)")
 
 
 def compute_fingerprint(file_path: str, algorithm: str, line_text: str, occurrence: int = 0) -> str:
@@ -88,8 +90,8 @@ class Candidate(BaseModel):
     snippet_start_line: int
     in_comment: bool = False
     in_test_file: bool = False
-    # In a comment, in a test file, or only a mention of the name. The benchmark found every such hit
-    # to be noise, so consumers hide these by default; they stay in the results for a full inventory.
+    # In a comment, in a test file, or only a mention of the name. In the benchmark 552 of 553 such hits
+    # were noise, so consumers hide these by default; they stay in the results for a full inventory.
     likely_noise: bool = False
     # Stable identity across commits (see compute_fingerprint); use it to match suppressions and
     # to recognise the same finding in a later scan.
@@ -318,6 +320,15 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if c:
                 found[(ls, algo)] = c
 
+    # JS/TS syntax tree (optional Tree-sitter): its hits, and the strings where a regex hit is only a mention.
+    js = js_ast.analyze(text, rel_path, language) if language in {"javascript", "typescript"} else None
+    if js:
+        for ls, le, algo, rule, matched in js.hits:
+            conf = 0.85 if rule == "js.random_secret" else 0.95
+            c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", conf, matched)
+            if c:
+                found[(ls, algo)] = c
+
     # Keys and certificates: parse what's inside the PEM block / SSH key, in any file type.
     comments: CommentMap | None = None  # built only when needed
     for hit in find_keys(text):
@@ -351,14 +362,23 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                     continue
                 if rule.unless and rule.unless.search(line):
                     continue
-                # Prefer a match in code over one in a comment on the same line.
+                # Prefer a match in code over one in a comment on the same line, and one the syntax tree
+                # sees as a use over one in a message, a comparison or a type.
                 matches = [m for m in rule.pattern.finditer(line)
                            if not rule.check or rule.check(line, m, language)]
                 if not matches:
                     continue
-                m = next((m for m in matches if not comments.in_comment(idx, m.start())), matches[0])
+
+                def quiet(m: re.Match[str], rule=rule, idx=idx, line=line) -> str | None:
+                    return js.quiet_reason(idx, m.start(), line, rule.algorithm) if js else None
+
+                m = next((m for m in matches if not comments.in_comment(idx, m.start()) and not quiet(m)),
+                         next((m for m in matches if not comments.in_comment(idx, m.start())), matches[0]))
+                hit_detector, confidence = detector, rule.confidence
+                if detector == "regex" and quiet(m):
+                    hit_detector, confidence = "mention", 0.3
                 c = _make_candidate(rel_path, language, lines, idx, idx, rule.algorithm, rule.rule_id,
-                                    detector, rule.confidence, m.group(0), comments.in_comment(idx, m.start()))
+                                    hit_detector, confidence, m.group(0), comments.in_comment(idx, m.start()))
                 if c:
                     found[(idx, rule.algorithm)] = c
         hit_lines = {k[0] for k in found}

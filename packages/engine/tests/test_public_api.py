@@ -75,7 +75,10 @@ def test_detect_language() -> None:
 
 
 def test_importing_the_engine_stays_light() -> None:
-    """Hooks and the CLI import the engine on every run: it must not pull in the LLM stack."""
-    code = "import sys, quantumpatch_engine; print(sorted(m for m in sys.modules if m.split('.')[0] in {'litellm', 'openai', 'langchain', 'langgraph'} or m.startswith('quantumpatch_engine.llm')))"
+    """Hooks and the CLI import the engine on every run: it must not pull in the LLM stack, and
+    Tree-sitter only once a JS/TS file could have something to find."""
+    code = ("import sys, quantumpatch_engine as q; q.scan_text('a.ts', 'export const add = (a, b) => a + b;\\n'); "
+            "print(sorted(m for m in sys.modules if m.split('.')[0] in "
+            "{'litellm', 'openai', 'langchain', 'langgraph', 'tree_sitter'} or m.startswith('quantumpatch_engine.llm')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
     assert out == "[]", f"importing quantumpatch_engine loaded heavy modules: {out}"

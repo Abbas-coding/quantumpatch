@@ -15,10 +15,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install engine with dev dependencies
-        run: pip install -e "./packages/engine[dev]"
+      - name: Install engine with dev dependencies and the Tree-sitter parsers
+        run: pip install -e "./packages/engine[dev,parsers]"
       - name: Run engine pytest suite
         run: pytest -c packages/engine/pyproject.toml packages/engine/tests -v
+      - name: Run it again with the parsers off (the regex-only fallback)
+        env:
+          QP_PARSERS: "off"
+        run: pytest -c packages/engine/pyproject.toml packages/engine/tests -q
 
   cli-test:
     runs-on: ubuntu-latest
@@ -78,7 +82,7 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - name: Install engine, backend & dev dependencies
         run: |
-          pip install -e ../packages/engine
+          pip install -e "../packages/engine[parsers]"
           pip install -r requirements-dev.txt
       - name: Run pytest suite
         run: pytest
@@ -116,7 +120,7 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - name: Install engine, backend & dev dependencies
         run: |
-          pip install -e ../packages/engine
+          pip install -e "../packages/engine[parsers]"
           pip install -r requirements-dev.txt
       - name: Run pytest suite on PostgreSQL
         run: pytest
@@ -172,7 +176,7 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - name: Install engine & backend
         run: |
-          pip install -e packages/engine
+          pip install -e "packages/engine[parsers]"
           pip install -r backend/requirements.txt
       - uses: actions/setup-node@v7
         with:
