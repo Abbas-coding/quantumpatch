@@ -102,3 +102,7 @@ findings:
   # ---- likely noise found after the XML-DSig/curve/signature rules (each group checked)
   - {file: "test/api/helpers/passkey.ts", line: 116, algorithm: RSA-Signature, verdict: noise, why: "in a test or fixture (not shipped)"}
   - {file: "test/api/passkey.test.ts", line: 382, algorithm: RSA-Signature, verdict: noise, why: "in a test or fixture (not shipped)"}
+
+  # ---- Terraform IaC challenge (discovered once .tf files were scanned)
+  - {file: "infrastructure/terraform/networking.tf", line: 171, algorithm: RSA, verdict: real, why: "hard-coded RSA-1024 private key in aws_iam_server_certificate (iacLeakedKeyChallenge)"}
+  - {file: "terraform/networking.tf", line: 171, algorithm: RSA, verdict: real, why: "hard-coded RSA-1024 private key in aws_iam_server_certificate (iacLeakedKeyChallenge)"}

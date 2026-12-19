@@ -113,7 +113,17 @@ CBOM as each occurrence's `bom-ref`.
   and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
   type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
   keys and post-quantum keys aren't reported.
-- **Configs:** TLS protocol and cipher settings (nginx and others).
+- **Configs (`scanner/configs.py`):** structured parsers for **nginx** (`ssl_protocols`, `ssl_ciphers`
+  ignoring negated `!RC4`/`!MD5`/`!3DES` exclusions, classical-only `ssl_ecdh_curve`, `ssl_dhparam`),
+  **Terraform / HCL** (`.tf`/`.tfvars`/`.hcl`: AWS/GCP/Azure TLS policies, minimum TLS floors, KMS
+  and Key Vault RSA/ECDSA specs, `tls_private_key`), and **Kubernetes / Helm YAML** (cert-manager
+  `Certificate` keys, Ingress `ssl-protocols`/`ssl-ciphers`, Traefik/Istio `TLSOption`/`Gateway`
+  versions and cipher suites).
+- **Manifests & lockfiles (`audit_repo_dependencies`, `scanner/manifests.py`):** classifies crypto
+  dependencies (`pqc_ready`, `hybrid_capable`, `classical_only`, `deprecated_unsafe`) across Python
+  (`requirements.txt`, `pyproject.toml`), Node (`package.json`, `package-lock.json`), Go (`go.mod`),
+  Rust (`Cargo.toml`, `Cargo.lock`), Swift (`Package.swift`, `Package.resolved`), .NET (`*.csproj`),
+  Maven (`pom.xml`), and Gradle (`build.gradle`, `build.gradle.kts`).
 
 Comments (including `/* */` blocks and docstrings), test files, examples and docs, and bare mentions
 of an algorithm's name are reported with `likely_noise` set.

@@ -16,7 +16,7 @@ Precision = real hits / labelled hits. Recall = real uses found / real uses in t
 | golang-jwt | 160 | 20 | 140 | 12% | 20 | 100% | 20 | 20 | 100% | 100% | 75% |
 | govwa | 3 | 3 | 0 | 100% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
 | java-jwt | 517 | 15 | 502 | 3% | 15 | 100% | 15 | 15 | 100% | 100% | 87% |
-| juice-shop | 28 | 9 | 19 | 32% | 10 | 90% | 9 | 9 | 100% | 100% | 100% |
+| juice-shop | 30 | 11 | 19 | 37% | 12 | 92% | 11 | 11 | 100% | 100% | 100% |
 | jwt-cpp | 267 | 18 | 249 | 7% | 31 | 58% | 20 | 18 | 90% | 90% | 60% |
 | jwt-dotnet | 205 | 18 | 187 | 9% | 19 | 95% | 22 | 18 | 82% | 82% | 36% |
 | kjwt | 40 | 18 | 22 | 45% | 22 | 82% | 19 | 18 | 95% | 95% | 74% |
@@ -30,7 +30,7 @@ Precision = real hits / labelled hits. Recall = real uses found / real uses in t
 | web-push | 32 | 4 | 28 | 12% | 6 | 67% | 5 | 4 | 80% | 80% | 80% |
 | webgoat | 99 | 29 | 70 | 29% | 41 | 71% | 29 | 29 | 100% | 100% | 41% |
 | webgoat-net | 4 | 3 | 1 | 75% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
-| **Total** | 3093 | 297 | 2796 | 10% | 662 | 45% | 307 | 297 | 97% | 96% | 62% |
+| **Total** | 3095 | 299 | 2796 | 10% | 664 | 45% | 309 | 299 | 97% | 96% | 62% |
 
 ¹ Hits not marked `likely_noise`. A hit is likely noise when it is in a comment, in a test file, or only a mention of an algorithm name; those are hidden by default but kept for the full inventory.
 
@@ -40,8 +40,8 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 
 | Scanner | Hits | Shown | Precision shown | Real uses | Found | Recall | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Regex only | 2551 | 673 | 34% | 307 | 235 | 77% | 49% |
-| With Tree-sitter | 3093 | 662 | 45% | 307 | 297 | 97% | 62% |
+| Regex only | 2553 | 675 | 34% | 309 | 237 | 77% | 49% |
+| With Tree-sitter | 3095 | 664 | 45% | 309 | 299 | 97% | 62% |
 
 ## By algorithm
 
@@ -57,7 +57,7 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | JWT-ES256 | 504 | 27 | 477 | 5% | 132 | 20% | 29 | 27 | 93% | 93% | 76% |
 | JWT-RS256 | 558 | 46 | 512 | 8% | 216 | 21% | 47 | 46 | 98% | 98% | 60% |
 | MD5 | 107 | 47 | 60 | 44% | 54 | 85% | 47 | 47 | 100% | 98% | 55% |
-| RSA | 527 | 24 | 503 | 5% | 23 | 100% | 24 | 24 | 100% | 96% | 96% |
+| RSA | 529 | 26 | 503 | 5% | 25 | 100% | 26 | 26 | 100% | 96% | 96% |
 | RSA-Signature | 282 | 37 | 245 | 13% | 45 | 82% | 39 | 37 | 95% | 95% | 59% |
 | SHA-1 | 303 | 20 | 283 | 7% | 39 | 51% | 20 | 20 | 100% | 100% | 65% |
 | TLS-1.2 | 1 | 1 | 0 | 100% | 1 | 100% | 2 | 1 | 50% | 50% | 0% |
@@ -81,6 +81,7 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | php | 38 | 36 | 2 | 95% | 35 | 100% | 36 | 36 | 100% | 97% | 42% |
 | python | 9 | 6 | 3 | 67% | 6 | 100% | 6 | 6 | 100% | 100% | 100% |
 | ruby | 9 | 5 | 4 | 56% | 5 | 100% | 5 | 5 | 100% | 100% | 100% |
+| terraform | 2 | 2 | 0 | 100% | 2 | 100% | 2 | 2 | 100% | 100% | 100% |
 | typescript | 315 | 30 | 285 | 10% | 32 | 91% | 30 | 30 | 100% | 97% | 77% |
 | xml | 161 | 0 | 161 | 0% | 0 | n/a | 0 | 0 | n/a | n/a | n/a |
 
@@ -91,7 +92,7 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | [pygoat](https://github.com/adeyosemanputra/pygoat) | `2aa4cc14f251` | 171 | 0.5 s |
 | [nodegoat](https://github.com/OWASP/NodeGoat) | `c5cb68a7084e` | 53 | 0.1 s |
 | [dvna](https://github.com/appsecco/dvna) | `9ba473add536` | 15 | 0.0 s |
-| [juice-shop](https://github.com/juice-shop/juice-shop) | `ab1f9935be5a` | 884 | 6.2 s |
+| [juice-shop](https://github.com/juice-shop/juice-shop) | `ab1f9935be5a` | 895 | 6.2 s |
 | [dvws-node](https://github.com/snoopysecurity/dvws-node) | `4221c04f1329` | 84 | 0.4 s |
 | [node-saml](https://github.com/node-saml/node-saml) | `3d083fb2e557` | 115 | 1.4 s |
 | [node-jsonwebtoken](https://github.com/auth0/node-jsonwebtoken) | `b924272f2919` | 69 | 0.3 s |
@@ -105,9 +106,9 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | [golang-jwt](https://github.com/golang-jwt/jwt) | `fbcecfe98dc2` | 61 | 0.3 s |
 | [go-webauthn](https://github.com/go-webauthn/webauthn) | `e1c5719e0530` | 177 | 3.3 s |
 | [certmagic](https://github.com/caddyserver/certmagic) | `39d4023d8819` | 48 | 0.8 s |
-| [webgoat-net](https://github.com/jerryhoff/WebGoat.NET) | `1c6cab19f902` | 167 | 0.7 s |
+| [webgoat-net](https://github.com/jerryhoff/WebGoat.NET) | `1c6cab19f902` | 167 | 0.6 s |
 | [jwt-dotnet](https://github.com/jwt-dotnet/jwt) | `4f939f68f991` | 124 | 0.8 s |
-| [auth0-dotnet](https://github.com/auth0/auth0.net) | `e9321067f345` | 5001 | 26.6 s |
+| [auth0-dotnet](https://github.com/auth0/auth0.net) | `e9321067f345` | 5001 | 26.4 s |
 | [hiredis](https://github.com/redis/hiredis) | `19a4db2a35f5` | 55 | 1.0 s |
 | [jwt-cpp](https://github.com/Thalhammer/jwt-cpp) | `c0aae33df51c` | 58 | 0.9 s |
 | [dvwa](https://github.com/digininja/DVWA) | `5c41a21910ff` | 191 | 0.6 s |

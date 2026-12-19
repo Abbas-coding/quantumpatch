@@ -12,7 +12,14 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from quantumpatch_engine.scanner import c_ast, csharp_ast, go_ast, js_ast, jvm_ast
+from quantumpatch_engine.scanner import (
+    c_ast,
+    configs,
+    csharp_ast,
+    go_ast,
+    js_ast,
+    jvm_ast,
+)
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
@@ -38,7 +45,8 @@ EXT_LANG = {
     ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp",
     ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
     ".properties": "properties", ".conf": "nginx", ".cnf": "config", ".toml": "toml", ".ini": "ini",
-    ".cfg": "ini", ".env": "env", ".pem": "pem", ".key": "pem", ".crt": "pem", ".cer": "pem", ".pub": "pem",
+    ".cfg": "ini", ".env": "env", ".tf": "terraform", ".tfvars": "terraform", ".hcl": "terraform",
+    ".pem": "pem", ".key": "pem", ".crt": "pem", ".cer": "pem", ".pub": "pem",
     ".csr": "pem",
 }
 NAME_LANG = {"Dockerfile": "dockerfile", ".env": "env", "nginx.conf": "nginx", "authorized_keys": "pem",
@@ -332,13 +340,15 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if c:
                 found[(ls, algo)] = c
 
-    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin, Go, C#, C/C++): its hits, and strings that are only mentions.
+    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin, Go, C#, C/C++) and structured config
+    # parsers (nginx, Terraform HCL, Kubernetes/Helm YAML): their hits, and safe/non-crypto mentions.
     ast_analysis = (
         js_ast.analyze(text, rel_path, language) if language in {"javascript", "typescript"}
         else jvm_ast.analyze(text, rel_path, language) if language in {"java", "kotlin"}
         else go_ast.analyze(text, rel_path, language) if language == "go"
         else csharp_ast.analyze(text, rel_path, language) if language == "csharp"
         else c_ast.analyze(text, rel_path, language) if language in {"c", "cpp"}
+        else configs.analyze(text, rel_path, language) if language in {"nginx", "config", "terraform", "yaml"}
         else None
     )
     if ast_analysis:

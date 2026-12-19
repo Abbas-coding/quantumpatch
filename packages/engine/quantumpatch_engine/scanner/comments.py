@@ -44,6 +44,7 @@ SYNTAX: dict[str, _Syntax] = {
     "php": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes="'\""),
     "ruby": _Syntax(line=("#",), quotes="'\""),
     "xml": _Syntax(block=(("<!--", "-->"),)),
+    "terraform": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes='"'),
 }
 LINE_START_COMMENT = {"yaml", "ini", "toml", "env", "nginx", "config", "properties", "dockerfile"}
 

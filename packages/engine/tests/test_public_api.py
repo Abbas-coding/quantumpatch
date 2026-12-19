@@ -77,6 +77,7 @@ def test_detect_language() -> None:
     assert engine.detect_language(Path("src/main.c")) == "c"
     assert engine.detect_language(Path("include/api.h")) == "c"
     assert engine.detect_language(Path("src/main.cpp")) == "cpp"
+    assert engine.detect_language(Path("infra/main.tf")) == "terraform"
     assert engine.detect_language(Path("Dockerfile")) == "dockerfile"
     assert engine.detect_language(Path("README.md")) is None
 
@@ -92,6 +93,7 @@ def test_importing_the_engine_stays_light() -> None:
             "q.scan_text('Program.cs', 'class A { int Plus(int a, int b) => a + b; }\\n'); "
             "q.scan_text('main.c', 'int add(int a, int b) { return a + b; }\\n'); "
             "q.scan_text('main.cpp', 'int add(int a, int b) { return a + b; }\\n'); "
+            "q.scan_text('main.tf', 'variable \"name\" { default = \"demo\" }\\n'); "
             "print(sorted(m for m in sys.modules if m.split('.')[0] in "
             "{'litellm', 'openai', 'langchain', 'langgraph', 'tree_sitter'} or m.startswith('quantumpatch_engine.llm')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
