@@ -10,7 +10,7 @@ The three coding agents share the same MCP server (`quantumpatch-mcp`) and PQC m
 
 | Component | `shared/` (source of truth) | `claude/` (Claude Code) | `codex/` (OpenAI Codex) | `antigravity/` (Google Antigravity) |
 |---|---|---|---|---|
-| **Manifest** | — | `.claude-plugin/plugin.json` | `plugin.json` (Agent Plugins 1.0 + `extensions.com.openai`) + `.codex-plugin/plugin.json` | `plugin.json` (strict schema + 3 `suggestedPrompts`) |
+| **Manifest** | — | `.claude-plugin/plugin.json` | `plugin.json` (Agent Plugins 1.0 + `extensions.com.openai`) | `plugin.json` (strict schema + 3 `suggestedPrompts`) |
 | **MCP config** | `quantumpatch-mcp` | `.mcp.json` | `.mcp.json` | `mcp_config.json` |
 | **Skills (4)** | `pqc-migration-guide.md` | `argument-hint`, read-only `allowed-tools`, `context: fork`, `disable-model-invocation: true` on `pqc-fix` | Clean `name`/`description`, terminal & patch-test workflow | Third-person triggers, progressive disclosure, artifact-friendly output |
 | **Subagent / Rules** | — | `agents/pqc-auditor.md` (read-only `tools` boundary) | — | `rules/AGENTS.md` (always-on guardrails) + `agents/pqc-auditor.md` (`subagent: true`) |

@@ -143,3 +143,58 @@ def test_cli_fix_cbom_deps_and_tls_probe(tmp_path: Path, monkeypatch) -> None:
     assert r_tls_ok.exit_code == 0, r_tls_ok.output
     r_tls_req = runner.invoke(cli, ["tls-probe", "example.com", "--require-pqc"])
     assert r_tls_req.exit_code == 1
+
+
+def test_cli_hides_likely_noise_by_default_and_reports_test_paths(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text(
+        "import hashlib\ndef digest(b: bytes) -> str:\n    return hashlib.md5(b).hexdigest()\n",
+        encoding="utf-8",
+    )
+    # Test file inside a pytest-configured directory triggers likely_noise and test_paths
+    (tmp_path / "pytest.ini").write_text("[pytest]\ntestpaths = qa_suite\n", encoding="utf-8")
+    qa_dir = tmp_path / "qa_suite"
+    qa_dir.mkdir()
+    (qa_dir / "check_hash.py").write_text(
+        "import hashlib\ndef test_md5():\n    assert hashlib.md5(b'a').hexdigest()\n",
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    r_default = runner.invoke(cli, ["scan", str(tmp_path), "--format", "json", "--min-score", "0"])
+    assert r_default.exit_code == 0, r_default.output
+    default_data = json.loads(r_default.output)
+    assert any(k.rstrip("/") == "qa_suite" for k in default_data["test_paths"])
+    assert default_data["noise_hidden_count"] >= 1
+    assert all(f["file_path"] == "app.py" for f in default_data["findings"])
+
+    r_with_noise = runner.invoke(cli, ["scan", str(tmp_path), "--format", "json", "--include-noise", "--min-score", "0"])
+    assert r_with_noise.exit_code == 0, r_with_noise.output
+    noisy_data = json.loads(r_with_noise.output)
+    assert noisy_data["noise_hidden_count"] == 0
+    assert noisy_data["confirmed_count"] > default_data["confirmed_count"]
+
+
+def test_cli_fix_uses_codemod_fix_and_declines_password_hash(tmp_path: Path) -> None:
+    (tmp_path / "plain.py").write_text(
+        "import hashlib\ndef checksum(data: bytes) -> str:\n    return hashlib.md5(data).hexdigest()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "passwords.py").write_text(
+        "import hashlib\ndef hash_password(password: str) -> str:\n    return hashlib.md5(password.encode()).hexdigest()\n",
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    res = runner.invoke(cli, ["fix", str(tmp_path), "--tier1", "--verify", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    by_file = {item["file_path"]: item for item in data["fixes"]}
+
+    assert by_file["plain.py"]["status"] == "applied"
+    assert by_file["plain.py"]["rule"]
+    assert "hashlib.sha256" in (tmp_path / "plain.py").read_text(encoding="utf-8")
+
+    # Password hashing must be declined by codemod_fix with a clear reason, not swapped to SHA-256
+    assert by_file["passwords.py"]["status"] == "declined"
+    assert by_file["passwords.py"]["reason"]
+    assert "hashlib.md5" in (tmp_path / "passwords.py").read_text(encoding="utf-8")

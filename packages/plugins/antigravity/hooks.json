@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python hooks/post_edit_scan.py --agent antigravity",
+            "command": "python3 ./hooks/post_edit_scan.py --agent antigravity",
             "timeout": 15
           }
         ]
