@@ -48,6 +48,7 @@ next detector needs a new one.
 | Java/Kotlin Tree-sitter analyzer (2026-12) | auth0-android | 19 (regex only: 8) | 79% (regex only: 88%) | 100% (regex only: 47%) | 100% |
 | Go Tree-sitter analyzer (2026-12) | certmagic | 10 (regex only: 11) | 100% (regex only: 73%) | 100% (regex only: 80%) | 100% |
 | C# Tree-sitter analyzer (2026-12) | auth0-dotnet | 281 (regex only: 281) | 0% (regex only: 0%) | 0% (regex only: 0%) | 0% |
+| C/C++ Tree-sitter analyzer (2026-12) | paho-mqtt-c | 11 (regex only: 10) | 55% (regex only: 50%) | 86% (regex only: 71%) | 86% |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
 doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
@@ -86,6 +87,15 @@ Rs256 = "RS256";`, describing Auth0 server-side options rather than executing cr
 real use (`AsymmetricSignedDecoder.cs:10`) passes the SDK's own custom `JwtSignatureAlgorithm.RS256`
 enum to `: base(...)`, which neither regex nor Tree-sitter recognises. It highlights a clear future
 improvement: quieting string-constant DTO/enum declarations that are never passed to a crypto API.
+
+What paho-mqtt-c showed: the frozen C/C++ Tree-sitter analyzer caught Windows CryptoAPI
+`CryptCreateHash(..., CALG_SHA1, ...)` (`src/SHA1.c:28`) that regex missed, raising recall from
+71% (5 of 7) to 86% (6 of 7), precision shown from 50% to 55%, and recall@15 from 43% to 71%, while
+suppressing `#include "SHA1.h"`, all non-secret `rand()` calls (reconnect jitter, WebSocket masking
+fallback), and all 76 test/fixture hits. Its 5 false positives shown are 2 logging lookup-table
+entries (`SSL3_VERSION`, `TLS1_VERSION` in `SSLSocket_get_version_string`), plus 3 `SHA1_Init(`
+regex matches on a header prototype, a wrapper signature, and a `#ifdef SHA1_TEST` self-test block.
+Its 1 miss is `TLSv1_2_client_method()` (OpenSSL < 1.1 TLS 1.2 pin, `src/SSLSocket.c:599`).
 
 ## Labelling rules
 

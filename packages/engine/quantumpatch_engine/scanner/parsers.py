@@ -1,9 +1,10 @@
 """Optional Tree-sitter parsers: `pip install "quantumpatch-engine[parsers]"`.
 
 The scanner works without them, using its regex rules. With them, JavaScript/TypeScript,
-Java/Kotlin, Go and C# files are also read as syntax trees (see js_ast.py, jvm_ast.py, go_ast.py
-and csharp_ast.py), which finds crypto the regex can't see (imported aliases, constants, parameter
-objects, library APIs) and tells code apart from log messages, comparisons and type declarations.
+Java/Kotlin, Go, C# and C/C++ files are also read as syntax trees (see js_ast.py, jvm_ast.py,
+go_ast.py, csharp_ast.py and c_ast.py), which finds crypto the regex can't see (imported aliases,
+constants, parameter objects, library APIs) and tells code apart from log messages, comparisons and
+type declarations.
 
 Grammars are imported the first time a file needs one, so importing the engine stays cheap.
 Set QP_PARSERS=off to turn them off (the benchmark uses it to measure the difference).
@@ -25,6 +26,8 @@ _GRAMMARS = {
     "kotlin": ("tree_sitter_kotlin", "language"),
     "go": ("tree_sitter_go", "language"),
     "csharp": ("tree_sitter_c_sharp", "language"),
+    "c": ("tree_sitter_c", "language"),
+    "cpp": ("tree_sitter_cpp", "language"),
 }
 
 
@@ -57,6 +60,10 @@ def grammar_for(language: str, path: str) -> str | None:
         return "go"
     if language == "csharp":
         return "csharp"
+    if language == "c":
+        return "cpp" if path.lower().endswith(".h") else "c"
+    if language == "cpp":
+        return "cpp"
     return None
 
 

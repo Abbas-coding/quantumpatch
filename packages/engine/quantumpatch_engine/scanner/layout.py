@@ -20,6 +20,10 @@ so. This reads:
   or legacy .NET Framework `Reference` such as `nunit.framework`, `xunit.core`,
   `Microsoft.VisualStudio.QualityTools.UnitTestFramework`), never marking production projects or the
   repo root.
+* **CMake `CMakeLists.txt`** test subdirectories (`add_subdirectory` inside test-gated `if(...)`
+  blocks or subdirectories defining `add_test` / `gtest_discover_tests` / `catch_discover_tests`)
+  and test executable source files referenced by CTest/GTest/Catch2, never marking shipping folders
+  (`src/`, `include/`, `lib/`) or library targets.
 
 Scripts that are neither tests nor builds (lint, format, docs) are ignored: they list source folders too.
 """
@@ -93,6 +97,8 @@ def detect_test_layout(root: str | Path) -> TestLayout:
         _from_gradle(root, gradle, dirs)
     for csproj in _find_ext(root, ".csproj"):
         _from_csproj(root, csproj, dirs)
+    for cmake in _find(root, {"CMakeLists.txt"}):
+        _from_cmake(root, cmake, dirs, files)
     return TestLayout(dirs, files)
 
 
@@ -531,6 +537,97 @@ def _from_csproj(root: Path, csproj: Path, dirs: dict) -> None:
         rel_dir = _norm(csproj.parent.relative_to(root).as_posix())
         if rel_dir:
             dirs.setdefault(rel_dir, reason)
+
+
+# --------------------------------------------------------------------------- CMake / CTest
+
+_CMAKE_SHIPPED_NAMES = {"src", "include", "lib", "libs", "source", "sources", "core", "app"}
+_CMAKE_CMD = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)", re.DOTALL)
+_CMAKE_TEST_CALL = re.compile(r"\b(?:add_test|gtest_discover_tests|catch_discover_tests)\s*\(", re.IGNORECASE)
+_CMAKE_LIB_CALL = re.compile(r"\badd_library\s*\(", re.IGNORECASE)
+
+
+def _strip_cmake_comments(text: str) -> str:
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def _cmake_tokens(arg_text: str) -> list[str]:
+    return [t.strip("\"'") for t in re.findall(r'"[^"]*"|\'[^\']*\'|[^\s;]+', arg_text) if t.strip("\"'")]
+
+
+def _from_cmake(root: Path, cmakelists: Path, dirs: dict, files: dict) -> None:
+    text = _read(cmakelists)
+    if not text:
+        return
+    clean = _strip_cmake_comments(text)
+    base = cmakelists.parent
+    rel_cmake = _rel(root, cmakelists)
+
+    # Track whether we are inside a test-gated if(...) block and collect executables/libraries/tests.
+    if_stack: list[bool] = []
+    executables: dict[str, list[str]] = {}
+    lib_sources: set[str] = set()
+    test_targets: set[str] = set()
+
+    for m in _CMAKE_CMD.finditer(clean):
+        cmd = m.group(1).lower()
+        toks = _cmake_tokens(m.group(2))
+        if cmd == "if":
+            cond = " ".join(toks).lower()
+            is_test_if = bool(re.search(r"test|check", cond)) and not re.search(r"\bnot\b", cond)
+            if_stack.append(is_test_if)
+        elif cmd == "elseif" and if_stack:
+            cond = " ".join(toks).lower()
+            if_stack[-1] = bool(re.search(r"test|check", cond)) and not re.search(r"\bnot\b", cond)
+        elif cmd == "else" and if_stack:
+            if_stack[-1] = False
+        elif cmd == "endif" and if_stack:
+            if_stack.pop()
+        elif cmd == "add_library" and len(toks) >= 2:
+            for t in toks[1:]:
+                if not t.startswith("$") and t.upper() not in {"STATIC", "SHARED", "MODULE", "OBJECT", "INTERFACE", "ALIAS", "IMPORTED", "EXCLUDE_FROM_ALL"}:
+                    lib_sources.add(_norm(t))
+        elif cmd == "add_executable" and len(toks) >= 2:
+            tgt = toks[0]
+            srcs = [t for t in toks[1:] if not t.startswith("$") and t.upper() not in {"WIN32", "MACOSX_BUNDLE", "EXCLUDE_FROM_ALL"}]
+            executables[tgt] = srcs
+        elif cmd == "add_test" and toks:
+            if "COMMAND" in [t.upper() for t in toks]:
+                ci = next(i for i, t in enumerate(toks) if t.upper() == "COMMAND")
+                if ci + 1 < len(toks):
+                    tgt = toks[ci + 1].removeprefix("$<TARGET_FILE:").removesuffix(">")
+                    test_targets.add(tgt)
+            elif len(toks) >= 2:
+                test_targets.add(toks[1])
+        elif cmd in {"gtest_discover_tests", "catch_discover_tests"} and toks:
+            test_targets.add(toks[0])
+        elif cmd == "add_subdirectory" and toks:
+            sub = _norm(toks[0])
+            if not sub or sub.startswith("$") or PurePosixPath(sub).parts[0].lower() in _CMAKE_SHIPPED_NAMES:
+                continue
+            sub_dir = base / sub
+            if not sub_dir.is_dir() or not _is_within(sub_dir.resolve(), root):
+                continue
+            in_test_if = any(if_stack)
+            sub_cmake = _read(sub_dir / "CMakeLists.txt") or ""
+            sub_clean = _strip_cmake_comments(sub_cmake)
+            defines_tests = bool(_CMAKE_TEST_CALL.search(sub_clean)) and not bool(_CMAKE_LIB_CALL.search(sub_clean))
+            if in_test_if or defines_tests:
+                reason = f"CMake test subdirectory in {rel_cmake}"
+                _add_dir(root, base, sub, reason, dirs)
+
+    for tgt in test_targets:
+        for src in executables.get(tgt, []):
+            norm_src = _norm(src)
+            if not norm_src or norm_src in lib_sources:
+                continue
+            if PurePosixPath(norm_src).parts[0].lower() in {"include"}:
+                continue
+            full = base / norm_src
+            if full.is_file() and _is_within(full.resolve(), root):
+                rel = _join(base, root, norm_src)
+                if not any(rel == d or rel.startswith(d + "/") for d in dirs):
+                    files.setdefault(rel, f"CMake test target {tgt} in {rel_cmake}")
 
 
 def _find_ext(root: Path, suffix: str) -> list[Path]:

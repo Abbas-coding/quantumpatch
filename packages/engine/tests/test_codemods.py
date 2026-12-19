@@ -35,6 +35,10 @@ def fix(source: str, path: str, algorithm: str, line: int, **kw):
      "func f(data []byte) { sum := sha256.Sum256(data); _ = sum }"),
     ("a.go", "cfg := &tls.Config{MinVersion: tls.VersionSSL30}", "TLS-Legacy",
      "cfg := &tls.Config{MinVersion: tls.VersionTLS12}"),
+    ("a.c", "SSL_CTX_set_min_proto_version(ctx, TLS1_1_VERSION);", "TLS-Legacy",
+     "SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);"),
+    ("a.c", "SSL_CTX_set_max_proto_version(ctx, TLS1_2_VERSION);", "TLS-1.2",
+     "SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION);"),
     ("a.js", "const o = { maxVersion: 'TLSv1.2' }", "TLS-1.2", "const o = { maxVersion: 'TLSv1.3' }"),
     ("A.java", "Random rng = new Random();", "Weak-PRNG", "Random rng = new java.security.SecureRandom();"),
 ])
@@ -94,6 +98,7 @@ def test_python_random_gets_secrets_and_the_import_goes_in_the_right_place() -> 
      "MD5", "expects MD5"),
     ("a.go", 'package p\nimport "crypto/md5"\nfunc f() { var sum [16]byte = md5.Sum(nil); _ = sum }\n', "MD5", "[16]/[20]byte"),
     ("a.go", 'package p\nimport mymd5 "crypto/md5"\nfunc f() { _ = mymd5.New() }\n', "MD5", "alias"),
+    ("a.c", "unsigned char out[16]; MD5_Init(&ctx);", "MD5", "caller-sized buffers"),
     ("a.py", "import ssl\nctx = ssl.SSLContext(ssl.PROTOCOL_TLSv1)\n", "TLS-Legacy", "client or a server"),
     ("a.js", "const c = crypto.createCipheriv('des', key, iv)", "DES", "migration"),
     ("a.py", "from Crypto.Cipher import AES\nc = AES.new(key, AES.MODE_ECB)\n", "AES-ECB", "nonce"),

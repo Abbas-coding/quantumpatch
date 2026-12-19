@@ -294,3 +294,31 @@ def test_csproj_legacy_net_framework_reference_detected_and_production_protected
     got = detect_test_layout(root).reasons()
     assert set(got) == {"checks/LegacyNunit/"}
     assert "Reference nunit.framework" in got["checks/LegacyNunit/"]
+
+
+def test_cmake_test_subdirs_and_targets_detected_and_shipping_protected(tmp_path: Path) -> None:
+    root_cmake = """
+cmake_minimum_required(VERSION 3.16)
+project(demo C)
+add_library(demo src/crypto.c)
+add_subdirectory(src)
+if(BUILD_TESTING)
+    add_subdirectory(qa)
+endif()
+add_subdirectory(unit_suite)
+add_executable(inline_check checks/inline_check.c src/crypto.c)
+add_test(NAME inline COMMAND inline_check)
+"""
+    root = repo(tmp_path, {
+        "CMakeLists.txt": root_cmake,
+        "src/CMakeLists.txt": "add_library(core crypto.c)\n",
+        "src/crypto.c": "",
+        "qa/CMakeLists.txt": "add_executable(qa_bin qa.c)\n",
+        "qa/qa.c": "",
+        "unit_suite/CMakeLists.txt": "add_executable(u u.c)\ngtest_discover_tests(u)\n",
+        "unit_suite/u.c": "",
+        "checks/inline_check.c": "",
+    })
+    got = detect_test_layout(root).reasons()
+    assert set(got) == {"qa/", "unit_suite/", "checks/inline_check.c"}
+    assert "src/" not in got and "src/crypto.c" not in got

@@ -57,7 +57,7 @@ CBOM as each occurrence's `bom-ref`.
   algorithms, Django weak password hashers, legacy TLS constants, weak randomness that reaches a
   secret (assigned to it, returned from a function named like one, or stored under a key named
   like one), and fast hashes such as SHA-256 applied to a password.
-- **JS/TS, Java/Kotlin, Go, C#, PHP, Ruby:** regex rules for the same families, plus WebAuthn/passkey
+- **JS/TS, Java/Kotlin, Go, C#, C/C++, PHP, Ruby:** regex rules for the same families, plus WebAuthn/passkey
   algorithm lists (COSE identifiers), XML Signature / XML Encryption algorithm URIs (SAML) and
   PBKDF2 iteration counts.
 - **JS/TS with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each file is
@@ -98,6 +98,17 @@ CBOM as each occurrence's `bom-ref`.
   `RandomNumberGenerator` or `HMACSHA1`; and quiets `using` directives, types, comparisons, `switch`
   statements/expressions, logs, exceptions and `[Obsolete]`/`[SuppressMessage]` attributes (keeping
   code inside `$"...{expr}"` interpolations).
+- **C/C++ with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each `.c`,
+  `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp` and `.hxx` file is also read as a Tree-sitter syntax
+  tree (`scanner/c_ast.py`; `.h` headers parse with `tree-sitter-cpp` so both C and C++ headers
+  work). That resolves `#define` macros, `const`/`constexpr` values and adjacent string
+  concatenation; detects OpenSSL/BoringSSL/LibreSSL (`EVP_*`, `RSA_*`, `EC_KEY_*`, `PKCS5_PBKDF2_*`,
+  TLS protocol versions, `SSL_OP_NO_TLSv1_3` and non-negated weak cipher lists), mbedTLS, GnuTLS,
+  Apple CommonCrypto, Windows CryptoAPI/BCrypt, libgcrypt, Crypto++, `jwt-cpp` and `libjwt`;
+  quiets `HMAC(EVP_sha1(), ...)`, PBKDF2-SHA1, safe `SSL_CTX_set_min_proto_version(..., TLS1_2_VERSION)`,
+  `SSL_OP_NO_SSLv*`/`SSL_OP_NO_TLSv1*`, negated `!RC4`/`!MD5` cipher specs, `#include`s, types,
+  comparisons, `case` strings, logs and `throw` messages; and flags `rand()`/`std::mt19937` only
+  when flowing into secrets (never `RAND_bytes` or `std::random_device`).
 - **Keys and certificates** (`.pem`, `.key`, `.crt`, `.cer`, `.csr`, `.pub`, `id_rsa`, `authorized_keys`,
   and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
   type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
@@ -112,11 +123,12 @@ of an algorithm's name are reported with `likely_noise` set.
 (`detect_test_layout`, scanner/layout.py): the folders and files that `package.json` test scripts run
 (found by script name or by the runner they call), pytest `testpaths`, Playwright `testDir`, Maven
 `pom.xml` test source/resource directories (`build-helper-maven-plugin` `add-test-source`), and
-Gradle `build.gradle` / `build.gradle.kts` custom test source sets, and .NET `*.csproj` test projects
-(`<IsTestProject>true</IsTestProject>` or xUnit/NUnit/MSTest/Test SDK `PackageReference`). A folder a
+Gradle `build.gradle` / `build.gradle.kts` custom test source sets, .NET `*.csproj` test projects
+(`<IsTestProject>true</IsTestProject>`, SDK `PackageReference` or legacy .NET Framework
+`Reference`), and CMake `CMakeLists.txt` test subdirectories and CTest/GTest/Catch2 targets. A folder a
 build, release or start script uses, that holds the package's entry points, that the main tsconfig
-compiles, that is a Maven/Gradle `main` source directory, or that is a production `.csproj` is never
-counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
+compiles, that is a Maven/Gradle `main` source directory, that is a production `.csproj`, or that
+is a CMake `src/`/`include/`/`lib/` folder is never counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
 what they found in `ScanResult.test_paths` (path -> reason); for a single file, pass
 `scan_text(..., test_layout=...)`. How well this works on real code is measured in
 [benchmarks/](benchmarks/README.md).
