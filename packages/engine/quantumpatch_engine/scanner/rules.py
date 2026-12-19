@@ -172,8 +172,8 @@ _COSE = ("COSE", "AlgorithmID", "alg:", "alg :", "alg\":", "alg\" :", "alg':", "
 
 REGEX_RULES: list[RegexRule] = [
     # ---------------- hashes
-    _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5)""", CODE, 0.9),
-    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1)""", CODE, 0.85,
+    _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5|\bDigestUtils\.md5(?:Hex)?\()""", CODE, 0.9),
+    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1|\bDigestUtils\.sha1?(?:Hex)?\()""", CODE, 0.85,
        unless=r"hmac"),  # HMAC-SHA1 is still secure: SHA-1 collisions don't break HMAC
     _r("hash.sha224", "SHA-224", r"""(?:hashlib\.sha224|createHash\(\s*['"]sha224['"]|"SHA-224"|sha256\.New224)""", CODE, 0.8),
     # ---------------- symmetric
@@ -220,7 +220,7 @@ REGEX_RULES: list[RegexRule] = [
     _r("pem.ec_key", "ECDSA", r"""-----BEGIN EC PRIVATE KEY-----""", None, 0.9, 0),
     _r("pem.dsa_key", "DSA", r"""-----BEGIN DSA PRIVATE KEY-----""", None, 0.9, 0),
     # ---------------- TLS / configs
-    _r("tls.legacy_proto", "TLS-Legacy", r"""(?:PROTOCOL_TLSv1(?:_1)?\b|PROTOCOL_SSLv[23]|TLSv1(?:\.1)?_method|ssl_protocols[^;\n]*\b(?:SSLv3|TLSv1(?:\.1)?)\b|minVersion\s*[:=]\s*['"]TLSv1(?:\.1)?['"]|secureProtocol\s*[:=]\s*['"](?:TLSv1|SSLv3)|tls\.VersionTLS1[01]\b|\bSSLv3\b|"TLSv1(?:\.1)?")""", None, 0.85),
+    _r("tls.legacy_proto", "TLS-Legacy", r"""(?:PROTOCOL_TLSv1(?:_1)?\b|PROTOCOL_SSLv[23]|TLSv1(?:\.1)?_method|ssl_protocols[^;\n]*\b(?:SSLv3|TLSv1(?:\.1)?)(?![.\d])|minVersion\s*[:=]\s*['"]TLSv1(?:\.1)?['"]|secureProtocol\s*[:=]\s*['"](?:TLSv1|SSLv3)|tls\.VersionTLS1[01]\b|\bSSLv3\b|"TLSv1(?:\.1)?")""", None, 0.85),
     _r("tls.12_max", "TLS-1.2", r"""(?:maxVersion\s*[:=]\s*['"]TLSv1\.2['"]|MaxVersion:\s*tls\.VersionTLS12|ssl_protocols\s+TLSv1\.2\s*;|PROTOCOL_TLSv1_2\b)""", None, 0.7),
     _r("tls.weak_cipher", "RC4", r"""ssl_ciphers[^;\n]*(?:RC4|DES|3DES|MD5|NULL|EXPORT)""", CONFIG, 0.8),
 ]

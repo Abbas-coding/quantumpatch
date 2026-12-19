@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ScanStatus(str, Enum):
@@ -60,10 +60,18 @@ class TraceEvent(BaseModel):
 
 
 class VerificationResult(BaseModel):
+    # Extra keys are kept: earlier versions silently dropped everything but the four fields below.
+    model_config = ConfigDict(extra="allow")
+
     syntax_ok: bool = False
     rescan_clean: bool = False
     attempts: int = 0
     errors: list[str] = Field(default_factory=list)
+    method: str | None = None         # how the patch was made: "codemod: ..." or "AI patch (model)"
+    self_healed: bool | None = None   # passed after feeding verifier errors back to the AI
+    reverted: bool | None = None      # failed after all retries and was reverted
+    skipped: bool | None = None       # no safe automatic fix; see skip_reason
+    skip_reason: str | None = None
 
 
 class Finding(BaseModel):

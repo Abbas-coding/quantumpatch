@@ -1,6 +1,9 @@
 """LangGraph Graph 2 — Remediate & Self-Verify Pipeline (POST /api/scans/{id}/fix).
 
 Flow: remediator_node -> verifier_node -> should_retry? (Pass / Retry < 2 / Revert) -> rescore_node
+Tier-1 is codemod-first: a deterministic codemod (no AI, $0) is tried first; the AI remediator only
+writes a patch when no codemod safely applies, or to fix a patch that failed verification. Without an
+LLM key, findings no codemod can fix are marked skipped with the reason.
 Guardrails:
 - Tier-1 (tier_1_auto) patches are written to temp repo, syntax-checked (py_compile / node --check),
   re-scanned, and reverted cleanly if still failing after max retries.
@@ -22,11 +25,12 @@ from app.db import emit_event, get_scan, save_findings, update_scan
 from app.graphs.scan_graph import _content_to_text, _deterministic_preview_patch, _extract_json_object
 from app.graphs.state import FixGraphState
 from quantumpatch_engine.cbom import generate_cbom
-from quantumpatch_engine.codemod import apply_deterministic_tier1_fix
+from quantumpatch_engine.codemod import codemod_fix
 from quantumpatch_engine.llm import CostTelemetry, LLMRouter, REFINE_SYSTEM_PROMPT, REMEDIATOR_SYSTEM_PROMPT
 from quantumpatch_engine.schemas import Finding, FixTier, ScanStatus, TraceEventType, VerificationResult
 from quantumpatch_engine.scoring import compute_readiness_score, is_finding_verified_fixed
 from quantumpatch_engine.tools import build_unified_diff, safe_resolve_path, wrap_untrusted
+from quantumpatch_engine.scanner import scan_text
 from quantumpatch_engine.verifier import git_head_text as _git_head_text, verify_file
 
 
@@ -42,11 +46,6 @@ def _head_content(repo_local_path: str, file_path: str, fallback_content: str) -
     return fallback_content
 
 
-def _deterministic_tier1_fix(original_content: str, finding: Finding) -> str:
-    """Fast, safe deterministic fallback for common Tier-1 cryptographic patterns."""
-    return apply_deterministic_tier1_fix(original_content, finding.algorithm)
-
-
 async def _generate_remediated_content(
     finding: Finding,
     original_content: str,
@@ -54,10 +53,9 @@ async def _generate_remediated_content(
     router: LLMRouter,
     telemetry: CostTelemetry,
 ) -> str:
-    """Use LLM_STRONG_MODEL (with windowed patching for >120 line files) or deterministic fallback."""
+    """Use LLM_STRONG_MODEL (with windowed patching for >120 line files). Returns the content
+    unchanged when no LLM is configured or the model gives no usable patch."""
     if not router.is_configured:
-        if finding.fix_tier == FixTier.TIER_1_AUTO:
-            return _deterministic_tier1_fix(original_content, finding)
         return original_content
 
     error_block = ""
@@ -158,9 +156,6 @@ async def _generate_remediated_content(
                 return candidate_text
     except Exception:
         pass
-
-    if finding.fix_tier == FixTier.TIER_1_AUTO:
-        return _deterministic_tier1_fix(original_content, finding)
     return original_content
 
 
@@ -245,17 +240,38 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                         payload={"finding_id": f.id, "file_path": f.file_path, "status": "patching", "attempt": attempt_num},
                     )
 
-                new_content = await _generate_remediated_content(
-                    finding=f,
-                    original_content=base_content,
-                    previous_errors=prev_errs,
-                    router=router,
-                    telemetry=telemetry,
-                )
-
                 if f.fix_tier == FixTier.TIER_1_AUTO:
-                    if new_content == base_content:
-                        new_content = _deterministic_tier1_fix(base_content, f)
+                    # Codemod first (not on a retry: a retry fixes a patch that failed verification).
+                    codemod = None if prev_errs else codemod_fix(
+                        base_content, algorithm=f.algorithm, language=f.language, line_start=f.line_start,
+                        line_end=f.line_end, file_path=f.file_path, fingerprint=f.fingerprint,
+                        repo_root=repo_local_path,
+                    )
+                    if codemod is not None and codemod.applied:
+                        new_content, method = codemod.content, f"codemod: {codemod.summary}"
+                    else:
+                        new_content = await _generate_remediated_content(
+                            finding=f,
+                            original_content=base_content,
+                            previous_errors=prev_errs,
+                            router=router,
+                            telemetry=telemetry,
+                        )
+                        method = f"AI patch ({router.config.strong_model})"
+                    if new_content == base_content and retry_count == 0:
+                        reason = codemod.reason if codemod is not None else "no patch"
+                        reason += "" if router.is_configured else ". Set an LLM key for an AI patch, or fix it by hand"
+                        await emit_event(
+                            scan_id=scan_id,
+                            event_type=TraceEventType.FIX_STATUS,
+                            stage="remediator",
+                            message=f"No safe automatic fix for {f.file_path}:{f.line_start} ({f.algorithm}): {reason}",
+                            payload={"finding_id": f.id, "file_path": f.file_path, "skipped": True, "reason": reason},
+                        )
+                        results.append(f.model_copy(update={
+                            "verification_json": {"skipped": True, "skip_reason": reason, "method": "none"},
+                        }))
+                        continue
                     # Always anchor Tier-1 diff to git HEAD (original_files[file_path]) so it matches verify_file_sync
                     diff_text = build_unified_diff(f.file_path, original_files[file_path], new_content)
                     if not diff_text:
@@ -266,11 +282,19 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                         scan_id=scan_id,
                         event_type=TraceEventType.FIX_STATUS,
                         stage="remediator",
-                        message=f"Applied Tier-1 patch to {f.file_path} ({f.algorithm} -> {f.recommended_target})",
-                        payload={"finding_id": f.id, "file_path": f.file_path, "fix_tier": f.fix_tier.value, "attempt": attempt_num},
+                        message=f"Applied Tier-1 patch to {f.file_path} ({f.algorithm} -> {f.recommended_target}) by {method}",
+                        payload={"finding_id": f.id, "file_path": f.file_path, "fix_tier": f.fix_tier.value,
+                                 "attempt": attempt_num, "method": method},
                     )
-                    results.append(f.model_copy(update={"patch_diff": diff_text}))
+                    results.append(f.model_copy(update={"patch_diff": diff_text, "verification_json": {"method": method}}))
                 else:
+                    new_content = await _generate_remediated_content(
+                        finding=f,
+                        original_content=base_content,
+                        previous_errors=prev_errs,
+                        router=router,
+                        telemetry=telemetry,
+                    )
                     diff_text = (
                         build_unified_diff(f.file_path, original_files[file_path], new_content)
                         if new_content != original_files[file_path]
@@ -320,7 +344,8 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
     all_rescan_clean = True
 
     for f in findings:
-        if f.is_false_positive or f.fix_tier != FixTier.TIER_1_AUTO:
+        prior = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
+        if f.is_false_positive or f.fix_tier != FixTier.TIER_1_AUTO or prior.get("skipped"):
             verified_findings.append(f)
             continue
 
@@ -333,6 +358,12 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
         syntax_ok = bool(result.get("syntax_ok", False))
         rescan_clean = bool(result.get("rescan_clean", False))
         errors = [str(e) for e in result.get("errors", [])]
+        # The file-level re-scan only counts hits; this finding itself must be gone too.
+        if rescan_clean and f.fingerprint and await asyncio.to_thread(
+            _finding_still_present, repo_local_path, f
+        ):
+            rescan_clean = False
+            errors.append(f"re-scan still finds this {f.algorithm} finding at its original code")
         passed = syntax_ok and rescan_clean
         will_retry = (not passed) and ((retry_count + 1) < int(state.get("max_retries", 2)))
         status_str = "verified" if passed else ("retry" if will_retry else "failed")
@@ -345,6 +376,8 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
             errors=errors,
         )
         ver_dict = ver.model_dump()
+        if prior.get("method"):
+            ver_dict["method"] = prior["method"]
         if self_healed:
             ver_dict["self_healed"] = True
 
@@ -382,6 +415,14 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
         "syntax_ok": all_syntax_ok,
         "rescan_clean": all_rescan_clean,
     }
+
+
+def _finding_still_present(repo_local_path: str, finding: Finding) -> bool:
+    try:
+        text = safe_resolve_path(repo_local_path, finding.file_path).read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        return False
+    return any(c.fingerprint == finding.fingerprint for c in scan_text(finding.file_path, text, finding.language))
 
 
 def should_retry(state: FixGraphState) -> str:

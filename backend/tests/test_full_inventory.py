@@ -169,3 +169,13 @@ async def test_api_suppression_without_a_finding_or_line_covers_the_file() -> No
         r = await client.post("/api/suppressions", headers={"X-API-Key": key["token"]},
                               json={"file_path": "vendor/x.js", "algorithm": "MD5"})
     assert r.status_code == 201 and r.json()["fingerprint"] is None
+
+
+@pytest.mark.parametrize("algorithm, target", [
+    ("Weak-PRNG", "secrets / crypto.randomBytes (CSPRNG)"),
+    ("Ed25519", "ML-DSA-65 (FIPS 204) or hybrid Ed25519+ML-DSA"),
+    ("MD5", "SHA-256 (or Argon2id/bcrypt for passwords)"),
+])
+def test_offline_triage_uses_the_engine_catalog_targets(algorithm: str, target: str) -> None:
+    finding = scan_graph._heuristic_analyze_candidate("s", "/nonexistent", cand("1", "x = f(y)", algorithm=algorithm))
+    assert finding.recommended_target == target

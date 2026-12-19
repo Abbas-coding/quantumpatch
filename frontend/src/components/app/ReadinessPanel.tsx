@@ -118,6 +118,12 @@ export function ReadinessPanel({
   const score = scan.after_score ?? scan.before_score;
   const lift = scan.after_score != null && scan.before_score != null ? scan.after_score - scan.before_score : 0;
   const fixedCount = active.filter(isVerified).length;
+  // Tier-1 findings with no verified fix (no safe codemod and no AI, or a reverted patch).
+  const tier1Open = active.filter((f) => f.fix_tier === "tier_1_auto" && !isVerified(f)).length;
+  const remaining = [
+    tier1Open > 0 && `${tier1Open} Tier-1 ${tier1Open === 1 ? "finding needs" : "findings need"} an AI patch or a manual fix.`,
+    tier2 > 0 && `${tier2} Tier-2 ${tier2 === 1 ? "migration remains" : "migrations remain"} for review.`,
+  ].filter(Boolean).join(" ");
 
   // Keep the drawer in sync with fresh data after a fix.
   const openFresh = open ? scan.findings.find((f) => f.id === open.id) ?? open : null;
@@ -136,7 +142,7 @@ export function ReadinessPanel({
               <span className="font-mono" style={{ color: scoreColor(score) }}>
                 +{Math.round(lift)}
               </span>
-              . {tier2 > 0 ? `${tier2} Tier-2 ${tier2 === 1 ? "migration remains" : "migrations remain"} for review.` : "Every confirmed finding is fixed."}
+              . {remaining || "Every confirmed finding is fixed."}
             </>
           ) : tier1 === 0 && tier2 > 0 ? (
             <>

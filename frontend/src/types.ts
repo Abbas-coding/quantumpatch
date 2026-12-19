@@ -70,6 +70,13 @@ export interface VerificationResult {
   errors: string[];
   /** Backend reverted an unverified patch (after retries ran out). */
   reverted?: boolean;
+  /** How the patch was made: "codemod: …" (deterministic rewrite) or "AI patch (model)". */
+  method?: string | null;
+  /** Passed after verifier errors were fed back to the AI. */
+  self_healed?: boolean | null;
+  /** No safe automatic fix (no codemod applies and no AI configured); see skip_reason. */
+  skipped?: boolean | null;
+  skip_reason?: string | null;
 }
 
 export interface Finding {
