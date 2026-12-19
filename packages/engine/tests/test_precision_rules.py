@@ -181,3 +181,14 @@ def test_likely_noise_ranks_last_even_with_a_higher_score(tmp_path: Path) -> Non
     assert [(c.file_path, c.likely_noise) for c in result.candidates] == [("app.py", False),
                                                                         ("tests/test_keys.py", True)]
     assert [c.likely_noise for c in result.all_candidates] == [False, True, True, True]
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("tests/test_auth.py", True), ("src/test_utils.py", True), ("tools/test-dist.js", True),
+    ("lib/auth.spec.ts", True), ("pkg/x_test.go", True), ("docs/example.js", True), ("doc/sign.go", True),
+    ("key_tester.py", False), ("src/testimony.ts", False), ("src/latest-docs.ts", False), ("src/docs.ts", False),
+])
+def test_paths_that_do_not_ship(path: str, expected: bool) -> None:
+    from quantumpatch_engine.scanner.engine import is_test_path
+
+    assert is_test_path(path) is expected

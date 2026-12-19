@@ -34,7 +34,7 @@ The deterministic scanner, CBOM and SARIF output need **no LLM and no API key**.
 ```bash
 git clone https://github.com/Abbas-coding/quantumpatch.git && cd quantumpatch
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
-pip install ./packages/engine ./packages/cli
+pip install "./packages/engine[parsers]" ./packages/cli
 
 quantumpatch scan .                                   # table of findings + readiness score
 quantumpatch scan . --format sarif --out results.sarif --cbom-out cbom.json
@@ -48,7 +48,7 @@ Other commands: `quantumpatch fix`, `quantumpatch cbom`, `quantumpatch deps`. Ru
 To install the CLI as a standalone tool without cloning (requires [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-uv tool install --with "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
+uv tool install --with "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
   "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
 ```
 

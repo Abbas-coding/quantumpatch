@@ -47,3 +47,26 @@ def test_unlabelled_hits_are_reported() -> None:
     run = bench.RepoResult(name="demo", commit="0" * 40, files=1, seconds=0.1, hits=[hit("a.py", 5)], top=[],
                            labels={})
     assert run.verdict(run.hits[0]) is None
+
+
+def test_report_compares_with_and_without_tree_sitter() -> None:
+    labels = {("a.py", 1, "MD5"): {"verdict": "real"}, ("a.py", 2, "MD5"): {"verdict": "noise"}}
+    both = bench.RepoResult(name="demo", commit="0" * 40, files=1, seconds=0.1, hits=[hit("a.py", 1)],
+                            top=[hit("a.py", 1)], labels=labels)
+    regex = bench.RepoResult(name="demo", commit="0" * 40, files=1, seconds=0.1, hits=[hit("a.py", 2)],
+                             top=[hit("a.py", 2)], labels=labels)
+    corpus = [{"name": "demo", "url": "https://example.invalid/demo"}]
+    text = bench.report([both], corpus, [regex])
+    assert "| Regex only | 1 | 1 | 0% | 1 | 0 | 0% | 0% |" in text
+    assert "| With Tree-sitter | 1 | 1 | 100% | 1 | 1 | 100% | 100% |" in text
+    assert "With and without Tree-sitter" not in bench.report([both], corpus)
+
+
+def test_update_results_needs_the_parsers(monkeypatch) -> None:
+    monkeypatch.setattr(bench.parsers, "installed", lambda: {"javascript": False})
+    try:
+        bench.main(["--update-results"])
+    except SystemExit as e:
+        assert "parsers" in str(e)
+    else:
+        raise AssertionError("--update-results ran without the parsers")

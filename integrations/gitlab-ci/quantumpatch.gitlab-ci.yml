@@ -5,7 +5,7 @@ quantumpatch_pqc_scan:
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
   script:
-    - pip install --quiet "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
+    - pip install --quiet "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
     - quantumpatch scan . --format sarif --out quantumpatch-results.sarif --cbom-out quantumpatch-cbom.json
   artifacts:
     when: always

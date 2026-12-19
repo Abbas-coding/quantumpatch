@@ -222,3 +222,40 @@ def test_weak_randomness_reaching_a_secret(source: str, expected: list[tuple[int
 ])
 def test_fast_hash_over_a_password(path: str, source: str, expected: list[tuple[int, str]]) -> None:
     assert found(source + "\n", path) == expected
+
+
+# ----------------------------------------------------------------------- found by the JS/TS benchmark repos
+# (node-saml, node-jsonwebtoken). These are regex rules, so they're checked with the parsers off.
+
+
+@pytest.mark.parametrize("path, source, expected", [
+    # XML Signature / XML Encryption algorithm URIs (SAML metadata, signed assertions), in code or XML
+    ("src/a.ts", 'return "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";', ["RSA-Signature"]),
+    ("src/a.ts", 'return "http://www.w3.org/2000/09/xmldsig#rsa-sha1";', ["RSA-Signature", "SHA-1"]),
+    ("src/a.ts", 'return "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1";', ["RSA-Signature"]),
+    ("src/a.ts", 'return "http://www.w3.org/2000/09/xmldsig#sha1";', ["SHA-1"]),
+    ("src/a.ts", 'return "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256";', ["ECDSA"]),
+    ("src/a.ts", 'return "http://www.w3.org/2009/xmldsig11#dsa-sha256";', ["DSA"]),
+    ("src/a.ts", 'return "http://www.w3.org/2001/04/xmldsig-more#md5";', ["MD5"]),
+    ("meta.xml", '<EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/>', ["RSA"]),
+    ("meta.xml", '<EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#tripledes-cbc"/>', ["3DES"]),
+    ("meta.xml", '<AgreementMethod Algorithm="http://www.w3.org/2009/xmlenc11#ECDH-ES"/>', ["ECDH"]),
+    ("meta.xml", '<AgreementMethod Algorithm="http://www.w3.org/2001/04/xmlenc#dh"/>', ["DH"]),
+    # SHA-256 signatures over XML and AES-256 content encryption are fine
+    ("meta.xml", '<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>', []),
+    ("meta.xml", '<EncryptionMethod Algorithm="http://www.w3.org/2009/xmlenc11#aes256-gcm"/>', []),
+    # signature names that carry a weak hash, and more curves
+    ("src/a.js", 'const signer = crypto.createSign("RSA-SHA1");', ["RSA-Signature", "SHA-1"]),
+    ("src/a.js", 'const v = createVerify("RSA-SHA256");', ["RSA-Signature"]),
+    ("src/a.js", 'crypto.verify("sha256", data, key, sig);', ["RSA-Signature"]),
+    ("src/a.js", "const ok = this.crypto.verify('sha256', data, key, sig);", ["RSA-Signature"]),
+    ("src/a.js", "const name = 'md5WithRSAEncryption';", ["MD5"]),
+    ("src/a.js", "const curves = { ES384: 'secp384r1', ES512: 'secp521r1' };", ["ECDSA"]),
+    ("src/a.ts", "const curve = 'brainpoolP256r1';", ["ECDSA"]),
+    # createSign of something other than Node's crypto (a JWS library's stream) isn't RSA by itself
+    ("src/a.js", "jws.createSign({ header, privateKey });", []),
+    ("src/a.js", "const s = $createSign(x);", []),
+])
+def test_algorithms_named_by_uri_and_signature_name(monkeypatch, path: str, source: str, expected: list[str]) -> None:
+    monkeypatch.setenv("QP_PARSERS", "off")
+    assert sorted(algo for _, algo in found(source, path)) == sorted(expected)

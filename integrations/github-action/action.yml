@@ -91,9 +91,9 @@ runs:
       shell: bash
       run: |
         if [ -d "${{ github.action_path }}/../../packages/engine" ] && [ -d "${{ github.action_path }}/../../packages/cli" ]; then
-          pip install --quiet "${{ github.action_path }}/../../packages/engine" "${{ github.action_path }}/../../packages/cli"
+          pip install --quiet "${{ github.action_path }}/../../packages/engine[parsers]" "${{ github.action_path }}/../../packages/cli"
         else
-          pip install --quiet quantumpatch-cli
+          pip install --quiet "quantumpatch-cli[parsers]"
         fi
 
     - name: Run QuantumPatch PQC Scan

@@ -33,9 +33,9 @@ or certificate, `"regex"`, or `"mention"`: a low-confidence keyword in a comment
 `likely_noise`, `confidence`, `fix_tier`, `recommended_target`, `standard_ref` and `severity`.
 
 `likely_noise` is true for hits in a comment (including `/* */` blocks and docstrings), in a test
-file, or that only mention an algorithm's name. Hide these by default: in the benchmark every one
-of them was noise. They stay in the results so a full inventory can still include them, and they
-rank after all other hits.
+file, or that only mention an algorithm's name. Hide these by default: in the benchmark 552 of 553
+were noise (the real one: a JWE `'RSA-OAEP'` default caught only as a mention). They stay in the
+results so a full inventory can still include them, and they rank after all other hits.
 `Candidate.to_finding(scan_id)` turns it into a `Finding`, the stored and reported form.
 
 `fingerprint` (on `Candidate` and `Finding`) identifies a finding across commits: it is built from
@@ -58,15 +58,25 @@ CBOM as each occurrence's `bom-ref`.
   secret (assigned to it, returned from a function named like one, or stored under a key named
   like one), and fast hashes such as SHA-256 applied to a password.
 - **JS/TS, Java/Kotlin, Go, C#, PHP, Ruby:** regex rules for the same families, plus WebAuthn/passkey
-  algorithm lists (COSE identifiers) and PBKDF2 iteration counts.
+  algorithm lists (COSE identifiers), XML Signature / XML Encryption algorithm URIs (SAML) and
+  PBKDF2 iteration counts.
+- **JS/TS with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each file is
+  also read as a Tree-sitter syntax tree. That follows imports and aliases
+  (`import { createHash as h } from "node:crypto"`) and constants (`const ALG = "md5"`, enum members,
+  config-object fields, `process.env.X || "md5"` defaults); reads WebCrypto parameter objects and
+  library APIs by the module they come from (`xml-encryption`, `node-forge`, `node-rsa`, `elliptic`,
+  `tweetnacl`, `@noble/curves`, libsodium, `jsonwebtoken`, `jose`); reports `Math.random()` that ends up
+  in a secret; and marks as mentions the strings that are only compared against (`alg === "RS256"`,
+  `case "sha1":`), logged, thrown as error text, or used as a TypeScript type. These hits have
+  detector `"ast"`. Without the parsers, or with `QP_PARSERS=off`, the regex rules run alone.
 - **Keys and certificates** (`.pem`, `.key`, `.crt`, `.cer`, `.csr`, `.pub`, `id_rsa`, `authorized_keys`,
   and PEM blocks or SSH keys embedded in any file): the DER inside is read to report the real key
   type and size, a certificate's key and signature hash, and DH/DSA parameters. Encrypted private
   keys and post-quantum keys aren't reported.
 - **Configs:** TLS protocol and cipher settings (nginx and others).
 
-Comments (including `/* */` blocks and docstrings), test files and bare mentions of an algorithm's
-name are reported with `likely_noise` set. How well this works on real code is measured in
+Comments (including `/* */` blocks and docstrings), test files, examples and docs, and bare mentions
+of an algorithm's name are reported with `likely_noise` set. How well this works on real code is measured in
 [benchmarks/](benchmarks/README.md).
 
 ## Fixing Tier-1 findings: codemods first

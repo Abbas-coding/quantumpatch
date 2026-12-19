@@ -34,7 +34,7 @@ Requirements: **Python 3.11+** (CI uses 3.13), **Node.js 24**, **git**.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\Activate.ps1
-pip install -e "./packages/engine[dev]" -e "./packages/cli[dev]" -e "./packages/mcp[dev]"
+pip install -e "./packages/engine[dev,parsers]" -e "./packages/cli[dev]" -e "./packages/mcp[dev]"
 
 pytest -c packages/engine/pyproject.toml packages/engine/tests
 pytest -c packages/cli/pyproject.toml packages/cli/tests
@@ -45,7 +45,7 @@ pytest -c packages/mcp/pyproject.toml packages/mcp/tests
 
 ```bash
 cd backend
-pip install -e ../packages/engine -r requirements-dev.txt
+pip install -e "../packages/engine[parsers]" -r requirements-dev.txt
 cp .env.example .env            # add your own LLM provider key(s)
 pytest                          # uses a temporary SQLite database
 uvicorn app.main:app --reload --port 8000

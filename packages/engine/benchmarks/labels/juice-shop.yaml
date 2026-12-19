@@ -98,3 +98,7 @@ findings:
   # Not counted: Math.random in routes/captcha.ts (puzzle numbers, not secrets) and in frontend UI code;
   # hashids (ID obfuscation, not cryptography); HS256 ceremony tokens with a crypto.randomBytes secret (fine).
   # data/static/codefixes/ holds deliberately vulnerable challenge snippets and isn't product code.
+
+  # ---- likely noise found after the XML-DSig/curve/signature rules (each group checked)
+  - {file: "test/api/helpers/passkey.ts", line: 116, algorithm: RSA-Signature, verdict: noise, why: "in a test or fixture (not shipped)"}
+  - {file: "test/api/passkey.test.ts", line: 382, algorithm: RSA-Signature, verdict: noise, why: "in a test or fixture (not shipped)"}

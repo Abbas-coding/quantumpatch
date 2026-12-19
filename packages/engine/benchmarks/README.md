@@ -5,7 +5,7 @@ exact commit in [`corpus.yaml`](corpus.yaml), and compares every hit with hand-w
 [`labels/`](labels). Latest numbers: [RESULTS.md](RESULTS.md).
 
 ```bash
-pip install -e packages/engine
+pip install -e "packages/engine[parsers]"
 python packages/engine/benchmarks/run.py                     # needs git and internet the first time
 python packages/engine/benchmarks/run.py --update-results    # rewrite RESULTS.md
 ```
@@ -30,6 +30,26 @@ Every hit must have a label, or the run fails. After changing rules or detectors
    recall moved.
 
 A label whose line no longer produces a hit is fine: if it's `real`, it now counts as a miss.
+
+With the parsers installed, `run.py` scans the corpus twice, with and without Tree-sitter, and
+RESULTS.md shows both totals. Labels must cover the hits of both runs.
+
+## Held-out repositories
+
+The repos used while writing a detector flatter it: its rules were shaped by them. So when a new
+detector is written, one new repo is kept out until the code is frozen, then labelled, and its result
+recorded below **before** fixing anything it reveals. After that it joins the regular corpus, and the
+next detector needs a new one.
+
+| Detector | Held-out repo | Shown | Precision shown | Recall | Recall shown |
+|---|---|---:|---:|---:|---:|
+| JS/TS Tree-sitter analyzer (2026-12) | openid-client | 34 (regex only: 40) | 15% (regex only: 12%) | 100% | 83% |
+
+What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
+doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
+(`throw CodedTypeError("...")`) wasn't treated as a message. Factory-made errors and `test-*` file names
+were fixed afterwards (now 28 shown, 18%). Recognising test folders from what a project's `package.json`
+test scripts run is left for the manifest work, rather than adding these folder names to a list.
 
 ## Labelling rules
 

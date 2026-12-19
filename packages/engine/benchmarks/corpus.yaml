@@ -22,3 +22,23 @@ repos:
     url: https://github.com/juice-shop/juice-shop
     commit: ab1f9935be5aaaaab0e9f9cfe5daf6f237764f23
     about: OWASP Juice Shop v20.5.0, a large vulnerable web shop (TypeScript/JavaScript)
+
+  - name: dvws-node
+    url: https://github.com/snoopysecurity/dvws-node
+    commit: 4221c04f132960a0ccca4bf5aa5f3a9f53172778
+    about: Damn Vulnerable Web Services, a deliberately vulnerable Node API (JavaScript)
+
+  - name: node-saml
+    url: https://github.com/node-saml/node-saml
+    commit: 3d083fb2e55765c1e1dcbc853f99ffbb498bb2e4
+    about: SAML 2.0 library behind passport-saml; XML signatures with RSA (TypeScript)
+
+  - name: node-jsonwebtoken
+    url: https://github.com/auth0/node-jsonwebtoken
+    commit: b924272f29192e12926b5414546f7c5bfcc9579d
+    about: auth0's JSON Web Token library (JavaScript)
+
+  - name: openid-client
+    url: https://github.com/panva/openid-client
+    commit: 0aff2a7d24eaa83c85ce71cfc3c343fd5ed0fc97
+    about: OpenID Connect / OAuth 2 client (TypeScript, WebCrypto JOSE); held out while the JS/TS analyzer was written

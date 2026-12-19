@@ -158,6 +158,17 @@ def pbkdf2_iterations(line: str, match: re.Match[str], language: str) -> int | N
     return int(value)
 
 
+_OTHER_OBJECT = re.compile(r"[\w$.]$")
+
+
+def _node_sign_call(line: str, match: re.Match[str], language: str) -> bool:
+    """createSign( / createVerify( from Node's crypto, not a method of some other object (jws.createSign)."""
+    if not match.group(0).lower().startswith("create"):
+        return True
+    before = line[:match.start()]
+    return before.endswith("crypto.") or not _OTHER_OBJECT.search(before)
+
+
 def _weak_kdf(line: str, match: re.Match[str], language: str) -> bool:
     iterations = pbkdf2_iterations(line, match, language)
     return iterations is not None and iterations < MIN_KDF_ITERATIONS
@@ -172,8 +183,8 @@ _COSE = ("COSE", "AlgorithmID", "alg:", "alg :", "alg\":", "alg\" :", "alg':", "
 
 REGEX_RULES: list[RegexRule] = [
     # ---------------- hashes
-    _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5|\bDigestUtils\.md5(?:Hex)?\()""", CODE, 0.9),
-    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1|\bDigestUtils\.sha1?(?:Hex)?\()""", CODE, 0.85,
+    _r("hash.md5", "MD5", r"""(?:\bmd5\s*\(|createHash\(\s*['"]md5['"]|MessageDigest\.getInstance\(\s*"MD5"|\bmd5\.(?:New|Sum)\b|hashlib\.md5|['"]md5['"]\s*\)|\bMD5\.Create\(|Digest::MD5|\bmd5_hex\b|CryptoJS\.MD5|\bDigestUtils\.md5(?:Hex)?\(|['"`](?:RSA-)?MD5WithRSA(?:Encryption)?['"`]|['"`]RSA-MD5['"`])""", CODE, 0.9),
+    _r("hash.sha1", "SHA-1", r"""(?:\bsha1\s*\(|createHash\(\s*['"]sha-?1['"]|MessageDigest\.getInstance\(\s*"SHA-?1"|\bsha1\.(?:New|Sum)\b|hashlib\.sha1|['"]sha-?1['"]\s*[,)]|\bSHA1\.Create\(|Digest::SHA1|CryptoJS\.SHA1|\bDigestUtils\.sha1?(?:Hex)?\(|['"`](?:RSA|ECDSA|DSA)-SHA1['"`])""", CODE, 0.85,
        unless=r"hmac"),  # HMAC-SHA1 is still secure: SHA-1 collisions don't break HMAC
     _r("hash.sha224", "SHA-224", r"""(?:hashlib\.sha224|createHash\(\s*['"]sha224['"]|"SHA-224"|sha256\.New224)""", CODE, 0.8),
     # ---------------- symmetric
@@ -188,12 +199,23 @@ REGEX_RULES: list[RegexRule] = [
     # ---------------- asymmetric / signatures
     _r("asym.rsa_gen", "RSA", r"""(?:rsa\.generate_private_key|RSA\.generate\(|generateKeyPair(?:Sync)?\(\s*['"]rsa['"]|KeyPairGenerator\.getInstance\(\s*"RSA"|\brsa\.GenerateKey\b|new\s+RSACryptoServiceProvider|RSA\.importKey|PKCS1_OAEP|PKCS1_v1_5|padding\.OAEP|publicEncrypt\(|privateDecrypt\()""", CODE, 0.9,
        unless=r"COSEAlgorithm\w*\.RSASSA_PKCS1"),  # a passkey algorithm name: reported by cose.rsa
-    _r("asym.rsa_sign", "RSA-Signature", r"""(?:SHA256withRSA|SHA1withRSA|\brsa\.SignPKCS1v15\b|\brsa\.SignPSS\b|padding\.PSS\(|pkcs1_15\.new|createSign\(\s*['"](?:RSA-)?SHA\d+['"])""", CODE, 0.85),
-    _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA256withECDSA|\bSECP256[KR]1\b|prime256v1|\bP-256\b|elliptic\.P256\(\))""", CODE, 0.85),
+    _r("asym.rsa_sign", "RSA-Signature", r"""(?:SHA256withRSA|SHA1withRSA|\brsa\.SignPKCS1v15\b|\brsa\.SignPSS\b|padding\.PSS\(|pkcs1_15\.new|\bcreate(?:Sign|Verify)\(|\bcrypto\.(?:sign|verify)\()""", CODE, 0.85,
+       check=_node_sign_call),
+    _r("asym.ecdsa", "ECDSA", r"""(?:ec\.generate_private_key|\bECDSA\b|\becdsa\.(?:GenerateKey|Sign|SignASN1)\b|KeyPairGenerator\.getInstance\(\s*"EC"|generateKeyPair(?:Sync)?\(\s*['"]ec['"]|SHA256withECDSA|\bSECP(?:256[KR]1|384R1|521R1)\b|prime(?:192|239|256)v1|\bP-(?:256|384|521)\b|\bbrainpoolP\d+[rt]1\b|elliptic\.P(?:256|384|521)\(\))""", CODE, 0.85),
     _r("asym.dsa", "DSA", r"""(?:dsa\.generate_private_key|\bDSA\.generate\(|KeyPairGenerator\.getInstance\(\s*"DSA"|generateKeyPair(?:Sync)?\(\s*['"]dsa['"]|SHA\d+withDSA)""", CODE, 0.9),
     _r("asym.ed25519", "Ed25519", r"""(?:Ed25519PrivateKey|\bed25519\.(?:GenerateKey|Sign)\b|generateKeyPair(?:Sync)?\(\s*['"]ed25519['"])""", CODE, 0.75),
     _r("asym.ecdh", "ECDH", r"""(?:\bECDH\b|createECDH\(|ec\.ECDH\(\)|X25519PrivateKey|\becdh\.P256\(\)|KeyAgreement\.getInstance\(\s*"ECDH")""", CODE, 0.85),
     _r("asym.dh", "DH", r"""(?:\bdh\.generate_parameters|createDiffieHellman\(|getDiffieHellman\(|KeyAgreement\.getInstance\(\s*"DH"|DiffieHellman)""", CODE, 0.85),
+    # ---------------- XML Signature / XML Encryption algorithm URIs (SAML, WS-Security, XAdES)
+    _r("xmldsig.rsa", "RSA-Signature", r"""(?:xmldsig(?:-more|11)?#(?:rsa-(?:sha\d+|ripemd160|md5)|sha\d+-rsa-MGF1)|xmldsig-more#rsa-pss)""", None, 0.85, requires=("xmldsig",)),
+    _r("xmldsig.ecdsa", "ECDSA", r"""xmldsig(?:-more|11)?#ecdsa-(?:sha\d+|ripemd160)""", None, 0.85, requires=("xmldsig",)),
+    _r("xmldsig.dsa", "DSA", r"""xmldsig(?:11)?#dsa-sha\d+""", None, 0.85, requires=("xmldsig",)),
+    _r("xmldsig.sha1", "SHA-1", r"""xmldsig(?:-more)?#(?:(?:rsa|ecdsa|dsa)-)?sha1\b""", None, 0.85, requires=("xmldsig",)),
+    _r("xmldsig.md5", "MD5", r"""xmldsig-more#(?:rsa-)?md5\b""", None, 0.85, requires=("xmldsig",)),
+    _r("xmlenc.rsa", "RSA", r"""xmlenc(?:11)?#rsa-(?:1_5|oaep(?:-mgf1p)?)\b""", None, 0.85, requires=("xmlenc",)),
+    _r("xmlenc.dh", "DH", r"""xmlenc(?:11)?#dh(?:-es)?\b""", None, 0.85, requires=("xmlenc",)),
+    _r("xmlenc.ecdh", "ECDH", r"""xmlenc11#ECDH-ES\b""", None, 0.85, requires=("xmlenc",)),
+    _r("xmlenc.3des", "3DES", r"""xmlenc#(?:kw-)?tripledes(?:-cbc)?\b""", None, 0.85, requires=("xmlenc",)),
     # ---------------- JWT
     _r("jwt.rs256", "JWT-RS256", r"""['"](?:RS|PS)(?:256|384|512)['"]""", CODE | {"json", "yaml", "env", "properties"}, 0.85),
     _r("jwt.es256", "JWT-ES256", r"""['"]ES(?:256|384|512)['"]""", CODE | {"json", "yaml", "env", "properties"}, 0.85),
