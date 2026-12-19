@@ -47,6 +47,7 @@ next detector needs a new one.
 | Test folders from the project's test setup (2026-12) | web-push | 6 | 67% | 80% | 80% |
 | Java/Kotlin Tree-sitter analyzer (2026-12) | auth0-android | 19 (regex only: 8) | 79% (regex only: 88%) | 100% (regex only: 47%) | 100% |
 | Go Tree-sitter analyzer (2026-12) | certmagic | 10 (regex only: 11) | 100% (regex only: 73%) | 100% (regex only: 80%) | 100% |
+| C# Tree-sitter analyzer (2026-12) | auth0-dotnet | 281 (regex only: 281) | 0% (regex only: 0%) | 0% (regex only: 0%) | 0% |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
 doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
@@ -75,6 +76,16 @@ What certmagic showed: with regex only, precision shown was 73% (11 shown, 8 rea
 and `x509.ParsePKCS1PrivateKey` / `x509.ParseECPrivateKey` were missed. The frozen Go Tree-sitter
 analyzer reached 100% precision shown (10 of 10), 100% recall (10 of 10) and 100% recall@15, while
 rightly skipping `crypto/rand` and non-secret `math/rand/v2` jitter/shuffling uses.
+
+What auth0-dotnet showed: `.csproj` test-project detection caught all 4 test projects (0 test hits
+shown), XML doc comments and description mentions were suppressed, and the C# Tree-sitter analyzer
+itself produced 0 false positives across 5,001 files. All 281 shown hits come from the generic regex
+rules (`jwt.rs256`, `jwt.es256`, `asym.ecdsa`, `hash.sha1`) matching auto-generated Management API
+DTO enum string constants in `src/Auth0.ManagementApi/Types/*Enum.cs` (e.g. `public const string
+Rs256 = "RS256";`, describing Auth0 server-side options rather than executing crypto). The single
+real use (`AsymmetricSignedDecoder.cs:10`) passes the SDK's own custom `JwtSignatureAlgorithm.RS256`
+enum to `: base(...)`, which neither regex nor Tree-sitter recognises. It highlights a clear future
+improvement: quieting string-constant DTO/enum declarations that are never passed to a crypto API.
 
 ## Labelling rules
 

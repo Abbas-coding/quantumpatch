@@ -260,3 +260,37 @@ sourceSets {
     assert set(got) == {"svc-a/src/func/", "svc-a/src/intg/", "svc-b/src/sys/"}
     assert "functionalTest" in got["svc-a/src/func/"]
     assert "systemTest" in got["svc-b/src/sys/"]
+
+
+def test_csproj_test_projects_detected_and_production_protected(tmp_path: Path) -> None:
+    root = repo(tmp_path, {
+        "MyApp.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>',
+        "src/App/App.csproj": '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.1" /></ItemGroup></Project>',
+        "src/App/Main.cs": "",
+        "checks/Flag/Flag.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup></Project>',
+        "checks/Flag/Check.cs": "",
+        "checks/XunitPkg/XunitPkg.csproj": '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="xunit" Version="2.6.0" /></ItemGroup></Project>',
+        "checks/XunitPkg/Run.cs": "",
+    })
+    got = detect_test_layout(root).reasons()
+    assert set(got) == {"checks/Flag/", "checks/XunitPkg/"}
+    assert "IsTestProject" in got["checks/Flag/"]
+    assert "xunit" in got["checks/XunitPkg/"]
+
+
+def test_csproj_legacy_net_framework_reference_detected_and_production_protected(tmp_path: Path) -> None:
+    root = repo(tmp_path, {
+        "src/Lib/Lib.csproj": (
+            '<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">'
+            '<ItemGroup><Reference Include="System.Security" /></ItemGroup></Project>'
+        ),
+        "src/Lib/Crypto.cs": "",
+        "checks/LegacyNunit/LegacyNunit.csproj": (
+            '<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">'
+            '<ItemGroup><Reference Include="nunit.framework, Version=3.13.3.0, Culture=neutral, PublicKeyToken=2638cd05610744eb" /></ItemGroup></Project>'
+        ),
+        "checks/LegacyNunit/Check.cs": "",
+    })
+    got = detect_test_layout(root).reasons()
+    assert set(got) == {"checks/LegacyNunit/"}
+    assert "Reference nunit.framework" in got["checks/LegacyNunit/"]

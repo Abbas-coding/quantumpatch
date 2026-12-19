@@ -87,3 +87,18 @@ repos:
     url: https://github.com/caddyserver/certmagic
     commit: 39d4023d8819502fd6ed74445c418af9b2a6ec70
     about: Automated TLS certificate management library for Go (Go, TLS/x509/ACME); held out while the Go Tree-sitter analyzer was written
+
+  - name: webgoat-net
+    url: https://github.com/jerryhoff/WebGoat.NET
+    commit: 1c6cab19f9029673cd98ba8624bf9cc91d04bae9
+    about: OWASP WebGoat.NET, a deliberately vulnerable ASP.NET app (C#)
+
+  - name: jwt-dotnet
+    url: https://github.com/jwt-dotnet/jwt
+    commit: 4f939f68f99186ea0add35f1b6aace7ec6d703ad
+    about: Jwt.Net JSON Web Token library for .NET (C#, RSA/ECDSA/HMAC)
+
+  - name: auth0-dotnet
+    url: https://github.com/auth0/auth0.net
+    commit: e9321067f3459701eb6cadd9e3f0122428bef287
+    about: Auth0 .NET SDK (C#, IdentityModel/JWT/RSA/ECDSA); held out while the C# Tree-sitter analyzer was written

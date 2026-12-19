@@ -206,7 +206,7 @@ REGEX_RULES: list[RegexRule] = [
     _r("asym.dsa", "DSA", r"""(?:dsa\.generate_private_key|\bDSA\.generate\(|KeyPairGenerator\.getInstance\(\s*"DSA"|generateKeyPair(?:Sync)?\(\s*['"]dsa['"]|SHA\d+withDSA)""", CODE, 0.9),
     _r("asym.ed25519", "Ed25519", r"""(?:Ed25519PrivateKey|\bed25519\.(?:GenerateKey|Sign)\b|generateKeyPair(?:Sync)?\(\s*['"]ed25519['"])""", CODE, 0.75),
     _r("asym.ecdh", "ECDH", r"""(?:\bECDH\b|createECDH\(|ec\.ECDH\(\)|X25519PrivateKey|\becdh\.P256\(\)|KeyAgreement\.getInstance\(\s*"ECDH")""", CODE, 0.85),
-    _r("asym.dh", "DH", r"""(?:\bdh\.generate_parameters|createDiffieHellman\(|getDiffieHellman\(|KeyAgreement\.getInstance\(\s*"DH"|DiffieHellman)""", CODE, 0.85),
+    _r("asym.dh", "DH", r"""(?:\bdh\.generate_parameters|createDiffieHellman\(|getDiffieHellman\(|KeyAgreement\.getInstance\(\s*"DH"|(?<!EC)DiffieHellman)""", CODE, 0.85),
     # ---------------- XML Signature / XML Encryption algorithm URIs (SAML, WS-Security, XAdES)
     _r("xmldsig.rsa", "RSA-Signature", r"""(?:xmldsig(?:-more|11)?#(?:rsa-(?:sha\d+|ripemd160|md5)|sha\d+-rsa-MGF1)|xmldsig-more#rsa-pss)""", None, 0.85, requires=("xmldsig",)),
     _r("xmldsig.ecdsa", "ECDSA", r"""xmldsig(?:-more|11)?#ecdsa-(?:sha\d+|ripemd160)""", None, 0.85, requires=("xmldsig",)),

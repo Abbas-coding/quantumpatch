@@ -73,6 +73,7 @@ def test_detect_language() -> None:
     assert engine.detect_language(Path("src/App.java")) == "java"
     assert engine.detect_language(Path("src/App.kt")) == "kotlin"
     assert engine.detect_language(Path("cmd/main.go")) == "go"
+    assert engine.detect_language(Path("Program.cs")) == "csharp"
     assert engine.detect_language(Path("Dockerfile")) == "dockerfile"
     assert engine.detect_language(Path("README.md")) is None
 
@@ -85,6 +86,7 @@ def test_importing_the_engine_stays_light() -> None:
             "q.scan_text('A.java', 'class A { int add(int a, int b) { return a + b; } }\\n'); "
             "q.scan_text('A.kt', 'fun add(a: Int, b: Int) = a + b\\n'); "
             "q.scan_text('main.go', 'package main\\nfunc add(a, b int) int { return a + b }\\n'); "
+            "q.scan_text('Program.cs', 'class A { int Plus(int a, int b) => a + b; }\\n'); "
             "print(sorted(m for m in sys.modules if m.split('.')[0] in "
             "{'litellm', 'openai', 'langchain', 'langgraph', 'tree_sitter'} or m.startswith('quantumpatch_engine.llm')))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()

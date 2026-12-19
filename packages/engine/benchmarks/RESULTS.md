@@ -1,12 +1,13 @@
 # Scanner benchmark results
 
-_Generated 2026-12-19 by `packages/engine/benchmarks/run.py`, engine 0.1.0, deterministic scanner only (no LLM), Tree-sitter grammars: javascript, typescript, tsx, java, kotlin, go._
+_Generated 2026-12-19 by `packages/engine/benchmarks/run.py`, engine 0.1.0, deterministic scanner only (no LLM), Tree-sitter grammars: javascript, typescript, tsx, java, kotlin, go, csharp._
 
 Precision = real hits / labelled hits. Recall = real uses found / real uses in the labels (including ones found by manual review). "Shown" columns count only hits that aren't marked likely noise, which is what users see by default. Recall@15 counts only the top 15 hits the AI analyst sees. What counts as real is defined in [README.md](README.md).
 
 | Repository | Hits | Real | Noise | Precision | Shown¹ | Precision shown | Real uses | Found | Recall | Recall shown | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | auth0-android | 180 | 15 | 165 | 8% | 19 | 79% | 15 | 15 | 100% | 100% | 87% |
+| auth0-dotnet | 374 | 0 | 374 | 0% | 281 | 0% | 1 | 0 | 0% | 0% | 0% |
 | certmagic | 32 | 10 | 22 | 31% | 10 | 100% | 10 | 10 | 100% | 100% | 100% |
 | dvna | 3 | 3 | 0 | 100% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
 | dvws-node | 10 | 1 | 9 | 10% | 1 | 100% | 1 | 1 | 100% | 100% | 100% |
@@ -15,6 +16,7 @@ Precision = real hits / labelled hits. Recall = real uses found / real uses in t
 | govwa | 3 | 3 | 0 | 100% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
 | java-jwt | 517 | 15 | 502 | 3% | 15 | 100% | 15 | 15 | 100% | 100% | 87% |
 | juice-shop | 28 | 9 | 19 | 32% | 10 | 90% | 9 | 9 | 100% | 100% | 100% |
+| jwt-dotnet | 205 | 18 | 187 | 9% | 19 | 95% | 22 | 18 | 82% | 82% | 36% |
 | kjwt | 40 | 18 | 22 | 45% | 22 | 82% | 19 | 18 | 95% | 95% | 74% |
 | node-jsonwebtoken | 101 | 14 | 87 | 14% | 14 | 100% | 14 | 14 | 100% | 100% | 71% |
 | node-saml | 374 | 17 | 357 | 5% | 19 | 89% | 17 | 17 | 100% | 100% | 65% |
@@ -23,7 +25,8 @@ Precision = real hits / labelled hits. Recall = real uses found / real uses in t
 | pygoat | 8 | 6 | 2 | 75% | 6 | 100% | 6 | 6 | 100% | 100% | 100% |
 | web-push | 32 | 4 | 28 | 12% | 6 | 67% | 5 | 4 | 80% | 80% | 80% |
 | webgoat | 99 | 29 | 70 | 29% | 41 | 71% | 29 | 29 | 100% | 100% | 41% |
-| **Total** | 2109 | 211 | 1898 | 10% | 277 | 76% | 213 | 211 | 99% | 99% | 67% |
+| webgoat-net | 4 | 3 | 1 | 75% | 3 | 100% | 3 | 3 | 100% | 100% | 100% |
+| **Total** | 2692 | 232 | 2460 | 9% | 580 | 40% | 239 | 232 | 97% | 97% | 64% |
 
 ¹ Hits not marked `likely_noise`. A hit is likely noise when it is in a comment, in a test file, or only a mention of an algorithm name; those are hidden by default but kept for the full inventory.
 
@@ -33,8 +36,8 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 
 | Scanner | Hits | Shown | Precision shown | Real uses | Found | Recall | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Regex only | 1731 | 286 | 59% | 213 | 174 | 82% | 56% |
-| With Tree-sitter | 2109 | 277 | 76% | 213 | 211 | 99% | 67% |
+| Regex only | 2237 | 584 | 29% | 239 | 174 | 73% | 50% |
+| With Tree-sitter | 2692 | 580 | 40% | 239 | 232 | 97% | 64% |
 
 ## By algorithm
 
@@ -45,22 +48,23 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | AES-ECB | 4 | 0 | 4 | 0% | 1 | 0% | 0 | 0 | n/a | n/a | n/a |
 | DSA | 2 | 0 | 2 | 0% | 0 | n/a | 0 | 0 | n/a | n/a | n/a |
 | ECDH | 52 | 6 | 46 | 12% | 7 | 86% | 6 | 6 | 100% | 100% | 100% |
-| ECDSA | 496 | 46 | 450 | 9% | 79 | 58% | 46 | 46 | 100% | 100% | 59% |
+| ECDSA | 578 | 46 | 532 | 8% | 83 | 55% | 48 | 46 | 96% | 96% | 56% |
 | Ed25519 | 24 | 7 | 17 | 29% | 7 | 100% | 7 | 7 | 100% | 100% | 29% |
-| JWT-ES256 | 306 | 15 | 291 | 5% | 18 | 83% | 16 | 15 | 94% | 94% | 94% |
-| JWT-RS256 | 278 | 31 | 247 | 11% | 39 | 79% | 31 | 31 | 100% | 100% | 65% |
-| MD5 | 64 | 12 | 52 | 19% | 20 | 60% | 12 | 12 | 100% | 100% | 100% |
-| RSA | 352 | 23 | 329 | 7% | 22 | 100% | 23 | 23 | 100% | 96% | 96% |
-| RSA-Signature | 252 | 37 | 215 | 15% | 45 | 82% | 37 | 37 | 100% | 100% | 62% |
-| SHA-1 | 230 | 14 | 216 | 6% | 16 | 88% | 14 | 14 | 100% | 100% | 57% |
+| JWT-ES256 | 444 | 24 | 420 | 5% | 129 | 19% | 25 | 24 | 96% | 96% | 76% |
+| JWT-RS256 | 510 | 40 | 470 | 8% | 210 | 19% | 41 | 40 | 98% | 98% | 59% |
+| MD5 | 66 | 12 | 54 | 18% | 20 | 60% | 12 | 12 | 100% | 100% | 100% |
+| RSA | 442 | 23 | 419 | 5% | 22 | 100% | 23 | 23 | 100% | 96% | 96% |
+| RSA-Signature | 252 | 37 | 215 | 15% | 45 | 82% | 39 | 37 | 95% | 95% | 59% |
+| SHA-1 | 267 | 15 | 252 | 6% | 31 | 48% | 15 | 15 | 100% | 100% | 60% |
 | TLS-1.2 | 1 | 1 | 0 | 100% | 1 | 100% | 1 | 1 | 100% | 100% | 0% |
-| Weak-KDF | 2 | 2 | 0 | 100% | 2 | 100% | 2 | 2 | 100% | 100% | 50% |
+| Weak-KDF | 4 | 4 | 0 | 100% | 4 | 100% | 4 | 4 | 100% | 100% | 75% |
 | Weak-PRNG | 22 | 14 | 8 | 64% | 15 | 93% | 14 | 14 | 100% | 100% | 21% |
 
 ## By language
 
 | Language | Hits | Real | Noise | Precision | Shown¹ | Precision shown | Real uses | Found | Recall | Recall shown | Recall@15 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| csharp | 583 | 21 | 562 | 4% | 303 | 7% | 26 | 21 | 81% | 81% | 42% |
 | go | 593 | 71 | 522 | 12% | 113 | 63% | 71 | 71 | 100% | 100% | 54% |
 | java | 743 | 53 | 690 | 7% | 68 | 78% | 53 | 53 | 100% | 100% | 62% |
 | javascript | 141 | 23 | 118 | 16% | 25 | 92% | 24 | 23 | 96% | 96% | 79% |
@@ -80,7 +84,7 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | [dvna](https://github.com/appsecco/dvna) | `9ba473add536` | 15 | 0.0 s |
 | [juice-shop](https://github.com/juice-shop/juice-shop) | `ab1f9935be5a` | 884 | 5.3 s |
 | [dvws-node](https://github.com/snoopysecurity/dvws-node) | `4221c04f1329` | 84 | 0.3 s |
-| [node-saml](https://github.com/node-saml/node-saml) | `3d083fb2e557` | 115 | 1.3 s |
+| [node-saml](https://github.com/node-saml/node-saml) | `3d083fb2e557` | 115 | 1.2 s |
 | [node-jsonwebtoken](https://github.com/auth0/node-jsonwebtoken) | `b924272f2919` | 69 | 0.2 s |
 | [openid-client](https://github.com/panva/openid-client) | `0aff2a7d24ea` | 147 | 0.7 s |
 | [web-push](https://github.com/web-push-libs/web-push) | `5cecd530ab2a` | 25 | 0.2 s |
@@ -90,5 +94,8 @@ The same corpus scanned with the parsers turned off (`QP_PARSERS=off`): what the
 | [auth0-android](https://github.com/auth0/Auth0.Android) | `bee9a8a8ff3a` | 275 | 3.3 s |
 | [govwa](https://github.com/0c34/govwa) | `4058f79f31ee` | 26 | 0.3 s |
 | [golang-jwt](https://github.com/golang-jwt/jwt) | `fbcecfe98dc2` | 61 | 0.3 s |
-| [go-webauthn](https://github.com/go-webauthn/webauthn) | `e1c5719e0530` | 177 | 2.9 s |
+| [go-webauthn](https://github.com/go-webauthn/webauthn) | `e1c5719e0530` | 177 | 3.0 s |
 | [certmagic](https://github.com/caddyserver/certmagic) | `39d4023d8819` | 48 | 0.7 s |
+| [webgoat-net](https://github.com/jerryhoff/WebGoat.NET) | `1c6cab19f902` | 167 | 0.6 s |
+| [jwt-dotnet](https://github.com/jwt-dotnet/jwt) | `4f939f68f991` | 124 | 0.7 s |
+| [auth0-dotnet](https://github.com/auth0/auth0.net) | `e9321067f345` | 5001 | 24.2 s |
