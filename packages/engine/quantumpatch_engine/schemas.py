@@ -72,6 +72,11 @@ class VerificationResult(BaseModel):
     reverted: bool | None = None      # failed after all retries and was reverted
     skipped: bool | None = None       # no safe automatic fix; see skip_reason
     skip_reason: str | None = None
+    # Network-less sandbox (sandbox.py): "passed" / "failed" / "inconclusive" / "unavailable", and why.
+    # sandbox_ok is False only when a check the original code passes fails after the patch.
+    sandbox: str | None = None
+    sandbox_reason: str | None = None
+    sandbox_ok: bool | None = None
 
 
 class Finding(BaseModel):

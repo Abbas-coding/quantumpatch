@@ -30,6 +30,7 @@ from quantumpatch_engine import (
     probe_tls_sync,
     render_starter_policy_yaml,
     rescore_findings,
+    run_sandbox,
     scan_git_diff,
     scan_repo_detailed,
     verify_patch,
@@ -420,6 +421,8 @@ def scan_cmd(
 @click.option("--dry-run", is_flag=True, default=False, help="Verify candidate patches without modifying files on disk.")
 @click.option("--config", "config_path", default=None, help="Path to quantumpatch.yaml policy config.")
 @click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON summary.")
+@click.option("--sandbox", is_flag=True, default=False,
+              help="After fixing, build / typecheck / test in a network-less Docker sandbox; undo fixes that break it.")
 def fix_cmd(
     path: Path,
     tier1: bool,
@@ -427,6 +430,7 @@ def fix_cmd(
     dry_run: bool,
     config_path: str | None,
     as_json: bool,
+    sandbox: bool,
 ) -> None:
     """Apply verified deterministic Tier-1 PQC upgrades in a local workspace."""
     root = path.resolve()
@@ -447,6 +451,7 @@ def fix_cmd(
     updated_findings: list[Finding] = []
     results_summary: list[dict[str, Any]] = []
     staged_texts: dict[str, str] = {}
+    originals: dict[str, bytes] = {}  # file bytes before any fix, to undo what the sandbox rejects
 
     for f in findings:
         if not f.is_false_positive and f.data_impact in {"stored", "external"}:
@@ -474,6 +479,7 @@ def fix_cmd(
 
         cur_text = staged_texts.get(f.file_path)
         if cur_text is None:
+            originals.setdefault(f.file_path, target_file.read_bytes())
             cur_text = target_file.read_text(encoding="utf-8", errors="replace")
 
         cm = codemod_fix(
@@ -544,6 +550,11 @@ def fix_cmd(
                 }
             )
 
+    sandbox_report: dict[str, Any] | None = None
+    if sandbox:
+        sandbox_report, updated_findings = _sandbox_fixed_files(root, dry_run, originals, results_summary,
+                                                                updated_findings)
+
     after_score = compute_readiness_score(updated_findings, exclude_verified_fixes=True)
     if as_json:
         click.echo(
@@ -553,6 +564,7 @@ def fix_cmd(
                     "after_score": after_score,
                     "dry_run": dry_run,
                     "fixes": results_summary,
+                    **({"sandbox": sandbox_report} if sandbox_report is not None else {}),
                 },
                 indent=2,
             )
@@ -560,11 +572,41 @@ def fix_cmd(
         return
 
     click.echo(f"Readiness Score: {before_score:.1f} -> {after_score:.1f} ({'dry-run' if dry_run else 'applied'})")
+    if sandbox_report is not None:
+        click.echo(f"Sandbox: {sandbox_report['status']} — {sandbox_report['reason']}")
     for item in results_summary:
         reason = f" — {item['reason']}" if item.get("reason") else ""
         click.echo(f"  [{item['status']}] {item['file_path']}:{item.get('line_start', 1)} ({item['algorithm']}){reason}")
         if item.get("migration_plan"):
             click.echo(f"      Migration plan: {item['migration_plan']}")
+
+
+def _sandbox_fixed_files(root: Path, dry_run: bool, originals: dict[str, bytes], results: list[dict[str, Any]],
+                         findings: list[Finding]) -> tuple[dict[str, Any], list[Finding]]:
+    """Run the network-less sandbox over the fixed files; undo the fixes in files a regression names
+    (or all of them when none is named)."""
+    applied = sorted({i["file_path"] for i in results if i["status"] in {"applied", "applied_unverified"}})
+    if dry_run:
+        return {"status": "skipped", "reason": "--dry-run writes nothing to build", "checks": []}, findings
+    if not applied:
+        return {"status": "skipped", "reason": "no fixes were applied", "checks": []}, findings
+    report = run_sandbox(root, applied)
+    if report.status == "failed":
+        named = {f for f in applied if any(f in r.output for r in report.regressions)} or set(applied)
+        for rel in named:
+            (root / rel).write_bytes(originals[rel])
+        for item in results:
+            if item["file_path"] in named and item["status"] in {"applied", "applied_unverified"}:
+                item["status"] = "reverted_by_sandbox"
+                item["reason"] = report.reason
+        findings = [
+            f.model_copy(update={"verification_json": {
+                **(f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()),
+                "reverted": True, "sandbox": "failed", "sandbox_ok": False}})
+            if f.file_path in named and f.patch_diff else f
+            for f in findings
+        ]
+    return report.to_dict(), findings
 
 
 @cli.command("cbom")

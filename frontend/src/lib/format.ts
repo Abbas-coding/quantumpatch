@@ -95,7 +95,7 @@ export function shikiLang(language: string) {
 /** A fix only counts as verified once both checks passed and it was not reverted. */
 export function isVerified(f: Finding) {
   const v = f.verification_json;
-  return v.syntax_ok === true && v.rescan_clean === true && !v.reverted;
+  return v.syntax_ok === true && v.rescan_clean === true && !v.reverted && v.sandbox_ok !== false;
 }
 
 /**

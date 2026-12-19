@@ -275,3 +275,35 @@ def test_cli_policy_gates_severity_wave_and_metrics_out(tmp_path: Path) -> None:
     )
     assert r_w2_rsa.exit_code == 1
     assert any("fail_on_wave=2" in v for v in json.loads(r_w2_rsa.output)["gate"]["violations"])
+
+
+def test_cli_fix_sandbox_undoes_fixes_that_break_the_build(tmp_path: Path, monkeypatch) -> None:
+    from quantumpatch_engine.sandbox import CheckRun, SandboxReport
+
+    from quantumpatch_cli import main
+
+    original = b"import hashlib\r\ndef checksum(data: bytes) -> str:\r\n    return hashlib.md5(data).hexdigest()\r\n"
+    (tmp_path / "plain.py").write_bytes(original)
+    seen: list[list[str]] = []
+
+    def broken(root, changed, **_):
+        seen.append(changed)
+        return SandboxReport("failed", "the patch breaks python-compile",
+                             [CheckRun("python-compile", "build", "failed", 1, "plain.py: error", 0)])
+
+    monkeypatch.setattr(main, "run_sandbox", broken)
+    res = CliRunner().invoke(cli, ["fix", str(tmp_path), "--sandbox", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert seen == [["plain.py"]] and data["sandbox"]["status"] == "failed"
+    assert data["fixes"][0]["status"] == "reverted_by_sandbox"
+    assert (tmp_path / "plain.py").read_bytes() == original           # byte for byte, line endings included
+    assert data["after_score"] == data["before_score"]
+
+    monkeypatch.setattr(main, "run_sandbox", lambda root, changed, **_: SandboxReport("passed", "1 of 1 checks passed"))
+    data = json.loads(CliRunner().invoke(cli, ["fix", str(tmp_path), "--sandbox", "--json"]).output)
+    assert data["sandbox"]["status"] == "passed" and data["fixes"][0]["status"] == "applied"
+    assert b"hashlib.sha256" in (tmp_path / "plain.py").read_bytes()
+
+    data = json.loads(CliRunner().invoke(cli, ["fix", str(tmp_path), "--sandbox", "--dry-run", "--json"]).output)
+    assert data["sandbox"]["status"] == "skipped"

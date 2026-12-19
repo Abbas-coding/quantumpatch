@@ -41,6 +41,7 @@ import type {
   WorkspaceRole,
 } from "@/types";
 import { normalizeDataImpact } from "@/lib/data-impact";
+import { normalizeSandbox } from "@/lib/sandbox";
 import {
   MOCK_CBOM,
   MOCK_FIX_RESPONSE,
@@ -99,6 +100,9 @@ function normalizeVerification(raw: unknown): Partial<VerificationResult> & {
     method: typeof v.method === "string" ? v.method : undefined,
     skipped: v.skipped === true,
     skip_reason: typeof v.skip_reason === "string" ? v.skip_reason : undefined,
+    sandbox: normalizeSandbox(v.sandbox),
+    sandbox_reason: typeof v.sandbox_reason === "string" ? v.sandbox_reason : undefined,
+    sandbox_ok: v.sandbox_ok === false ? false : undefined,
   };
 }
 
