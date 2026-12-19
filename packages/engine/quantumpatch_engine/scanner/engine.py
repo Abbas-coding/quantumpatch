@@ -65,7 +65,16 @@ MAX_FILE_BYTES = 512 * 1024
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures", "fixture", "mocks",
              "__mocks__", "examples", "example", "samples", "sample", "e2e", "testdata", "docs", "doc",
              # Gradle / Android source sets and Cypress (tool conventions)
-             "androidtest", "integrationtest", "testfixtures", "cypress"}
+             "androidtest", "integrationtest", "testfixtures", "cypress",
+             # joined spellings of test helpers and fixtures
+             "testutil", "testutils", "testhelpers", "testresources", "testfiles", "testassets"}
+# Folder names built on "test": test_resources, test-data, test_utils, integration_tests, e2e-tests,
+# api-fixtures. A bare "*_test" suffix is left out on purpose: "ab_test" can be product code.
+TEST_DIR_RE = re.compile(r"^tests?[_-]\w[\w-]*$|^\w[\w-]*[_-](?:tests|specs|testing|fixtures)$")
+# API descriptions (OpenAPI / Swagger / AsyncAPI) document the values an API takes; the server code is
+# what uses them. A top-level version key marks one.
+_API_DOC_YAML = re.compile(r"^(?:openapi|swagger|asyncapi)\s*:\s*['\"]?\d", re.MULTILINE)
+_API_DOC_JSON = re.compile(r'^\s*\{[^{}]{0,2000}?"(?:openapi|swagger|asyncapi)"\s*:\s*"\d')
 TEST_FILE_RE = re.compile(
     r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Tests?\.(?:java|kt|cs|c|cc|cpp|cxx|h|hpp)$|.*Spec\.kt$)"
 )
@@ -84,11 +93,21 @@ def compute_fingerprint(file_path: str, algorithm: str, line_text: str, occurren
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
+def is_api_description(text: str, language: str) -> bool:
+    """An OpenAPI / Swagger / AsyncAPI document: its algorithm names are documentation (examples, enums)."""
+    if language == "yaml":
+        return bool(_API_DOC_YAML.search(text))
+    if language == "json":
+        return bool(_API_DOC_JSON.match(text))
+    return False
+
+
 def is_test_path(rel: str, layout: TestLayout | None = None) -> bool:
     """tests/x.py, test_x.py, x_test.go, x.spec.js -> True; key_tester.py -> False. With the repo's
     `layout` (detect_test_layout), also the folders and files its own test setup runs."""
     parts = rel.split("/")
-    if any(d.lower() in TEST_DIRS for d in parts[:-1]) or TEST_FILE_RE.match(parts[-1]):
+    if any(d.lower() in TEST_DIRS or TEST_DIR_RE.match(d.lower()) for d in parts[:-1]) \
+            or TEST_FILE_RE.match(parts[-1]):
         return True
     return bool(layout and layout.contains(rel))
 
@@ -453,8 +472,11 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                     found[(idx, rule.algorithm)] = c
         hit_lines = {k[0] for k in found}
     ordered = sorted(found.values(), key=lambda c: (c.line_start, c.algorithm))
+    api_doc = is_api_description(text, language)
     seen: Counter[tuple[str, str]] = Counter()
     for c in ordered:
+        if api_doc:
+            c.likely_noise = True
         line_text = lines[c.line_start - 1] if 0 < c.line_start <= len(lines) else ""
         key = (c.algorithm, " ".join(line_text.split()))
         c.fingerprint = compute_fingerprint(rel_path, c.algorithm, line_text, seen[key])

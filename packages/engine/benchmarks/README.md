@@ -64,6 +64,7 @@ next detector needs a new one.
 | Go Tree-sitter analyzer (2026-12) | certmagic | 10 (regex only: 11) | 100% (regex only: 73%) | 100% (regex only: 80%) | 100% |
 | C# Tree-sitter analyzer (2026-12) | auth0-dotnet | 281 (regex only: 281) | 0% (regex only: 0%) | 0% (regex only: 0%) | 0% |
 | C/C++ Tree-sitter analyzer (2026-12) | paho-mqtt-c | 11 (regex only: 10) | 55% (regex only: 50%) | 86% (regex only: 71%) | 86% |
+| Full inventory at scale, Phase C exit check (2026-12) | authelia v4.39.15 | 299 | 16% | not measured | not measured |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
 doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text built by a factory
@@ -111,6 +112,21 @@ fallback), and all 76 test/fixture hits. Its 5 false positives shown are 2 loggi
 entries (`SSL3_VERSION`, `TLS1_VERSION` in `SSLSocket_get_version_string`), plus 3 `SHA1_Init(`
 regex matches on a header prototype, a wrapper signature, and a `#ifdef SHA1_TEST` self-test block.
 Its 1 miss is `TLSv1_2_client_method()` (OpenSSL < 1.1 TLS 1.2 pin, `src/SSLSocket.c:599`).
+
+What authelia showed (Phase C's exit check: a full inventory of a large polyglot repo; Go, TypeScript and
+YAML, about 211k lines, commit `b1d9a49`): the scan takes 28 s (23 s regex only) and 66 MB, finds 1,077
+hits, and its SARIF and CBOM hold all 856 that aren't comments or mentions, each a unique CBOM
+occurrence. Only the 299 shown were labelled (recall wasn't measured, and it isn't in the corpus: that
+would need all 1,077 labelled). 47 are real (key generation and parsing, signature and curve choices,
+accepted legacy TLS versions, SHA-1 ETags and `x5t` thumbprints). The noise: 111 algorithm names in
+`api/openapi.yml` examples and enums, 77 test keys and configs in `internal/configuration/test_resources/`,
+23 in the integration-test environment `internal/suites/`, and 41 in Go source: string constants that
+name algorithms (`SigningAlgRSAUsingSHA256 = "RS256"`), struct tags (`jsonschema:"enum=ECDH-ES,..."`),
+CLI help and error text, and curve comparisons. Fixed afterwards: API descriptions (OpenAPI, Swagger,
+AsyncAPI) are marked likely noise, folder names built on "test" (`test_resources`, `test-data`,
+`integration_tests`, `testutil`) are test folders, and Go struct tags are quiet: 105 shown, 45%, with the
+main benchmark unchanged. Left for later: algorithm-named string constants (a constant is also where an
+app picks its algorithm, so it needs care) and `suites/`, which isn't a test folder by name.
 
 ## Labelling rules
 

@@ -361,3 +361,20 @@ def test_strong_test_signals_mark_folders_whatever_their_name(tmp_path: Path) ->
         "unit_suite/CMakeLists.txt": "add_executable(u u.c)\ngtest_discover_tests(u)\n", "unit_suite/u.c": "",
     }
     assert set(layout_of(tmp_path, files)) == {"qa/", "unit_suite/"}
+
+
+@pytest.mark.parametrize("path", [
+    "internal/configuration/test_resources/crypto/rsa.pem", "pkg/test-data/key.pem", "src/test_utils/jwt.py",
+    "integration_tests/auth.go", "e2e-tests/login.ts", "api-fixtures/cert.pem", "pkg/testutil/keys.go",
+    "app/src/testResources/a.pem",
+])
+def test_test_folder_names_built_on_test(path: str) -> None:
+    assert is_test_path(path)
+
+
+@pytest.mark.parametrize("path", [
+    "features/ab_test/assign.py", "src/latest/hash.py", "src/contest/sign.go", "lib/attestation/verify.ts",
+    "src/testing_mode.py", "internal/suites/common/pki/private.pem", "web/testimonials/sign.ts",
+])
+def test_product_folders_that_only_contain_test_letters(path: str) -> None:
+    assert not is_test_path(path)

@@ -567,6 +567,10 @@ class _Analyzer:
                     child = node.child_by_field_name(side)
                     if child is not None and child.type in {"interpreted_string_literal", "raw_string_literal"}:
                         self.quiet_strings(child, "only compared against")
+        elif t == "field_declaration":
+            tag = node.child_by_field_name("tag")
+            if tag is not None:  # `json:"alg" jsonschema:"enum=RS256"`: metadata about the field
+                self.quiet(tag, "a struct tag (field metadata), not a crypto call")
         elif t == "expression_case":
             val = node.child_by_field_name("value")
             if val is not None:
