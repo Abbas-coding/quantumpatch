@@ -162,5 +162,22 @@ change), Python `ssl.PROTOCOL_*` (client or server?), and Go hashes using `[16]b
 custom/dot import aliases, or a shadowed `sha256` identifier.
 Declined findings go to the AI remediator or a person.
 
+## Data that outlives the swap: Tier 2c
+
+Swapping MD5 for SHA-256 compiles, and still breaks the product when the old algorithm's output is
+still around: password hashes in a users table, a digest saved or used as a lookup key, ciphertext in a
+database, or a value another system checks (S3 Content-MD5, Gravatar, CRAM-MD5).
+`classify_data_impact(content, algorithm=..., line_start=..., file_path=..., repo_root=...)` reads the
+code around a finding and returns a `DataImpact`: `kind` is `"stored"`, `"external"`, `"none"` (cache
+keys, ETags, weak randomness, TLS settings) or `""` (no evidence), with a `reason`, the `evidence`
+lines and a migration `plan` (rehash on login, dual-write, dual-read, coordinate with the other side).
+With `repo_root` a helper function is judged by its callers.
+
+Scans set `Candidate.data_impact`, `data_impact_reason` and `data_impact_plan`, and a Tier-1 finding
+that is `"stored"` or `"external"` becomes `tier_2_review` (Tier 2c: never auto-patched).
+`codemod_fix` declines it with the reason and returns the plan in `CodemodResult.migration_plan`.
+SARIF carries the three fields as result properties. Accuracy is measured by
+`benchmarks/data_impact.py` (see [benchmarks/](benchmarks/README.md)).
+
 `apply_deterministic_tier1_fix` is the older entry point; give it `line_start`/`fingerprint`,
 `language`, `file_path` and `repo_root` to get the same per-finding behaviour.

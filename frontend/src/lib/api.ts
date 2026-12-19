@@ -40,6 +40,7 @@ import type {
   WorkspaceCurrentResponse,
   WorkspaceRole,
 } from "@/types";
+import { normalizeDataImpact } from "@/lib/data-impact";
 import {
   MOCK_CBOM,
   MOCK_FIX_RESPONSE,
@@ -128,6 +129,9 @@ export function normalizeFinding(raw: unknown, scanId = ""): Finding {
     recommended_target: str(f.recommended_target),
     patch_diff: str(f.patch_diff),
     verification_json: normalizeVerification(f.verification_json ?? f.verification),
+    data_impact: normalizeDataImpact(f.data_impact),
+    data_impact_reason: str(f.data_impact_reason),
+    data_impact_plan: str(f.data_impact_plan),
   };
 }
 

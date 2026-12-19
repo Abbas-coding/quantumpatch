@@ -250,6 +250,36 @@ export const MOCK_FINDINGS: Finding[] = [
      return sig
 `,
   },
+  // --- Tier 2c: existing data depends on the algorithm -------------------------
+  {
+    ...base,
+    id: "fnd_09",
+    file_path: "introduction/views.py",
+    line_start: 212,
+    line_end: 212,
+    language: "python",
+    algorithm: "MD5",
+    standard_ref: "NIST SP 800-63B (memorized secret verifiers)",
+    is_false_positive: false,
+    severity: "high",
+    migration_wave: 2,
+    vulnerability_score: 9,
+    urgency_score: 8,
+    exposure_score: 8,
+    risk_score: 57.6,
+    data_context: "Login password verifier stored in the users table",
+    ai_reasoning:
+      "Passwords are hashed with unsalted MD5 and compared with the stored value at login. Swapping in SHA-256 would lock every existing user out, so this needs a migration, not a drop-in fix.",
+    code_snippet:
+      "hashed = hashlib.md5(password.encode()).hexdigest()\nif hashed == user.password_hash:\n    login(request, user)",
+    fix_tier: "tier_2_review",
+    recommended_target: "Argon2id (rehash on login)",
+    patch_diff: "",
+    data_impact: "stored",
+    data_impact_reason: "it hashes a password (password): stored hashes would stop matching at login",
+    data_impact_plan:
+      "Rehash on login: keep verifying the old hash, and when a user signs in successfully store a new Argon2id (or bcrypt) hash with an algorithm marker and use it from then on. New accounts get the new hash only. After a set period, force a password reset for accounts never migrated, then remove the old verification path. Rollback: the old hash stays readable until that last step.",
+  },
   // --- AI-dismissed false positives -----------------------------------------
   {
     ...base,

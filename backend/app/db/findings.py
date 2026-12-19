@@ -37,6 +37,9 @@ _FINDING_COLUMNS = {
     "recommended_target",
     "patch_diff",
     "verification_json",
+    "data_impact",
+    "data_impact_reason",
+    "data_impact_plan",
 }
 
 
@@ -68,6 +71,9 @@ def _finding_to_row(f: Finding, scan_id: str) -> FindingRow:
         recommended_target=data.get("recommended_target", ""),
         patch_diff=data.get("patch_diff", ""),
         verification_json=_dump(data.get("verification_json", {})) or "{}",
+        data_impact=data.get("data_impact", ""),
+        data_impact_reason=data.get("data_impact_reason", ""),
+        data_impact_plan=data.get("data_impact_plan", ""),
     )
 
 
@@ -140,6 +146,9 @@ async def list_findings(scan_id: str) -> list[Finding]:
                 patch_diff=row.patch_diff,
                 verification_json=_load(row.verification_json, {}),
                 fingerprint=row.fingerprint or "",
+                data_impact=row.data_impact or "",
+                data_impact_reason=row.data_impact_reason or "",
+                data_impact_plan=row.data_impact_plan or "",
             )
         )
     return out

@@ -100,6 +100,11 @@ class Finding(BaseModel):
     verification_json: VerificationResult | dict[str, Any] = Field(default_factory=dict)
     # Stable across commits (file + algorithm + line text, not line number); "" for older records.
     fingerprint: str = ""
+    # Would swapping the algorithm break existing data (engine stateful.py)? "stored" / "external" findings
+    # are Tier-2c: never auto-patched, they carry a migration plan. "none" is safe, "" unknown.
+    data_impact: str = ""
+    data_impact_reason: str = ""
+    data_impact_plan: str = ""
 
 
 class ScanMetrics(BaseModel):

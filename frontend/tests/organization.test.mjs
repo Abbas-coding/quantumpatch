@@ -7,7 +7,7 @@ import {
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === "@/lib/http" || specifier === "@/lib/mockData") {
+    if (specifier.startsWith("@/lib/")) {
       return { url: new URL("../src/" + specifier.slice(2) + ".ts", import.meta.url).href, shortCircuit: true };
     }
     return next(specifier, context);

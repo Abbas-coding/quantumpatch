@@ -1,5 +1,6 @@
 "use client";
 
+import { isTier2c } from "@/lib/data-impact";
 import { useMemo, useState } from "react";
 import { Tabs } from "radix-ui";
 import { Check, ChevronRight, Search, ShieldCheck, Sparkles, X } from "lucide-react";
@@ -9,7 +10,17 @@ import { isVerified, SEVERITY_ORDER, severityTone, splitPath } from "@/lib/forma
 export type FindingsFilter = "active" | "1" | "2" | "3" | "dismissed";
 type TierFilter = "all" | "tier_1_auto" | "tier_2_review";
 
-export function TierBadge({ tier }: { tier: Finding["fix_tier"] }) {
+export function TierBadge({ tier, impact }: { tier: Finding["fix_tier"]; impact?: Finding["data_impact"] }) {
+  if (isTier2c({ fix_tier: tier, data_impact: impact })) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded border border-brass/35 px-1.5 py-0.5 text-[11px] text-brass"
+        title={impact === "stored" ? "Existing data depends on this algorithm" : "Another system depends on this algorithm"}
+      >
+        Tier 2c · migrate
+      </span>
+    );
+  }
   return tier === "tier_1_auto" ? (
     <span className="inline-flex items-center gap-1 rounded border border-seaglass/30 px-1.5 py-0.5 text-[11px] text-seaglass">
       Tier 1 · auto
@@ -257,7 +268,7 @@ export function FindingsTable({
                   <td className="px-2 py-3">
                     {!f.is_false_positive && (
                       <div className="flex flex-col items-start gap-1">
-                        <TierBadge tier={f.fix_tier} />
+                        <TierBadge tier={f.fix_tier} impact={f.data_impact} />
                         <VerifyBadges f={f} />
                       </div>
                     )}

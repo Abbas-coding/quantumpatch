@@ -199,6 +199,10 @@ class FindingRow(Base):
     recommended_target: Mapped[str] = mapped_column(Text, nullable=False, default="")
     patch_diff: Mapped[str] = mapped_column(Text, nullable=False, default="")
     verification_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    # Engine stateful-data classifier: "stored" / "external" make a finding Tier-2c (never auto-patched).
+    data_impact: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    data_impact_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    data_impact_plan: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
 
 
 class TraceEventRow(Base):
