@@ -41,6 +41,7 @@ function FindingSuppressionPanel({ finding }: { finding: Finding }) {
       qc.invalidateQueries({ queryKey: ["scans"] });
       qc.invalidateQueries({ queryKey: ["suppressions"] });
       qc.invalidateQueries({ queryKey: ["portfolio"] });
+      qc.invalidateQueries({ queryKey: ["org-findings"] });
       const newScore = res.rescored_scan?.after_score ?? res.rescored_scan?.before_score;
       toast.success(
         newScore != null
@@ -61,8 +62,8 @@ function FindingSuppressionPanel({ finding }: { finding: Finding }) {
           </h3>
         </div>
         {savedId ? (
-          <Link href="/app" className="text-xs text-seaglass underline-offset-2 hover:underline">
-            Suppressed ({savedId.slice(0, 8)}) · View in Portfolio →
+          <Link href="/app/findings?status=suppressed" className="text-xs text-seaglass underline-offset-2 hover:underline">
+            Suppressed ({savedId.slice(0, 8)}) · View in Findings →
           </Link>
         ) : (
           <button
@@ -136,11 +137,11 @@ function capitalize(text: string): string {
 
 export function FindingDrawer({
   finding,
-  shelfLife,
+  shelfLife, readOnly=false,
   onClose,
 }: {
   finding: Finding | null;
-  shelfLife: number;
+  shelfLife?: number; readOnly?: boolean;
   onClose: () => void;
 }) {
   const f = finding;
@@ -256,8 +257,7 @@ export function FindingDrawer({
                           <Clock className="size-3.5" /> Harvest-now, decrypt-later window
                         </dt>
                         <dd className="mt-0.5 text-vellum/90">
-                          Anything this key protects can be recorded now and broken later. With a {shelfLife}-year
-                          shelf life, that outlasts NIST’s 2030 to 2035 retirement of RSA and ECC.
+                          Anything this key protects can be recorded now and broken later. {shelfLife != null && <>This scan assumes a {shelfLife}-year data shelf life.</>}
                         </dd>
                       </div>
                     )}
@@ -321,10 +321,10 @@ export function FindingDrawer({
                         ))}
                       </div>
                     )}
-                    <PatchRefiner scanId={f.scan_id} finding={f} />
+                    {!readOnly && <PatchRefiner scanId={f.scan_id} finding={f} />}
                   </section>
                 )}
-                {!f.is_false_positive && <FindingSuppressionPanel key={f.id} finding={f} />}
+                {!readOnly && !f.is_false_positive && <FindingSuppressionPanel key={f.id} finding={f} />}
               </div>
             </>
           )}

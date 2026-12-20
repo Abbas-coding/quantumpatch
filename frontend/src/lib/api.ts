@@ -48,6 +48,7 @@ import {
   MOCK_PR_RESPONSE,
   MOCK_SCAN_DETAIL,
   MOCK_SCAN_HISTORY,
+  SAMPLE_FINDINGS,
   MOCK_TRACE,
 } from "@/lib/mockData";
 
@@ -249,6 +250,11 @@ export const isMockLive = (id: string) => USE_MOCK && mockStatus(id) !== "done";
 function mockDetail(id: string): ScanDetail {
   const status = mockStatus(id);
   const d = clone(MOCK_SCAN_DETAIL);
+  const historic = MOCK_SCAN_HISTORY.find((s) => s.id === id);
+  if (historic) {
+    Object.assign(d, historic);
+    d.findings = clone(SAMPLE_FINDINGS.filter((f) => f.scan_id === id));
+  }
   const fixed = mockFixed.get(id);
   const base: ScanDetail = {
     ...d,
@@ -1045,8 +1051,8 @@ let mockRepos: RepositoryItem[] = [
   {
     id: "repo_pygoat",
     org_id: "org_default",
-    full_name: "OWASP/PyGoat",
-    repo_url: "https://github.com/OWASP/PyGoat",
+    full_name: "adeyosemanputra/pygoat",
+    repo_url: MOCK_SCAN_DETAIL.repo_url,
     default_branch: "main",
     is_private: false,
     compliance_profile: "NIST_PQC",

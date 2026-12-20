@@ -109,6 +109,38 @@ async def update_finding(finding_id: str, **fields: Any) -> None:
         await session.commit()
 
 
+def _row_to_finding(row: FindingRow) -> Finding:
+    return Finding(
+        id=row.id,
+        scan_id=row.scan_id,
+        file_path=row.file_path,
+        line_start=row.line_start,
+        line_end=row.line_end,
+        language=row.language,
+        algorithm=row.algorithm,
+        standard_ref=row.standard_ref,
+        is_false_positive=bool(row.is_false_positive),
+        severity=row.severity,
+        migration_wave=row.migration_wave,  # type: ignore[arg-type]
+        vulnerability_score=row.vulnerability_score,
+        base_urgency_score=row.base_urgency_score,
+        urgency_score=row.urgency_score,
+        exposure_score=row.exposure_score,
+        risk_score=row.risk_score,
+        data_context=row.data_context,
+        ai_reasoning=row.ai_reasoning,
+        code_snippet=row.code_snippet,
+        fix_tier=row.fix_tier,
+        recommended_target=row.recommended_target,
+        patch_diff=row.patch_diff,
+        verification_json=_load(row.verification_json, {}),
+        fingerprint=row.fingerprint or "",
+        data_impact=row.data_impact or "",
+        data_impact_reason=row.data_impact_reason or "",
+        data_impact_plan=row.data_impact_plan or "",
+    )
+
+
 async def list_findings(scan_id: str) -> list[Finding]:
     _, maker = _get_sessionmaker()
     async with maker() as session:
@@ -118,40 +150,7 @@ async def list_findings(scan_id: str) -> list[Finding]:
             .order_by(FindingRow.risk_score.desc(), FindingRow.file_path, FindingRow.line_start)
         )
         rows = res.scalars().all()
-    out: list[Finding] = []
-    for row in rows:
-        out.append(
-            Finding(
-                id=row.id,
-                scan_id=row.scan_id,
-                file_path=row.file_path,
-                line_start=row.line_start,
-                line_end=row.line_end,
-                language=row.language,
-                algorithm=row.algorithm,
-                standard_ref=row.standard_ref,
-                is_false_positive=bool(row.is_false_positive),
-                severity=row.severity,
-                migration_wave=row.migration_wave,  # type: ignore[arg-type]
-                vulnerability_score=row.vulnerability_score,
-                base_urgency_score=row.base_urgency_score,
-                urgency_score=row.urgency_score,
-                exposure_score=row.exposure_score,
-                risk_score=row.risk_score,
-                data_context=row.data_context,
-                ai_reasoning=row.ai_reasoning,
-                code_snippet=row.code_snippet,
-                fix_tier=row.fix_tier,
-                recommended_target=row.recommended_target,
-                patch_diff=row.patch_diff,
-                verification_json=_load(row.verification_json, {}),
-                fingerprint=row.fingerprint or "",
-                data_impact=row.data_impact or "",
-                data_impact_reason=row.data_impact_reason or "",
-                data_impact_plan=row.data_impact_plan or "",
-            )
-        )
-    return out
+    return [_row_to_finding(row) for row in rows]
 
 
 async def get_finding(finding_id: str) -> Finding | None:

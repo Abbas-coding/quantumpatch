@@ -259,8 +259,8 @@ export function Landing() {
           <a href="#deadline">Deadline</a>
           <a href="#scan">How it works</a>
           <a href="#fix">Fixes</a>
-          <Link href="/app">Portfolio</Link>
-          <Link href="/tls">TLS Probe</Link>
+          <Link href="/app">Workspace</Link>
+          <Link href="/demo">Try demo</Link>
         </nav>
         <a href="#launch" className="lp-nav__cta">
           Scan a repo

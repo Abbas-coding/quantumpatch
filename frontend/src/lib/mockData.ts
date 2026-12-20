@@ -331,7 +331,7 @@ export const MOCK_FINDINGS: Finding[] = [
   },
   {
     ...base,
-    id: "fnd_09",
+    id: "fnd_11",
     file_path: "requirements.txt",
     line_start: 19,
     line_end: 19,
@@ -643,3 +643,29 @@ export const MOCK_PR_RESPONSE: GitHubPRResponse = {
   branch_name: "quantumpatch/pqc-tier1-fixes",
   title: "QuantumPatch: migrate 4 Tier-1 crypto findings to quantum-safe primitives",
 };
+
+export const SAMPLE_REPOSITORIES = MOCK_SCAN_HISTORY.filter((s) => s.status === "done").map((s) => ({
+  key: "url:" + s.repo_url.toLowerCase(),
+  repo_url: s.repo_url,
+  repo_id: null,
+  name: s.repo_url.split("/").slice(-2).join("/"),
+  scan_id: s.id,
+  scanned_at: s.updated_at,
+}));
+
+export const SAMPLE_FINDINGS: Finding[] = [
+  ...MOCK_FINDINGS,
+  {
+    ...MOCK_FINDINGS[0],
+    scan_id: "scn_nodegoat_2b91",
+    id: "node_demo_01",
+    file_path: "app/session.js",
+    line_start: 12,
+    line_end: 12,
+    language: "javascript",
+    code_snippet: 'const digest = crypto.createHash("md5").update(token).digest("hex");',
+    data_context: "Session token digest",
+    ai_reasoning: "This example uses MD5 to generate a session token digest.",
+    patch_diff: "",
+  },
+];

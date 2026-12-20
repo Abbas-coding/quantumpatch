@@ -10,6 +10,8 @@ import { api } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
 import { toastError } from "@/app/providers";
 import type { TLSProbeResult } from "@/types";
+import { useWorkspaceAccess } from "./useWorkspaceAccess";
+import { MonitoredEndpoints } from "./MonitoredEndpoints";
 import { AppHeader } from "./AppHeader";
 
 const PRESETS = ["cloudflare.com", "google.com", "github.com", "pq.cloudflareresearch.com"];
@@ -40,6 +42,12 @@ function verdictStyle(level: string | undefined, pqc: boolean) {
 }
 
 export function TlsProbeView() {
+  const searchParams = useSearchParams();
+  return <ProbeForm key={searchParams.toString()} />;
+}
+
+function ProbeForm() {
+  const { run } = useWorkspaceAccess();
   const qc = useQueryClient();
   const searchParams = useSearchParams();
   const [domain, setDomain] = useState(() => searchParams.get("domain")?.trim() || "cloudflare.com");
@@ -81,7 +89,7 @@ export function TlsProbeView() {
 
   const runProbe = (targetDomain: string, targetPort: number) => {
     const cleaned = targetDomain.trim();
-    if (!cleaned || probe.isPending) return;
+    if (!run || !cleaned || probe.isPending) return;
     setDomain(cleaned);
     probe.mutate({ domain: cleaned, port: targetPort });
   };
@@ -115,10 +123,11 @@ export function TlsProbeView() {
               <Globe className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-mist" />
               <input
                 type="text"
+                aria-label="Domain"
                 value={domain}
                 onChange={(e) => setDomain(e.target.value)}
                 placeholder="cloudflare.com"
-                disabled={probe.isPending}
+                disabled={!run || probe.isPending}
                 className="w-full rounded-md border border-abyss-3 bg-abyss py-2.5 pl-9 pr-3 font-mono text-sm text-vellum placeholder:text-mist/60 outline-none focus:border-lattice"
               />
             </div>
@@ -133,7 +142,7 @@ export function TlsProbeView() {
             />
             <button
               type="submit"
-              disabled={probe.isPending || !domain.trim()}
+              disabled={!run || probe.isPending || !domain.trim()}
               className="inline-flex items-center gap-2 rounded-md bg-signal px-5 py-2.5 text-sm font-semibold text-[#031019] hover:bg-[#6dd5ff] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {probe.isPending ? <Loader2 className="size-4 animate-spin" /> : <Radio className="size-4" />}
@@ -147,7 +156,7 @@ export function TlsProbeView() {
               <button
                 key={host}
                 type="button"
-                disabled={probe.isPending}
+                disabled={!run || probe.isPending}
                 onClick={() => runProbe(host, 443)}
                 className="rounded-full border border-abyss-3 bg-abyss px-3 py-1 font-mono text-xs text-mist transition-colors hover:border-lattice/50 hover:text-vellum"
               >
@@ -332,6 +341,8 @@ export function TlsProbeView() {
             </div>
           </aside>
         </div>
+        <h2 className="text-xl font-semibold">Monitored endpoints</h2>
+        <MonitoredEndpoints />
       </main>
     </div>
   );

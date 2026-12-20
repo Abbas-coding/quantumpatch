@@ -2,10 +2,10 @@
 
 import { useContext } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
-import { ChevronDown, History, LayoutGrid, Loader2, Radio } from "lucide-react";
+import { ChevronDown, History, Loader2 } from "lucide-react";
 import { api, USE_MOCK } from "@/lib/api";
 import { UserMenu } from "./UserMenu";
 import { CurrentSession } from "@/components/auth/SessionGate";
@@ -62,7 +62,7 @@ export function AppHeader({
 }) {
   const session = useContext(CurrentSession);
   const router = useRouter();
-  const pathname = usePathname();
+
   const showHistory = !session || Boolean(session.active_org);
   const history = useQuery({
     queryKey: ["scans"],
@@ -100,32 +100,6 @@ export function AppHeader({
           >
             {USE_MOCK ? "mock data" : "live engine"}
           </span>
-
-          <Link
-            aria-label="Portfolio"
-            href="/app"
-            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm outline-none transition-colors focus-visible:border-lattice ${
-              pathname === "/app"
-                ? "border-lattice/60 bg-abyss-3/70 text-vellum"
-                : "border-abyss-3 text-vellum/90 hover:border-lattice/50"
-            }`}
-          >
-            <LayoutGrid className="size-3.5 text-lattice" />
-            <span className="hidden sm:inline">Portfolio</span>
-          </Link>
-
-          <Link
-            aria-label="TLS Probe"
-            href="/tls"
-            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm outline-none transition-colors focus-visible:border-lattice ${
-              pathname === "/tls"
-                ? "border-lattice/60 bg-abyss-3/70 text-vellum"
-                : "border-abyss-3 text-vellum/90 hover:border-lattice/50"
-            }`}
-          >
-            <Radio className="size-3.5 text-lattice" />
-            <span className="hidden sm:inline">TLS Probe</span>
-          </Link>
 
           {showHistory && <DropdownMenu.Root>
             <DropdownMenu.Trigger aria-label="Scan history" className="flex items-center gap-1.5 rounded-md border border-abyss-3 px-2.5 py-1.5 text-sm text-vellum/90 outline-none hover:border-lattice/50 focus-visible:border-lattice">

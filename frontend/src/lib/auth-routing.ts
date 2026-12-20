@@ -41,7 +41,7 @@ export function safeNext(value: string | null): string {
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\s#]/.test(value)) return "/app";
   const url = new URL(value, "https://local.invalid");
   if (url.origin !== "https://local.invalid") return "/app";
-  if (!/^\/(app|tls|scan\/[\w-]+)$/.test(url.pathname)) return "/app";
+  if (!/^\/(app(?:\/(?:repos|findings))?|tls|scan\/[\w-]+)$/.test(url.pathname)) return "/app";
   return url.pathname + url.search;
 }
 
