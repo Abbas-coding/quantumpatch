@@ -1,4 +1,4 @@
-"""Optional Tree-sitter parsers: `pip install "quantumpatch-engine[parsers]"`.
+"""Optional Tree-sitter parsers: the `parsers` extra (`pip install "./packages/engine[parsers]"` from a checkout).
 
 The scanner works without them, using its regex rules. With them, JavaScript/TypeScript,
 Java/Kotlin, Go, C# and C/C++ files are also read as syntax trees (see js_ast.py, jvm_ast.py,

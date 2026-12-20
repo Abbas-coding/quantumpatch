@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, status
+from pydantic import BaseModel, Field
 
 from app import db
 from app.api.deps import get_scan_or_404
 from app.api.errors import api_error
 from app.auth import AuthContext, require_permission
-from app.github_pr import create_pull_request
+from app.github_pr import GitHubPRError, create_pull_request, create_tier2b_pull_request
 from app.graphs import refine_finding_patch
 from app.rate_limit import limit_requests
 from app.schemas import (
@@ -119,6 +120,41 @@ async def open_scan_pr(
             payload={"pr_url": pr_url, "branch_name": branch_name, "title": pr_title},
         )
     return GitHubPRResponse(scan_id=scan_id, pr_url=pr_url, branch_name=branch_name, title=pr_title)
+
+
+class Tier2bPRRequest(BaseModel):
+    protocol: str = Field(min_length=3, max_length=40, pattern=r"^(jwt|raw):(EdDSA|RSA|ECDSA)$")
+
+
+@router.post(
+    "/api/scans/{scan_id}/tier2b-pr",
+    response_model=GitHubPRResponse,
+    dependencies=[Depends(limit_requests("public", "RATE_LIMIT_PUBLIC_PER_MIN", 30))],
+)
+async def open_tier2b_pr(
+    scan_id: str,
+    body: Tier2bPRRequest,
+    ctx: AuthContext = Depends(require_permission("scans:run")),
+) -> GitHubPRResponse:
+    """Open the pull request for a verified Tier 2b change (one signature protocol), separate from the Tier-1 PR."""
+    scan = await get_scan_or_404(scan_id, ctx)
+    await db.emit_event(scan_id=scan_id, event_type=TraceEventType.TOOL_CALL, stage="github_pr", tool_name="github_pr",
+                        message=f"Opening the Tier 2b pull request for {body.protocol}...")
+    try:
+        res = await create_tier2b_pull_request(scan, body.protocol)
+    except GitHubPRError as exc:
+        await db.emit_event(scan_id=scan_id, event_type=TraceEventType.ERROR, stage="github_pr", message=exc.detail,
+                            payload={"code": exc.code})
+        raise api_error(exc.status_code, exc.detail, exc.code) from exc
+    updated = []
+    for f in scan.findings:
+        v = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
+        if v.get("tier2_agent") and v.get("protocol") == body.protocol:
+            updated.append(f.model_copy(update={"verification_json": {**v, "pr_url": res.pr_url}}))
+    await db.save_findings(scan_id, updated)
+    await db.emit_event(scan_id=scan_id, event_type=TraceEventType.OBSERVATION, stage="github_pr", tool_name="github_pr",
+                        message=f"Tier 2b pull request opened: {res.pr_url}", payload=res.model_dump())
+    return res
 
 
 @router.post(

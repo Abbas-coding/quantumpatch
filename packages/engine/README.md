@@ -60,7 +60,10 @@ CBOM as each occurrence's `bom-ref`.
 - **JS/TS, Java/Kotlin, Go, C#, C/C++, PHP, Ruby:** regex rules for the same families, plus WebAuthn/passkey
   algorithm lists (COSE identifiers), XML Signature / XML Encryption algorithm URIs (SAML) and
   PBKDF2 iteration counts.
-- **JS/TS with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each file is
+- **Installing the parsers:** not on PyPI yet, so install from a checkout of this repository:
+  `pip install "./packages/engine[parsers]"`. (Installing `quantumpatch-engine` by name from PyPI
+  would fetch whatever someone else registered under that name.)
+- **JS/TS with the parsers installed** (the `parsers` extra): each file is
   also read as a Tree-sitter syntax tree. That follows imports and aliases
   (`import { createHash as h } from "node:crypto"`) and constants (`const ALG = "md5"`, enum members,
   config-object fields, `process.env.X || "md5"` defaults); reads WebCrypto parameter objects and
@@ -69,7 +72,7 @@ CBOM as each occurrence's `bom-ref`.
   in a secret; and marks as mentions the strings that are only compared against (`alg === "RS256"`,
   `case "sha1":`), logged, thrown as error text, or used as a TypeScript type. These hits have
   detector `"ast"`. Without the parsers, or with `QP_PARSERS=off`, the regex rules run alone.
-- **Java/Kotlin with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each
+- **Java/Kotlin with the parsers installed** (the `parsers` extra): each
   `.java` and `.kt` file is also read as a Tree-sitter syntax tree (`scanner/jvm_ast.py`). That
   follows imports, static imports, Kotlin `as` aliases, wildcards, constants (`final`, `const val`,
   `companion object`, `?:` defaults) and enum entries; reads JCA factories and specs (`MessageDigest`,
@@ -80,7 +83,7 @@ CBOM as each occurrence's `bom-ref`.
   BouncyCastle, OkHttp `TlsVersion` and Android `KeyProperties`; flags fast hashes over passwords
   and weak PRNGs into secrets; and marks strings in comparisons, `switch`/`when` labels, logs,
   exceptions and deprecation/suppression annotations as mentions.
-- **Go with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each `.go` file is
+- **Go with the parsers installed** (the `parsers` extra): each `.go` file is
   also read as a Tree-sitter syntax tree (`scanner/go_ast.py`). That follows import aliases, dot
   imports and `/vN` module paths (ignoring blank imports and distinguishing `crypto/rand` from
   `math/rand` and `math/rand/v2`); tracks constants, hash writers, 16-byte AES keys and `rand.New`
@@ -88,7 +91,7 @@ CBOM as each occurrence's `bom-ref`.
   cipher suites, `crypto/x509` signature constants, `golang-jwt/jwt`, `go-jose`, `jwx/jwa` and
   `goxmldsig`; quiets `hmac.New(sha1.New, ...)`, `pbkdf2.Key(..., sha1.New)`, safe TLS versions,
   comparisons, `switch` labels, `strings` checks, logs and errors.
-- **C# with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each `.cs` file is
+- **C# with the parsers installed** (the `parsers` extra): each `.cs` file is
   also read as a Tree-sitter syntax tree (`scanner/csharp_ast.py`). That follows `using` aliases,
   `using static`, constants and per-method tracking (`SHA256.Create`/`ComputeHash(password)`,
   `Aes.Create` with `CipherMode.ECB` or `KeySize = 128` including object initializers, and
@@ -98,7 +101,7 @@ CBOM as each occurrence's `bom-ref`.
   `RandomNumberGenerator` or `HMACSHA1`; and quiets `using` directives, types, comparisons, `switch`
   statements/expressions, logs, exceptions and `[Obsolete]`/`[SuppressMessage]` attributes (keeping
   code inside `$"...{expr}"` interpolations).
-- **C/C++ with the parsers installed** (`pip install "quantumpatch-engine[parsers]"`): each `.c`,
+- **C/C++ with the parsers installed** (the `parsers` extra): each `.c`,
   `.h`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp` and `.hxx` file is also read as a Tree-sitter syntax
   tree (`scanner/c_ast.py`; `.h` headers parse with `tree-sitter-cpp` so both C and C++ headers
   work). That resolves `#define` macros, `const`/`constexpr` values and adjacent string
@@ -187,7 +190,14 @@ Tier-2 findings get a class (`tier2_class` on candidates and findings, `assess_t
   `ssl_conf_command Groups`, Go `CurvePreferences`, OpenSSL `Groups` / `Curves`. Go 1.24+ and OpenSSL 3.5+
   offer the hybrid post-quantum group `X25519MLKEM768` by default, and an explicit list switches that off.
   `hybrid_kex_fix()` puts `X25519MLKEM768` first and keeps every existing group for older peers.
-- **2b, `in_repo`**: both ends of a protocol in this repository. Planned (Phase D3): nothing is 2b yet.
+- **2b, `in_repo`**: a signature protocol this repository both signs and verifies (Go: golang-jwt, lestrrat-go/jwx,
+  `ed25519` / `ecdsa` / `rsa`; `analyze_protocols()`), with no published verification keys (JWKS, `.well-known`,
+  public-key routes) and no certificates. Preconditions: both ends found, keys not published, signatures expire,
+  Go 1.27+ (`crypto/mldsa`), tests next to the verifying code, policy. The fix is written by an AI agent under a
+  fixed rollout (`tier2_agent.py`): verification accepts the old algorithm AND ML-DSA, ML-DSA signing sits behind
+  a switch that is off, a new key, standard library only, tests added. Guardrails (`check_patch`) reject anything
+  else, and the sandbox must build and test it; it then gets its own pull request. Flipping the switch is a
+  person's decision.
 - **2c, `cross_boundary`**: stored data or another system depends on it (see Tier 2c above), or it is key or
   certificate material. Never automatic.
 

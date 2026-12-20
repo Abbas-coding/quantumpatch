@@ -3,8 +3,12 @@
     resp = await open_pr(scan_id, GitHubPRRequest(title=None, include_tier_1_patches=True))
     # -> GitHubPRResponse(scan_id, pr_url, branch_name, title); scans.pr_url is updated.
 
-Flow (GitHub REST API via httpx, token = GITHUB_BOT_TOKEN, `repo` scope):
-  1. resolve target repo; if the bot cannot push to it, fork it into the bot account first
+Credentials: with the GitHub App configured (GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY), only a one-hour App token
+narrowed to the one repository and to contents + pull requests, from an installation connected to the scan's
+organization (`python -m app.vcs link owner/repo --org <org>`). Without the App: GITHUB_BOT_TOKEN.
+
+Flow (GitHub REST API via httpx):
+  1. resolve target repo; with the bot token only, if it cannot push there, fork it into the bot account first
   2. branch `quantumpatch/pqc-<scan_id>` off the default branch
   3. ONE commit via the Git Data API (tree with inline contents): files changed in the clone
      (verified Tier-1 patches) + .quantumpatch/cbom.json + .quantumpatch/MIGRATION_PLAN.md
@@ -18,6 +22,7 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 import time
 from pathlib import Path
 
@@ -26,6 +31,7 @@ import httpx
 from app.cbom import build_cbom
 from app.scanner.clone import parse_github_url, safe_path
 from app.schemas import Finding, GitHubPRRequest, GitHubPRResponse, ScanDetail
+from app.vcs.github_app import PR_PERMISSIONS, GitHubAppError, GitHubAppProvider
 from app.verifier import changed_files
 
 API = "https://api.github.com"
@@ -46,12 +52,47 @@ def _token() -> str:
     return token
 
 
-def _client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
+async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, str]:
+    """(token, mode): mode "app" (installation token for this repo only) or "token" (GITHUB_BOT_TOKEN)."""
+    app = GitHubAppProvider()
+    if not app.configured:
+        if app.app_id or app.private_key_pem:     # half set up: never quietly act as the personal bot token
+            missing = "GITHUB_APP_PRIVATE_KEY" if app.app_id else "GITHUB_APP_ID"
+            raise GitHubPRError(f"The GitHub App is half configured: {missing} is not set.",
+                                "GITHUB_APP_AUTH_FAILED", 500)
+        return _token(), "token"
+    from app import db
+
+    try:
+        inst = await app.installation_for_repo(owner, repo)
+        if inst is None:
+            raise GitHubPRError(f"The QuantumPatch GitHub App isn't installed on {owner}/{repo}. Install it on that "
+                                "repository, then try again.", "GITHUB_APP_NOT_INSTALLED", 409)
+        linked = await db.get_installation_by_github_id(int(inst["id"]))
+        meta = await db.get_scan_tenant_meta(scan.id)
+        if not linked or not meta or linked["org_id"] != meta["org_id"]:
+            raise GitHubPRError(f"The GitHub App installation on {owner} isn't connected to this organization. A "
+                                "server admin can connect it: python -m app.vcs link "
+                                f"{owner}/{repo} --org <your organization>", "GITHUB_APP_NOT_LINKED", 403)
+        token = await app.get_installation_token(int(inst["id"]), repositories=[repo], permissions=PR_PERMISSIONS)
+    except GitHubAppError as exc:
+        raise GitHubPRError(str(exc), "GITHUB_APP_AUTH_FAILED", 502) from exc
+    if not token:
+        raise GitHubPRError("GitHub returned no installation token", "GITHUB_APP_AUTH_FAILED", 502)
+    return token, "app"
+
+
+def _http(**kw) -> httpx.AsyncClient:
+    """HTTP client for GitHub (tests replace this)."""
+    return httpx.AsyncClient(**kw)
+
+
+def _client(token: str | None = None) -> httpx.AsyncClient:
+    return _http(
         base_url=API,
         timeout=30,
         headers={
-            "Authorization": f"Bearer {_token()}",
+            "Authorization": f"Bearer {token or _token()}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "QuantumPatch-Bot",
@@ -73,9 +114,12 @@ async def _gh(client: httpx.AsyncClient, method: str, url: str, ok: tuple[int, .
     return resp.json() if resp.content else {}
 
 
-async def _resolve_target(client: httpx.AsyncClient, owner: str, repo: str) -> tuple[str, str, str]:
-    """Return (full_name, default_branch, note). Forks into the bot account if no push access."""
+async def _resolve_target(client: httpx.AsyncClient, owner: str, repo: str, mode: str = "token") -> tuple[str, str, str]:
+    """Return (full_name, default_branch, note). With the bot token, forks into the bot account if no push access;
+    an App token is already limited to this repository, so it never forks."""
     info = await _gh(client, "GET", f"/repos/{owner}/{repo}")
+    if mode == "app":
+        return info["full_name"], info["default_branch"], "GitHub App"
     if info.get("permissions", {}).get("push"):
         return info["full_name"], info["default_branch"], "direct"
     me = (await _gh(client, "GET", "/user"))["login"]
@@ -246,8 +290,8 @@ def _tier2_summary_md(findings: list[Finding], full_name: str, ref_sha: str, hea
     for f in findings:
         if not (f.ai_reasoning.strip() or f.patch_diff.strip()):
             continue
-        rows += [f"<details><summary>{_risk_badge(f)} <b>{f.algorithm}</b> at <code>{f.file_path}:{f.line_start}</code>"
-                 "</summary>", ""]
+        rows += [(f"<details><summary>{_risk_badge(f)} <b>{f.algorithm}</b> at <code>{f.file_path}:{f.line_start}</code>"
+                 "</summary>"), ""]
         if f.ai_reasoning.strip():
             rows += [_short(f.ai_reasoning), ""]
         diff = (f.patch_diff or "").rstrip().splitlines()
@@ -342,8 +386,9 @@ async def create_pull_request(scan: ScanDetail, req: GitHubPRRequest | None = No
     title = req.title or f"QuantumPatch: post-quantum crypto remediation ({len(applied)} verified fixes + CBOM)"
     branch = f"quantumpatch/pqc-{scan.id}"
 
-    async with _client() as client:
-        full_name, base_branch, note = await _resolve_target(client, owner, repo)
+    token, mode = await _credentials(scan, owner, repo)
+    async with _client(token) as client:
+        full_name, base_branch, note = await _resolve_target(client, owner, repo, mode)
         base_ref = await _gh(client, "GET", f"/repos/{full_name}/git/ref/heads/{base_branch}")
         base_sha = base_ref["object"]["sha"]
         base_commit = await _gh(client, "GET", f"/repos/{full_name}/git/commits/{base_sha}")
@@ -374,6 +419,160 @@ async def create_pull_request(scan: ScanDetail, req: GitHubPRRequest | None = No
             "maintainer_can_modify": True,
         })
         await _decorate_pr(client, scan, full_name, pr["number"], commit["sha"], base_sha, set(files))
+    return GitHubPRResponse(scan_id=scan.id, pr_url=pr["html_url"], branch_name=branch, title=title)
+
+
+# --------------------------------------------------------------------- Tier 2b pull request
+
+MAX_AI_TEXT = 1500
+
+
+def _plain(text: object, limit: int = MAX_AI_TEXT) -> str:
+    """AI-written text for a PR body: no HTML, no @mentions (they would notify real people), one line, capped."""
+    t = re.sub(r"<[^>]*>", "", str(text or ""))
+    t = re.sub(r"@(?=[\w-])", "@\u200b", t)
+    t = " ".join(t.split())
+    return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
+
+
+def build_tier2b_pr_body(scan: ScanDetail, saved: dict, note: str) -> str:
+    """The 2b pull request: what changed, why it is safe to merge, how it was verified, rollout and rollback.
+    The structure and the fixed checklist are ours; the AI only fills in the summary and project-specific steps."""
+    proto = saved.get("protocol") or {}
+    switch = saved.get("switch") or {}
+    algo = proto.get("algorithm", "the current algorithm")
+    sw = _plain(switch.get("name") or "the new switch", 120)
+    sites = [*proto.get("signs", []), *proto.get("verifies", [])]
+    body = [
+        f"## 🛡️ QuantumPatch Tier 2b: accept ML-DSA alongside {algo} ({proto.get('kind', '')} signatures)",
+        "",
+        _plain(saved.get("summary")),
+        "",
+        "### Why this is safe to merge",
+        f"- **Verification accepts both** {algo} and ML-DSA-65: everything signed today keeps verifying.",
+        (f"- **ML-DSA signing is behind `{sw}`, which is off by default.** Until someone turns it on, signing is "
+        "exactly what it was, so merging changes nothing anyone sees."),
+        ("- ML-DSA uses its own new key; the existing key is untouched. Standard library only (Go `crypto/mldsa`), "
+        "no new dependencies."),
+        "",
+        "### Where this protocol lives",
+        *[f"- {s.get('role')} `{s.get('file')}:{s.get('line')}`" for s in sites[:12]],
+        "",
+        "### How it was checked",
+        (f"- Guardrails: only Go files, no new modules, existing tests kept, old signing and verification still present "
+        f"({saved.get('attempts', 1)} attempt(s))."),
+        "- Built and tested in QuantumPatch's sandbox (no network):",
+        *[f"  - `{c.get('check')}`: {c.get('status')}" for c in (saved.get("sandbox") or {}).get("checks", [])],
+        "",
+        "### Rollout (after merging)",
+        *[f"{i}. {_plain(x, 400)}" for i, x in enumerate(saved.get("rollout") or [], start=1)][:10],
+        (f"{len((saved.get('rollout') or [])[:10]) + 1}. Removing {algo} entirely is a later, separate change, once "
+        "nothing signed with it is still in use."),
+        "",
+        "### Rollback",
+        (f"- Turn `{sw}` off: signing goes back to {algo} immediately; ML-DSA tokens already issued stop being accepted "
+        "only if you also revert this pull request."),
+        *[f"- {_plain(x, 400)}" for x in (saved.get("rollback") or [])[:6]],
+        "",
+        "### Reviewer checklist",
+        "- [ ] The new ML-DSA key is created, stored and backed up the same way as the existing key",
+        f"- [ ] With `{sw}` off, signing output is unchanged (see the added tests)",
+        f"- [ ] Tokens signed with {algo} before this change still verify",
+        "- [ ] A tampered or wrong-algorithm token is rejected",
+        "- [ ] `go.mod` / `go.sum` unchanged (no new dependencies)",
+        *[f"- [ ] {_plain(x, 300)}" for x in (saved.get("review_checklist") or [])[:8]],
+        "",
+        "---",
+        (f"<sub>Generated by QuantumPatch · scan `{scan.id}` · Tier 2b · {note}. An AI wrote this change; it passed the "
+        "checks above, and a person decides when to turn the switch on.</sub>"),
+    ]
+    out = "\n".join(body)
+    return out if len(out) <= MAX_REVIEW_BODY_CHARS else out[:MAX_REVIEW_BODY_CHARS] + "\n\n(truncated)"
+
+
+async def _upstream_unchanged(client: httpx.AsyncClient, full_name: str, base_sha: str, repo_root: str,
+                              paths: list[str]) -> list[str]:
+    """Files whose content on the default branch differs from the commit QuantumPatch analysed. Committing our
+    complete versions of those would silently undo someone else's change."""
+    import base64
+
+    from quantumpatch_engine.verifier import git_head_text
+
+    proc = await asyncio.to_thread(subprocess.run, ["git", "-C", repo_root, "rev-parse", "HEAD"],
+                                   capture_output=True, text=True, timeout=20, check=False)
+    head = proc.stdout.strip()
+    if head == base_sha:
+        return []
+    moved = []
+    for path in paths:
+        ours = await asyncio.to_thread(git_head_text, repo_root, path)
+        resp = await client.get(f"/repos/{full_name}/contents/{path}", params={"ref": base_sha})
+        if resp.status_code == 404:
+            theirs = None
+        elif resp.status_code == 200 and resp.json().get("encoding") == "base64":
+            theirs = base64.b64decode(resp.json().get("content", "")).decode("utf-8", errors="replace")
+        else:
+            moved.append(path)
+            continue
+        if theirs != ours:
+            moved.append(path)
+    return moved
+
+
+async def create_tier2b_pull_request(scan: ScanDetail, protocol_id: str) -> GitHubPRResponse:
+    """Open the pull request for a verified Tier 2b change (saved by app/graphs/tier2_agent.py)."""
+    from app.graphs.tier2_agent import load_saved_change
+
+    owner, repo = parse_github_url(scan.repo_url)
+    if not scan.repo_local_path or not Path(scan.repo_local_path).exists():
+        raise GitHubPRError("The scan's workspace is gone; re-run the scan and the fix.", "SCAN_NOT_READY", 409)
+    saved = await asyncio.to_thread(load_saved_change, scan.repo_local_path, protocol_id)
+    if not saved or not saved.get("files"):
+        raise GitHubPRError(f"No verified Tier 2b change for {protocol_id}; run the fix first.", "NOTHING_TO_PR", 409)
+    files: dict[str, str] = saved["files"]
+    for rel in files:                               # never outside the repository
+        try:
+            if not rel or rel.startswith("/") or ".." in rel.split("/"):
+                raise ValueError(rel)
+            safe_path(scan.repo_local_path, rel)
+        except ValueError as exc:
+            raise GitHubPRError(f"The saved change names a path outside the repository: {rel!r}",
+                                "INVALID_CHANGE", 422) from exc
+    algo = (saved.get("protocol") or {}).get("algorithm", "")
+    title = f"QuantumPatch: accept ML-DSA alongside {algo} signatures (new signing off by default)"
+    branch = f"quantumpatch/2b-{protocol_id.replace(':', '-').lower()}-{scan.id}"
+
+    token, mode = await _credentials(scan, owner, repo)
+    async with _client(token) as client:
+        full_name, base_branch, note = await _resolve_target(client, owner, repo, mode)
+        base_ref = await _gh(client, "GET", f"/repos/{full_name}/git/ref/heads/{base_branch}")
+        base_sha = base_ref["object"]["sha"]
+        moved = await _upstream_unchanged(client, full_name, base_sha, scan.repo_local_path, sorted(files))
+        if moved:
+            raise GitHubPRError(f"{', '.join(moved)} changed on {base_branch} since this scan; rescan and rerun the "
+                                "fix so the change is made against the current code.", "BASE_CHANGED", 409)
+        base_commit = await _gh(client, "GET", f"/repos/{full_name}/git/commits/{base_sha}")
+        tree = await _gh(client, "POST", f"/repos/{full_name}/git/trees", json={
+            "base_tree": base_commit["tree"]["sha"],
+            "tree": [{"path": p, "mode": "100644", "type": "blob", "content": c} for p, c in sorted(files.items())],
+        })
+        commit = await _gh(client, "POST", f"/repos/{full_name}/git/commits", json={
+            "message": f"{title}\n\nTier 2b migration generated by QuantumPatch (scan {scan.id}): verification "
+                       "accepts both algorithms; ML-DSA signing is behind a switch that is off by default.",
+            "tree": tree["sha"], "parents": [base_sha]})
+        resp = await client.post(f"/repos/{full_name}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": commit["sha"]})
+        if resp.status_code == 422:
+            branch = f"{branch}-{int(time.time())}"
+            await _gh(client, "POST", f"/repos/{full_name}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": commit["sha"]})
+        elif resp.status_code not in (200, 201):
+            raise GitHubPRError(f"Could not create branch: {resp.status_code}", "GITHUB_API_ERROR")
+        pr = await _gh(client, "POST", f"/repos/{full_name}/pulls", json={
+            "title": title, "head": branch, "base": base_branch, "body": build_tier2b_pr_body(scan, saved, note),
+            "maintainer_can_modify": True})
+        try:
+            await asyncio.wait_for(_add_labels(client, full_name, pr["number"]), timeout=DECORATE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 - labels are polish
+            last_decoration.update({"pr": pr["number"], "labels": f"error: {type(exc).__name__}"})
     return GitHubPRResponse(scan_id=scan.id, pr_url=pr["html_url"], branch_name=branch, title=title)
 
 

@@ -139,3 +139,74 @@ def test_real_docker_sandbox_blocks_the_network_and_catches_a_regression(tmp_pat
     assert sandbox.docker_runner(write, repo, 120)[0] != 0        # the code is read-only
     (repo / "app.py").write_text("import socket\nh = (\n")
     assert run_sandbox(repo, ["app.py"]).status == "failed"
+
+
+GO_MOD = "module example.com/svc\n\ngo 1.26.6\n\ntoolchain go1.27.3\n\nrequire github.com/x/y v1.0.0\n"
+
+
+def test_go_dependencies_are_fetched_once_and_checks_stay_offline(tmp_path: Path) -> None:
+    git_repo(tmp_path, {"svc/go.mod": GO_MOD, "svc/go.sum": "github.com/x/y v1.0.0 h1:abc=\n",
+                        "svc/pkg/web/auth.go": "package web\n", "svc/pkg/jwk/jwk.go": "package jwk\n"})
+    checks = plan_checks(tmp_path, ["svc/pkg/web/auth.go", "svc/pkg/jwk/jwk.go"])
+    assert [c.name for c in checks] == ["go-mod-download (svc)", "go-build (svc)", "go-vet (svc)", "go-test (svc)"]
+    assert {c.image for c in checks} == {"golang:1.27"}               # toolchain go1.27.3 beats go 1.26.6
+    fetch, *offline = checks
+    assert fetch.kind == "prefetch" and fetch.network and dict(fetch.env)["GOVCS"] == "*:off"
+    assert dict(fetch.env)["GOPROXY"].startswith("https://")
+    assert all(not c.network and dict(c.env)["GOPROXY"] == "off" for c in offline)
+    assert offline[2].command == ("go", "test", "-count=1", "./pkg/jwk", "./pkg/web")
+    assert "--network" in docker_command(fetch, tmp_path, "n")
+    fetch_cmd, build_cmd = docker_command(fetch, tmp_path, "n"), docker_command(offline[0], tmp_path, "n")
+    assert fetch_cmd[fetch_cmd.index("--network") + 1] == "bridge"
+    assert build_cmd[build_cmd.index("--network") + 1] == "none"
+    sneaky = sandbox.replace(offline[0], network=True)                # a check never gets network
+    assert docker_command(sneaky, tmp_path, "n")[docker_command(sneaky, tmp_path, "n").index("--network") + 1] == "none"
+    for cmd in (fetch_cmd, build_cmd):
+        assert "ALL" in cmd and "65534:65534" in cmd and "--read-only" in cmd
+
+
+def test_no_download_without_dependencies_or_with_vendor(tmp_path: Path) -> None:
+    git_repo(tmp_path, {"go.mod": "module m\n\ngo 1.24\n", "main.go": "package main\n"})
+    checks = plan_checks(tmp_path, ["main.go"])
+    assert [c.kind for c in checks] == ["build", "typecheck", "test"] and checks[0].image == "golang:1.24"
+    (tmp_path / "go.sum").write_text("x v1 h1:a=\n")
+    (tmp_path / "vendor").mkdir()
+    assert "prefetch" not in [c.kind for c in plan_checks(tmp_path, ["main.go"])]
+
+
+def test_a_pinned_go_image_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "go.mod").write_text("module m\n\ngo 1.27\n")
+    monkeypatch.setattr(sandbox, "GO_IMAGE_PINNED", True)
+    monkeypatch.setattr(sandbox, "GO_IMAGE", "registry.local/golang:1.27-fips")
+    assert sandbox.go_image(tmp_path) == "registry.local/golang:1.27-fips"
+
+
+def test_module_cache_is_read_only_for_checks_and_a_failed_download_is_not_a_verdict(tmp_path: Path) -> None:
+    git_repo(tmp_path, {"go.mod": GO_MOD, "go.sum": "github.com/x/y v1.0.0 h1:abc=\n", "main.go": "package main\n"})
+    seen: list[SandboxCheck] = []
+
+    def runner(check: SandboxCheck, root: Path, timeout_s: int) -> tuple[int | None, str]:
+        seen.append(check)
+        return (1, "proxy unreachable") if check.kind == "prefetch" else (0, "ok")
+
+    report = run_sandbox(tmp_path, ["main.go"], runner=runner)
+    assert report.status == "passed" and report.reason == "3 of 3 checks passed"
+    fetch = next(c for c in seen if c.kind == "prefetch")
+    mods = fetch.volumes[0][0]
+    assert fetch.volumes == ((mods, "/gomod", False),)
+    assert all((mods, "/gomod", True) in c.volumes for c in seen if c.kind != "prefetch")
+    assert report.checks[0].status == "inconclusive"
+
+
+def test_the_download_step_is_never_counted_as_a_check(tmp_path: Path) -> None:
+    git_repo(tmp_path, {"go.mod": GO_MOD, "go.sum": "github.com/x/y v1.0.0 h1:abc=\n", "main.go": "package main\n"})
+    ok = run_sandbox(tmp_path, ["main.go"], runner=lambda check, root, t: (0, "ok"))
+    assert ok.status == "passed" and ok.reason == "3 of 3 checks passed"
+
+    def flaky(check: SandboxCheck, root: Path, timeout_s: int) -> tuple[int | None, str]:
+        # the proxy fails only while the patched copy is fetched; offline checks pass
+        return (1, "timeout") if check.kind == "prefetch" and root.name == "patched" else (0, "ok")
+
+    report = run_sandbox(tmp_path, ["main.go"], runner=flaky)
+    assert report.status == "passed" and report.checks[0].status == "inconclusive"
+    assert report.checks[0].baseline_exit_code is None          # no original-vs-patched verdict for it
