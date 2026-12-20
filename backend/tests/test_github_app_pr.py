@@ -188,34 +188,38 @@ async def test_a_half_configured_app_never_falls_back_to_the_bot_token(tmp_path:
 
 
 
-SAVED = {"protocol": {"id": "jwt:EdDSA", "kind": "jwt", "family": "EdDSA", "algorithm": "Ed25519",
-                      "signs": [{"role": "sign", "file": "pkg/cmd/jwt.go", "line": 12}],
-                      "verifies": [{"role": "verify", "file": "pkg/web/auth.go", "line": 10}]},
-         "files": {"app.py": "import hashlib\nhashlib.sha256(b'x')\n", "pkg/web/pq.go": "package web\n"},
-         "summary": "Adds ML-DSA. cc @octocat <img src=x onerror=alert(1)>", "switch": {"name": "PQJWT"},
-         "rollout": ["Deploy everywhere"], "rollback": ["Revert the PR"], "review_checklist": ["Check key backup"],
-         "sandbox": {"checks": [{"check": "go-build", "status": "passed"}]}, "attempts": 2}
+SAVED_2B = {"kind": "2b", "protocol": {"id": "jwt:EdDSA", "kind": "jwt", "family": "EdDSA", "algorithm": "Ed25519",
+                                        "signs": [{"role": "sign", "file": "pkg/cmd/jwt.go", "line": 12}],
+                                        "verifies": [{"role": "verify", "file": "pkg/web/auth.go", "line": 10}]},
+            "files": {"app.py": "import hashlib\nhashlib.sha256(b'x')\n", "pkg/web/pq.go": "package web\n"},
+            "summary": "Adds ML-DSA. cc @octocat <img src=x onerror=alert(1)>", "switch": {"name": "PQJWT"},
+            "rollout": ["Deploy everywhere"], "rollback": ["Revert the PR"], "review_checklist": ["Check key backup"],
+            "sandbox": {"checks": [{"check": "go-build", "status": "passed"}]}, "attempts": 2}
+
+SAVED_2A = {"kind": "2a", "file_path": "nginx.conf", "lines": [4],
+            "files": {"nginx.conf": "ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;\n"},
+            "preconditions": [{"id": "library", "label": "OpenSSL 3.5+", "status": "met", "detail": "3.5.0"}],
+            "sandbox": {"checks": [{"check": "nginx-test", "status": "passed"}]}}
 
 
-async def saved_scan(tmp_path: Path, saved: dict | None = SAVED):
+async def saved_scan(tmp_path: Path, saved: dict | None = SAVED_2B, change_id: str = "tier2b-jwt-EdDSA"):
     agent = importlib.import_module("app.graphs.tier2_agent")
     scan = await make_scan(tmp_path)
     await link((await db.get_scan_tenant_meta(scan.id))["org_id"])
     if saved is not None:
-        path = agent.saved_change_path(scan.repo_local_path, "jwt:EdDSA")
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(saved))
+        agent.save_change(scan.repo_local_path, change_id, saved)
     f = scan.findings[0]
-    await db.save_findings(scan.id, [f.model_copy(update={"verification_json": {"tier2_agent": True,
-                                                                                 "protocol": "jwt:EdDSA"}})])
+    ver_meta = ({"tier2_auto": True, "change_id": change_id} if change_id.startswith("tier2a-")
+                else {"tier2_agent": True, "protocol": "jwt:EdDSA", "change_id": change_id})
+    await db.save_findings(scan.id, [f.model_copy(update={"verification_json": ver_meta})])
     return await db.get_scan(scan.id)
 
 
-async def post(scan_id: str, protocol: str = "jwt:EdDSA") -> httpx.Response:
+async def post(scan_id: str, change: str = "tier2b-jwt-EdDSA") -> httpx.Response:
     from app.main import app
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        return await client.post(f"/api/scans/{scan_id}/tier2b-pr", json={"protocol": protocol})
+        return await client.post(f"/api/scans/{scan_id}/tier2-pr", json={"change": change})
 
 
 async def test_tier2b_pr_has_its_own_branch_template_and_only_its_files(tmp_path: Path, fake: FakeGitHub) -> None:
@@ -235,6 +239,34 @@ async def test_tier2b_pr_has_its_own_branch_template_and_only_its_files(tmp_path
     assert stored["pr_url"] == "https://github.com/o/r/pull/5" and stored["tier2_agent"]
 
 
+async def test_tier2a_pr_has_its_own_branch_template_and_only_its_file(tmp_path: Path, fake: FakeGitHub) -> None:
+    agent = importlib.import_module("app.graphs.tier2_agent")
+    cid = agent.tier2a_change_id("nginx.conf")
+    scan = await saved_scan(tmp_path, saved=SAVED_2A, change_id=cid)
+    resp = await post(scan.id, cid)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["branch_name"] == f"quantumpatch/2a-{cid.removeprefix('tier2a-')}-{scan.id}"
+    tree = next(c[3] for c in fake.calls if c[1] == "/repos/o/r/git/trees")
+    assert [t["path"] for t in tree["tree"]] == ["nginx.conf"]
+    body = next(c[3] for c in fake.calls if c[1] == "/repos/o/r/pulls")["body"]
+    assert "X25519MLKEM768" in body and "classical group" in body
+    assert "- [x] OpenSSL 3.5+ (3.5.0)" in body
+    assert "ClientHello" in body and "middlebox" in body.lower()
+    assert "Rollback" in body and "`nginx-test`: passed" in body
+    stored = ver((await db.get_scan(scan.id)).findings[0])
+    assert stored["pr_url"] == "https://github.com/o/r/pull/5" and stored["change_id"] == cid
+
+
+async def test_tier2a_pr_refuses_when_main_changed_config_file(tmp_path: Path, fake: FakeGitHub) -> None:
+    agent = importlib.import_module("app.graphs.tier2_agent")
+    cid = agent.tier2a_change_id("nginx.conf")
+    scan = await saved_scan(tmp_path, saved=SAVED_2A, change_id=cid)
+    fake.upstream["nginx.conf"] = "ssl_ecdh_curve secp384r1;\n"
+    resp = await post(scan.id, cid)
+    assert resp.status_code == 409 and resp.json()["code"] == "BASE_CHANGED" and "nginx.conf" in resp.json()["detail"]
+    assert not any(c[1].endswith(("/git/trees", "/git/commits", "/pulls")) for c in fake.calls)
+
+
 async def test_tier2b_pr_refuses_when_main_changed_those_files(tmp_path: Path, fake: FakeGitHub) -> None:
     scan = await saved_scan(tmp_path)
     fake.upstream["app.py"] = "someone else's newer version\n"
@@ -243,18 +275,25 @@ async def test_tier2b_pr_refuses_when_main_changed_those_files(tmp_path: Path, f
     assert not any(c[1].endswith(("/git/trees", "/git/commits", "/pulls")) for c in fake.calls)
 
 
-async def test_tier2b_pr_needs_a_saved_change_and_a_known_protocol(tmp_path: Path, fake: FakeGitHub) -> None:
+async def test_tier2_pr_needs_a_saved_change_and_a_valid_id(tmp_path: Path, fake: FakeGitHub) -> None:
+    agent = importlib.import_module("app.graphs.tier2_agent")
     scan = await saved_scan(tmp_path, saved=None)
     resp = await post(scan.id)
     assert resp.status_code == 409 and resp.json()["code"] == "NOTHING_TO_PR"
-    assert (await post(scan.id, "jwt:../../x")).status_code == 422
+    assert (await post(scan.id, "tier2a-../../x")).status_code == 422
+    assert (await post(scan.id, "jwt:EdDSA")).status_code == 422
+    with pytest.raises(ValueError, match="invalid change id"):
+        agent.saved_change_path(scan.repo_local_path, "../escape")
+    with pytest.raises(github_pr.GitHubPRError) as direct_err:
+        await github_pr.create_tier2_pull_request(scan, "tier2a-../../x")
+    assert direct_err.value.code == "INVALID_CHANGE" and direct_err.value.status_code == 422
     (tmp_path / "empty").mkdir()
-    empty = await saved_scan(tmp_path / "empty", saved={**SAVED, "files": {}})
+    empty = await saved_scan(tmp_path / "empty", saved={**SAVED_2B, "files": {}})
     assert (await post(empty.id)).json()["code"] == "NOTHING_TO_PR"
 
 
 async def test_tier2b_pr_refuses_paths_outside_the_repo(tmp_path: Path, fake: FakeGitHub) -> None:
-    scan = await saved_scan(tmp_path, saved={**SAVED, "files": {"../../etc/x.go": "package x"}})
+    scan = await saved_scan(tmp_path, saved={**SAVED_2B, "files": {"../../etc/x.go": "package x"}})
     resp = await post(scan.id)
     assert resp.status_code == 422 and resp.json()["code"] == "INVALID_CHANGE"
     assert fake.calls == []
