@@ -23,11 +23,12 @@ def test_github_action_manifest_and_policy_inputs() -> None:
     inputs = data["inputs"]
     outputs = data["outputs"]
 
-    # Required policy-gate inputs must exist
+    # Required policy-gate and security inputs must exist
     for expected in (
         "path",
         "diff",
         "config",
+        "policy-from-base",
         "compliance-profile",
         "shelf-life",
         "min-readiness-score",
@@ -35,6 +36,7 @@ def test_github_action_manifest_and_policy_inputs() -> None:
         "fail-on-severity",
         "fail-on-wave",
         "include-noise",
+        "max-sarif-results",
         "sarif-file",
         "cbom-file",
         "upload-sarif",
@@ -42,6 +44,10 @@ def test_github_action_manifest_and_policy_inputs() -> None:
         "python-version",
     ):
         assert expected in inputs, f"Missing action input: {expected}"
+
+    # policy-from-base must default to true so PRs cannot weaken their own gates/suppressions/tier2
+    assert inputs["policy-from-base"]["default"] == "true"
+    assert inputs["max-sarif-results"]["default"] == "5000"
 
     # Profile and shelf-life must default to empty so quantumpatch.yaml isn't silently overridden
     assert inputs["compliance-profile"]["default"] == ""
@@ -53,21 +59,35 @@ def test_github_action_manifest_and_policy_inputs() -> None:
         "tier1-count",
         "tier2-count",
         "noise-hidden-count",
+        "policy-file-changed",
         "sarif-file",
         "cbom-file",
         "gate-passed",
     ):
         assert expected_out in outputs, f"Missing action output: {expected_out}"
 
-    # Scan step must pass inputs via env (no raw ${{ inputs.* }} shell interpolation) and run a single scan
+    # Scan step must pass inputs via env (no raw ${{ inputs.* }} shell interpolation), use -- before path,
+    # reject dash-prefixed diff refs, and run a single scan
     scan_step = next(s for s in data["runs"]["steps"] if s.get("id") == "scan")
     run_script = scan_step["run"]
     assert "${{ inputs." not in run_script, "Use env: variables instead of raw ${{ inputs.* }} in bash run scripts"
     assert "--cbom-file-noop" not in run_script
     assert run_script.count("quantumpatch scan ") == 1
+    assert '-- "$INPUT_PATH"' in run_script
     assert "--metrics-out" in run_script
     assert "--fail-on-severity" in run_script
     assert "--fail-on-wave" in run_script
+    assert "--max-sarif-results" in run_script
+    assert "tier2" in run_script
+
+    # Fork PRs: SARIF upload skips forks gracefully, and PR comment catches HTTP 403
+    upload_step = next(s for s in data["runs"]["steps"] if "upload-sarif@" in str(s.get("uses", "")))
+    assert "head.repo.fork != true" in upload_step["if"]
+
+    comment_step = next(s for s in data["runs"]["steps"] if "github-script@" in str(s.get("uses", "")))
+    comment_js = comment_step["with"]["script"]
+    assert "status === 403" in comment_js
+    assert "Resource not accessible by integration" in comment_js
 
 
 def test_github_action_readme_documents_every_input_and_output() -> None:
@@ -78,6 +98,9 @@ def test_github_action_readme_documents_every_input_and_output() -> None:
     for name in data["outputs"]:
         assert f"`{name}`" in readme, f"Output '{name}' not documented in github-action/README.md"
     assert "v1" in readme
+    assert "## Security model" in readme
+    assert "tier2" in readme
+    assert "never `pull_request_target`" in readme
 
 
 def test_gitlab_ci_template_and_readme() -> None:
@@ -90,29 +113,37 @@ def test_gitlab_ci_template_and_readme() -> None:
         "QP_PATH",
         "QP_DIFF",
         "QP_CONFIG",
+        "QP_POLICY_FROM_BASE",
         "QP_PROFILE",
+        "QP_SHELF_LIFE",
         "QP_SHELF_LIFE",
         "QP_MIN_SCORE",
         "QP_FAIL_ON_TIER1",
         "QP_FAIL_ON_SEVERITY",
         "QP_FAIL_ON_WAVE",
         "QP_INCLUDE_NOISE",
+        "QP_MAX_SARIF_RESULTS",
         "QP_SARIF_FILE",
         "QP_CBOM_FILE",
         "QP_METRICS_FILE",
     ):
         assert expected_var in variables, f"Missing GitLab CI variable: {expected_var}"
 
+    assert variables["QP_POLICY_FROM_BASE"] == "true"
     script_text = "\n".join(job["script"])
     assert "--fail-on-severity" in script_text
     assert "--fail-on-wave" in script_text
     assert "--metrics-out" in script_text
+    assert "--max-sarif-results" in script_text
+    assert '-- "$QP_PATH"' in script_text
+    assert "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" in script_text
     assert job["artifacts"]["when"] == "always"
 
     readme = GITLAB_README.read_text(encoding="utf-8")
     for var_name in variables:
         if var_name.startswith("QP_"):
             assert f"`{var_name}`" in readme, f"Variable '{var_name}' not documented in gitlab-ci/README.md"
+    assert "## Security model" in readme
 
 
 def _iter_action_uses(data: dict) -> list[str]:
@@ -190,3 +221,78 @@ def test_dockerfiles_pin_base_images_by_digest() -> None:
         assert from_lines, f"No FROM instructions found in {rel}"
         for line in from_lines:
             assert DOCKER_DIGEST_RE.match(line), f"{rel} has unpinned base image: {line}"
+
+
+def test_base_branch_policy_blocks_pr_tampering_with_gates_and_tier2(tmp_path: Path) -> None:
+    """Verify the exact base-branch policy extraction logic prevents a PR from loosening gates or enabling tier2."""
+    import os
+    import subprocess
+    import sys
+
+    from quantumpatch_engine import load_policy
+
+    # Create a working git repo with a strict base policy recorded at refs/remotes/origin/main
+    work_dir = tmp_path / "work"
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+
+    subprocess.run(["git", "init", str(work_dir)], check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=work_dir, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=work_dir, check=True, capture_output=True)
+
+    (work_dir / "quantumpatch.yaml").write_text(
+        "compliance_profile: NIST_PQC\n"
+        "gates:\n"
+        "  fail_on_tier1: true\n"
+        "tier2:\n"
+        "  auto_pr: false\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "quantumpatch.yaml"], cwd=work_dir, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "base policy"], cwd=work_dir, check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=work_dir, check=True, capture_output=True)
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=work_dir, check=True, capture_output=True)
+
+    # PR branch tries to disable fail_on_tier1, add a suppression, and turn on tier2.auto_pr
+    subprocess.run(["git", "checkout", "-b", "pr-tamper"], cwd=work_dir, check=True, capture_output=True)
+    (work_dir / "quantumpatch.yaml").write_text(
+        "compliance_profile: NIST_PQC\n"
+        "gates:\n"
+        "  fail_on_tier1: false\n"
+        "suppressions:\n"
+        "  - file_path: app.py\n"
+        "    algorithm: MD5\n"
+        "tier2:\n"
+        "  auto_pr: true\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "quantumpatch.yaml"], cwd=work_dir, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "loosen policy in PR"], cwd=work_dir, check=True, capture_output=True)
+
+    # Extract the exact inline Python policy-resolution block from action.yml and run it!
+    action_data = yaml.safe_load(ACTION_YML.read_text(encoding="utf-8"))
+    scan_run = next(s for s in action_data["runs"]["steps"] if s.get("id") == "scan")["run"]
+    py_block = scan_run.split("python - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    import textwrap
+
+    script = textwrap.dedent(py_block)
+    env = dict(
+        os.environ,
+        BASE_REF="main",
+        INPUT_PATH=".",
+        INPUT_CONFIG="",
+        INPUT_POLICY_FROM_BASE="true",
+        RUNNER_TEMP=str(runner_temp),
+    )
+    proc = subprocess.run([sys.executable, "-c", script], cwd=work_dir, env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr + proc.stdout
+
+    state_text = (runner_temp / "quantumpatch-policy-state.env").read_text(encoding="utf-8")
+    assert "POLICY_CHANGED=true" in state_text
+    assert "tier2" in state_text
+
+    # Loaded effective policy MUST reflect origin/main (fail_on_tier1=True, 0 suppressions, tier2.auto_pr=False)
+    effective_policy = load_policy(work_dir, config_path=runner_temp / "quantumpatch-base-policy.yaml")
+    assert effective_policy.gates.fail_on_tier1 is True
+    assert effective_policy.suppressions == []
+    assert getattr(effective_policy.tier2, "auto_pr", False) is False

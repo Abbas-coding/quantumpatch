@@ -115,6 +115,47 @@ def _format_table(
     return "\n".join(lines)
 
 
+MAX_PR_SUMMARY_ROWS = 25
+MAX_PR_SUMMARY_CHARS = 60_000  # stay safely below GitHub's 65,536-character PR comment limit
+DEFAULT_MAX_SARIF_RESULTS = 5_000  # GitHub Code Scanning hard limit per SARIF run
+
+
+def _sanitize_md_cell(value: str) -> str:
+    """Prevent untrusted filenames/strings from breaking Markdown tables or injecting headings."""
+    return value.replace("\\", "/").replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "'")
+
+
+def _truncate_sarif(sarif: dict[str, Any], max_results: int) -> dict[str, Any]:
+    """Cap SARIF results per run so uploads never exceed GitHub Code Scanning's 5,000-result limit."""
+    if max_results <= 0:
+        return sarif
+    runs = sarif.get("runs")
+    if not isinstance(runs, list):
+        return sarif
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        results = run.get("results")
+        if isinstance(results, list) and len(results) > max_results:
+            total = len(results)
+            omitted = total - max_results
+            run["results"] = results[:max_results]
+            props = dict(run.get("properties") or {})
+            props.update(
+                {
+                    "truncated": True,
+                    "total_results": total,
+                    "omitted_results": omitted,
+                    "truncation_note": (
+                        f"SARIF output truncated to {max_results} of {total} results "
+                        f"({omitted} omitted) to stay within CI/Code Scanning limits."
+                    ),
+                }
+            )
+            run["properties"] = props
+    return sarif
+
+
 def _build_pr_markdown_summary(
     findings: list[Finding],
     readiness_score: float,
@@ -122,6 +163,8 @@ def _build_pr_markdown_summary(
     violations: list[str],
     compliance_profile: str,
     is_diff: bool,
+    policy_warning: str = "",
+    max_chars: int = MAX_PR_SUMMARY_CHARS,
 ) -> str:
     active = [f for f in findings if not f.is_false_positive]
     tier1 = [f for f in active if f.fix_tier == FixTier.TIER_1_AUTO]
@@ -132,11 +175,22 @@ def _build_pr_markdown_summary(
         "<!-- quantumpatch-pr-summary -->",
         f"## QuantumPatch PQC Readiness Gate ({gate_badge})",
         "",
-        f"- **Scope:** {scope} (`{compliance_profile}`)",
-        f"- **Readiness Score:** **{readiness_score:.1f} / 100**",
-        f"- **Confirmed Findings:** {len(active)} ({len(tier1)} Tier-1 auto-fixable, {len(tier2)} Tier-2 architectural review, {suppressed_count} suppressed)",
-        "",
     ]
+    if policy_warning.strip():
+        lines.extend(
+            [
+                f"> **Policy Review Required:** {policy_warning.strip()}",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            f"- **Scope:** {scope} (`{compliance_profile}`)",
+            f"- **Readiness Score:** **{readiness_score:.1f} / 100**",
+            f"- **Confirmed Findings:** {len(active)} ({len(tier1)} Tier-1 auto-fixable, {len(tier2)} Tier-2 architectural review, {suppressed_count} suppressed)",
+            "",
+        ]
+    )
     if active:
         lines.extend(
             [
@@ -144,10 +198,20 @@ def _build_pr_markdown_summary(
                 "|---|---|---|---|---|---|",
             ]
         )
-        for f in active[:25]:
+        for f in active[:MAX_PR_SUMMARY_ROWS]:
+            loc = _sanitize_md_cell(f"{f.file_path}:{f.line_start}")
+            algo = _sanitize_md_cell(f.algorithm)
+            target = _sanitize_md_cell(f.recommended_target)
             lines.append(
-                f"| Wave {f.migration_wave} | `{f.fix_tier.value}` | {f.algorithm} | "
-                f"`{f.file_path}:{f.line_start}` | {f.risk_score:.1f} | {f.recommended_target} |"
+                f"| Wave {f.migration_wave} | `{f.fix_tier.value}` | {algo} | "
+                f"`{loc}` | {f.risk_score:.1f} | {target} |"
+            )
+        if len(active) > MAX_PR_SUMMARY_ROWS:
+            omitted = len(active) - MAX_PR_SUMMARY_ROWS
+            lines.append("")
+            lines.append(
+                f"*Showing first {MAX_PR_SUMMARY_ROWS} of {len(active)} findings "
+                f"({omitted} omitted — see SARIF upload or CI artifacts for the full list).*"
             )
         lines.append("")
     if violations:
@@ -155,7 +219,13 @@ def _build_pr_markdown_summary(
         for v in violations:
             lines.append(f"- {v}")
         lines.append("")
-    return "\n".join(lines)
+
+    rendered = "\n".join(lines)
+    if len(rendered) > max_chars:
+        notice = "\n\n*Comment truncated to stay within GitHub's size limit. See CI artifacts for full results.*\n"
+        budget = max(0, max_chars - len(notice))
+        rendered = rendered[:budget].rstrip() + notice
+    return rendered
 
 
 def _candidates_to_findings(
@@ -273,6 +343,17 @@ def cli() -> None:
     help="Fail gate if any active finding is in migration wave <= N (1=urgent, 2=asymmetric, 3=all).",
 )
 @click.option("--include-noise", is_flag=True, default=False, help="Include likely_noise findings (hidden by default).")
+@click.option(
+    "--max-sarif-results",
+    type=click.IntRange(0, 100_000),
+    default=DEFAULT_MAX_SARIF_RESULTS,
+    help="Maximum SARIF results per run (default 5000 for GitHub Code Scanning; 0 = unlimited).",
+)
+@click.option(
+    "--policy-changed-warning",
+    default="",
+    help="Optional warning banner to show in --markdown-summary when a PR modifies quantumpatch.yaml.",
+)
 @click.option("--repo-url", default="", help="Optional repository URL for SARIF/CBOM metadata.")
 def scan_cmd(
     path: Path,
@@ -290,6 +371,8 @@ def scan_cmd(
     fail_on_severity: str | None,
     fail_on_wave: int | None,
     include_noise: bool,
+    max_sarif_results: int,
+    policy_changed_warning: str,
     repo_url: str,
 ) -> None:
     """Run a deterministic PQC scan (full workspace or git diff) with policy gates."""
@@ -386,6 +469,7 @@ def scan_cmd(
             violations=gate_res.violations,
             compliance_profile=policy.compliance_profile,
             is_diff=is_diff,
+            policy_warning=policy_changed_warning,
         )
         _write_or_echo(pr_md, markdown_summary)
 
@@ -393,7 +477,8 @@ def scan_cmd(
         _write_or_echo(json.dumps(json_payload, indent=2) + "\n", metrics_out)
 
     if out_format == "sarif":
-        rendered = json.dumps(build_sarif(active_findings, repo_url=repo_url), indent=2) + "\n"
+        sarif_doc = _truncate_sarif(build_sarif(active_findings, repo_url=repo_url), max_sarif_results)
+        rendered = json.dumps(sarif_doc, indent=2) + "\n"
     elif out_format == "json":
         rendered = json.dumps(json_payload, indent=2) + "\n"
     elif out_format == "markdown":

@@ -277,6 +277,69 @@ def test_cli_policy_gates_severity_wave_and_metrics_out(tmp_path: Path) -> None:
     assert any("fail_on_wave=2" in v for v in json.loads(r_w2_rsa.output)["gate"]["violations"])
 
 
+def test_cli_sarif_and_pr_comment_truncation_and_sanitization() -> None:
+    from quantumpatch_engine import Finding, FixTier, Severity, build_sarif
+    from quantumpatch_cli.main import MAX_PR_SUMMARY_CHARS, _build_pr_markdown_summary, _truncate_sarif
+
+    findings = [
+        Finding(
+            id=f"f-{i}",
+            scan_id="cli",
+            file_path=f"src/dir_{i}|injected\nheading/mod_{i}.py",
+            line_start=i + 1,
+            line_end=i + 1,
+            language="python",
+            algorithm="MD5",
+            standard_ref="NIST FIPS 180-4",
+            severity=Severity.HIGH,
+            fix_tier=FixTier.TIER_1_AUTO,
+            recommended_target="SHA-256",
+            migration_wave=1,
+            risk_score=7.5,
+        )
+        for i in range(6_000)
+    ]
+
+    # SARIF caps at 5,000 results with clear truncation metadata
+    sarif = _truncate_sarif(build_sarif(findings), 5_000)
+    run = sarif["runs"][0]
+    assert len(run["results"]) == 5_000
+    assert run["properties"]["truncated"] is True
+    assert run["properties"]["total_results"] == 6_000
+    assert run["properties"]["omitted_results"] == 1_000
+    assert "truncated" in run["properties"]["truncation_note"].lower()
+
+    # PR summary stays well below GitHub's 65,536-char limit, notes omitted rows, sanitizes pipes/newlines,
+    # and renders policy-change warnings cleanly.
+    md = _build_pr_markdown_summary(
+        findings=findings,
+        readiness_score=10.0,
+        suppressed_count=0,
+        violations=[f"Violation {i}: " + ("x" * 200) for i in range(500)],
+        compliance_profile="NIST_PQC",
+        is_diff=True,
+        policy_warning="PR modified quantumpatch.yaml (gates/suppressions/tier2); base policy enforced.",
+    )
+    assert len(md) <= MAX_PR_SUMMARY_CHARS < 65_536
+    assert "Policy Review Required" in md
+    assert "omitted" in md
+    assert "Comment truncated" in md
+    assert "\nheading/" not in md
+
+
+def test_cli_scan_accepts_dash_prefixed_path_after_double_dash(tmp_path: Path) -> None:
+    weird = tmp_path / "-weird-repo"
+    weird.mkdir()
+    (weird / "app.py").write_text("import hashlib\nx = hashlib.md5(b'a').hexdigest()\n", encoding="utf-8")
+
+    runner = CliRunner()
+    res = runner.invoke(cli, ["scan", "--format", "json", "--min-score", "0", "--", str(weird)])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["confirmed_count"] == 1
+    assert data["findings"][0]["algorithm"] == "MD5"
+
+
 def test_cli_fix_sandbox_undoes_fixes_that_break_the_build(tmp_path: Path, monkeypatch) -> None:
     from quantumpatch_engine.sandbox import CheckRun, SandboxReport
 
