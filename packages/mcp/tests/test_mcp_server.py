@@ -16,6 +16,7 @@ from quantumpatch_mcp.server import (
     scan_file,
     scan_git_diff,
     scan_workspace,
+    set_allowed_roots,
     suggest_and_verify_fix,
 )
 
@@ -236,3 +237,73 @@ async def test_mcp_fix_sandbox_passed_skipped_and_reverted(tmp_path: Path, monke
     assert res_fail["reverted_by_sandbox"] is True
     assert res_fail["sandbox"]["status"] == "failed"
     assert target.read_text(encoding="utf-8") == original
+
+    # 4. Broken Docker daemon raising inside run_sandbox -> handled cleanly without crashing
+    target.write_text(original, encoding="utf-8")
+
+    def _broken_sandbox(root, changed):
+        raise OSError("docker daemon crashed unexpectedly")
+
+    monkeypatch.setattr("quantumpatch_mcp.server.run_sandbox", _broken_sandbox)
+    res_err = await suggest_and_verify_fix(str(tmp_path), "digest.py", "MD5", apply=True, sandbox=True)
+    assert res_err["sandbox"]["status"] == "unavailable"
+    assert "sandbox failed to run" in res_err["sandbox"]["reason"]
+
+
+async def test_mcp_allowed_roots_and_symlink_path_jail(tmp_path: Path, monkeypatch) -> None:
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+
+    (allowed / "ok.py").write_text("import hashlib\nh = hashlib.md5(b'a').hexdigest()\n", encoding="utf-8")
+    outside_file = outside / "secret.py"
+    outside_file.write_text("import hashlib\nh = hashlib.md5(b'secret').hexdigest()\n", encoding="utf-8")
+
+    set_allowed_roots([allowed])
+    try:
+        # Inside allowed root works
+        sf = await scan_file(str(allowed), "ok.py")
+        assert sf["findings_count"] == 1
+
+        # Outside allowed root is blocked across all filesystem tools
+        for coro in (
+            scan_workspace(str(outside)),
+            scan_file(str(outside), "secret.py"),
+            scan_git_diff(str(outside)),
+            suggest_and_verify_fix(str(outside), "secret.py", "MD5", apply=False),
+            generate_cbom(str(outside)),
+            audit_crypto_dependencies(str(outside)),
+        ):
+            with pytest.raises(ValueError, match="allowed roots"):
+                await coro
+
+        # Traversal, absolute paths, and null bytes are blocked
+        for bad_rel in ("../outside/secret.py", str(outside_file), "/etc/passwd", "ok.py\x00.txt"):
+            with pytest.raises(ValueError):
+                await scan_file(str(allowed), bad_rel)
+            with pytest.raises(ValueError):
+                await suggest_and_verify_fix(str(allowed), bad_rel, "MD5", apply=True)
+
+        # Symlink pointing outside workspace is blocked for both scan_file and suggest_and_verify_fix
+        link = allowed / "escape.py"
+        try:
+            link.symlink_to(outside_file)
+        except OSError:
+            # Windows without symlink privilege: simulate symlink detection deterministically
+            real_is_symlink = Path.is_symlink
+            monkeypatch.setattr(
+                Path,
+                "is_symlink",
+                lambda self: True if self.name == "ok.py" else real_is_symlink(self),
+            )
+            with pytest.raises(ValueError, match="symlink"):
+                await suggest_and_verify_fix(str(allowed), "ok.py", "MD5", apply=True)
+        else:
+            with pytest.raises(ValueError):
+                await scan_file(str(allowed), "escape.py")
+            with pytest.raises(ValueError, match="symlink"):
+                await suggest_and_verify_fix(str(allowed), "escape.py", "MD5", apply=True)
+            assert "hashlib.md5" in outside_file.read_text(encoding="utf-8")
+    finally:
+        set_allowed_roots(None)

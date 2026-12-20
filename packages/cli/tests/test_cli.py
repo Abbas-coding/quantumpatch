@@ -370,3 +370,137 @@ def test_cli_fix_sandbox_undoes_fixes_that_break_the_build(tmp_path: Path, monke
 
     data = json.loads(CliRunner().invoke(cli, ["fix", str(tmp_path), "--sandbox", "--dry-run", "--json"]).output)
     assert data["sandbox"]["status"] == "skipped"
+
+
+def test_cli_fix_refuses_symlinks_and_paths_outside_root(tmp_path: Path, monkeypatch) -> None:
+    from quantumpatch_engine import Finding, FixTier, Severity
+    from quantumpatch_cli import main
+
+    repo = tmp_path / "repo"
+    outside = tmp_path / "outside"
+    repo.mkdir()
+    outside.mkdir()
+
+    outside_file = outside / "secret.py"
+    outside_original = "import hashlib\ndef digest(v: bytes) -> str:\n    return hashlib.md5(v).hexdigest()\n"
+    outside_file.write_text(outside_original, encoding="utf-8")
+
+    # Also create an in-repo file and test both traversal strings and symlink targets
+    in_repo = repo / "safe.py"
+    in_repo.write_text(outside_original, encoding="utf-8")
+
+    symlink_created = False
+    link = repo / "escape.py"
+    try:
+        link.symlink_to(outside_file)
+        symlink_created = True
+    except OSError:
+        symlink_created = False
+
+    fake_findings = [
+        Finding(
+            id="f-escape",
+            scan_id="cli",
+            file_path="../outside/secret.py",
+            line_start=3,
+            line_end=3,
+            language="python",
+            algorithm="MD5",
+            standard_ref="NIST FIPS 180-4",
+            severity=Severity.HIGH,
+            fix_tier=FixTier.TIER_1_AUTO,
+            recommended_target="SHA-256",
+        ),
+        Finding(
+            id="f-abs",
+            scan_id="cli",
+            file_path=str(outside_file),
+            line_start=3,
+            line_end=3,
+            language="python",
+            algorithm="MD5",
+            standard_ref="NIST FIPS 180-4",
+            severity=Severity.HIGH,
+            fix_tier=FixTier.TIER_1_AUTO,
+            recommended_target="SHA-256",
+        ),
+        Finding(
+            id="f-link",
+            scan_id="cli",
+            file_path="escape.py" if symlink_created else "safe.py",
+            line_start=3,
+            line_end=3,
+            language="python",
+            algorithm="MD5",
+            standard_ref="NIST FIPS 180-4",
+            severity=Severity.HIGH,
+            fix_tier=FixTier.TIER_1_AUTO,
+            recommended_target="SHA-256",
+        ),
+    ]
+
+    if not symlink_created:
+        real_is_symlink = Path.is_symlink
+        monkeypatch.setattr(
+            Path,
+            "is_symlink",
+            lambda self: True if self.name == "safe.py" else real_is_symlink(self),
+        )
+
+    monkeypatch.setattr(main, "_candidates_to_findings", lambda *a, **kw: (fake_findings, 0))
+
+    # Even with --no-verify (direct write path), none of the unsafe paths may be modified
+    res = CliRunner().invoke(cli, ["fix", str(repo), "--no-verify", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert len(data["fixes"]) == 3
+    assert all(item["status"] == "skipped_unsafe_path" for item in data["fixes"])
+    assert outside_file.read_text(encoding="utf-8") == outside_original
+    assert in_repo.read_text(encoding="utf-8") == outside_original
+
+
+def test_cli_fix_sandbox_handles_missing_and_broken_docker(tmp_path: Path, monkeypatch) -> None:
+    from quantumpatch_engine import SandboxReport
+    from quantumpatch_cli import main
+
+    original = "import hashlib\ndef checksum(data: bytes) -> str:\n    return hashlib.md5(data).hexdigest()\n"
+    target = tmp_path / "plain.py"
+
+    # 1. Missing Docker -> sandbox reports "unavailable", CLI exits 0 cleanly
+    target.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(
+        main,
+        "run_sandbox",
+        lambda root, changed, **_: SandboxReport("unavailable", "docker is not installed"),
+    )
+    res_missing = CliRunner().invoke(cli, ["fix", str(tmp_path), "--sandbox", "--json"])
+    assert res_missing.exit_code == 0, res_missing.output
+    data_missing = json.loads(res_missing.output)
+    assert data_missing["sandbox"]["status"] == "unavailable"
+    assert "not installed" in data_missing["sandbox"]["reason"]
+
+    # 2. Broken Docker raising an exception -> caught cleanly, no traceback, exit 0
+    target.write_text(original, encoding="utf-8")
+
+    def _boom(root, changed, **_):
+        raise OSError("permission denied connecting to docker socket")
+
+    monkeypatch.setattr(main, "run_sandbox", _boom)
+    res_broken = CliRunner().invoke(cli, ["fix", str(tmp_path), "--sandbox", "--json"])
+    assert res_broken.exit_code == 0, res_broken.output
+    data_broken = json.loads(res_broken.output)
+    assert data_broken["sandbox"]["status"] == "unavailable"
+    assert "sandbox failed to run" in data_broken["sandbox"]["reason"]
+
+    # 3. --no-verify --sandbox rollback does not crash when verification_json is None
+    target.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(
+        main,
+        "run_sandbox",
+        lambda root, changed, **_: SandboxReport("failed", "regression in plain.py"),
+    )
+    res_noverify = CliRunner().invoke(cli, ["fix", str(tmp_path), "--no-verify", "--sandbox", "--json"])
+    assert res_noverify.exit_code == 0, res_noverify.output
+    data_noverify = json.loads(res_noverify.output)
+    assert data_noverify["fixes"][0]["status"] == "reverted_by_sandbox"
+    assert target.read_text(encoding="utf-8") == original

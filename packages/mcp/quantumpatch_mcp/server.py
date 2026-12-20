@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import os
 import sys
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -56,10 +57,84 @@ from quantumpatch_mcp.http_auth import (
     APIKeyAuthMiddleware,
     APIKeyVerifier,
     BackendAPIKeyVerifier,
+    DEFAULT_LOOPBACK_ORIGINS,
+    DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_RATE_LIMIT_RPM,
+    HTTPGuardMiddleware,
+    SlidingWindowRateLimiter,
     validate_http_config,
 )
 
 mcp = MCPServer("quantumpatch")
+
+_ALLOWED_ROOTS: tuple[Path, ...] = ()
+
+
+def set_allowed_roots(roots: Sequence[str | Path] | None) -> tuple[Path, ...]:
+    """Configure optional allowed workspace roots (enforced across all filesystem MCP tools)."""
+    global _ALLOWED_ROOTS
+    if not roots:
+        _ALLOWED_ROOTS = ()
+        return _ALLOWED_ROOTS
+    resolved: list[Path] = []
+    for item in roots:
+        text = str(item).strip()
+        if not text:
+            continue
+        if "\x00" in text:
+            raise ValueError("Allowed root path contains a null byte.")
+        resolved.append(Path(text).resolve())
+    _ALLOWED_ROOTS = tuple(resolved)
+    return _ALLOWED_ROOTS
+
+
+def _active_allowed_roots() -> tuple[Path, ...]:
+    if _ALLOWED_ROOTS:
+        return _ALLOWED_ROOTS
+    env_val = os.environ.get("QP_MCP_ALLOWED_ROOTS", "").strip()
+    if not env_val:
+        return ()
+    return tuple(Path(p.strip()).resolve() for p in env_val.split(",") if p.strip())
+
+
+def _resolve_workspace_root(workspace_path: str) -> Path:
+    """Resolve and validate a workspace directory against optional allowed roots."""
+    if not workspace_path or "\x00" in workspace_path:
+        raise ValueError("Invalid workspace_path.")
+    root = Path(workspace_path).resolve()
+    if not root.is_dir():
+        raise ValueError(f"Workspace directory not found: {workspace_path}")
+    allowed = _active_allowed_roots()
+    if allowed and not any(root == base or base in root.parents for base in allowed):
+        raise ValueError(f"Workspace path is outside configured allowed roots: {workspace_path}")
+    return root
+
+
+def _resolve_jailed_file(root: Path, file_path: str, *, reject_symlinks: bool = False) -> tuple[Path, str]:
+    """Resolve ``file_path`` strictly inside ``root``; reject traversal and unsafe symlinks."""
+    if not file_path or "\x00" in file_path:
+        raise ValueError(f"Invalid file_path: {file_path!r}")
+    normalized = file_path.replace("\\", "/")
+    raw_path = Path(file_path)
+    if raw_path.is_absolute() or normalized.startswith("/"):
+        raise ValueError(f"Absolute file paths are not allowed: {file_path}")
+    parts = [p for p in normalized.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        raise ValueError(f"Path escapes workspace root: {file_path}")
+
+    # Check symlink segments before resolution (prevents dangling-symlink or symlink-write escapes)
+    if reject_symlinks:
+        cursor = root
+        for part in parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise ValueError(f"Refused to access symlink path: {file_path}")
+
+    target = safe_resolve_path(root, "/".join(parts))
+    if not target.is_file():
+        raise FileNotFoundError(f"File not found: {file_path}")
+    rel = target.relative_to(root).as_posix()
+    return target, rel
 
 
 def _lookup_algo_info(algorithm: str):
@@ -89,9 +164,7 @@ async def scan_workspace(
     include_noise: bool = False,
 ) -> dict[str, Any]:
     """Scan a local repository workspace for quantum-vulnerable cryptography with policy & readiness score."""
-    root = Path(workspace_path).resolve()
-    if not root.is_dir():
-        raise ValueError(f"Workspace directory not found: {workspace_path}")
+    root = _resolve_workspace_root(workspace_path)
 
     policy = await asyncio.to_thread(load_policy, root) if include_policy else PolicyConfig()
 
@@ -145,11 +218,8 @@ async def scan_file(
     include_noise: bool = False,
 ) -> dict[str, Any]:
     """Scan a single path-jailed file inside a workspace for weak or quantum-vulnerable crypto."""
-    root = Path(workspace_path).resolve()
-    target = safe_resolve_path(root, file_path)
-    if not target.is_file():
-        raise FileNotFoundError(f"File not found: {file_path}")
-    rel = target.relative_to(root).as_posix()
+    root = _resolve_workspace_root(workspace_path)
+    target, rel = _resolve_jailed_file(root, file_path, reject_symlinks=False)
     text = await asyncio.to_thread(target.read_text, encoding="utf-8", errors="replace")
     lang = detect_language(target) or "unknown"
     layout = await asyncio.to_thread(detect_test_layout, root)
@@ -173,7 +243,7 @@ async def scan_git_diff(
     include_noise: bool = False,
 ) -> dict[str, Any]:
     """Scan only lines added or modified relative to a git ref (e.g. 'HEAD' or 'origin/main...HEAD')."""
-    root = Path(workspace_path).resolve()
+    root = _resolve_workspace_root(workspace_path)
     res = await asyncio.to_thread(engine_scan_git_diff, root, diff_ref, 10_000, 10_000)
     non_comment = [c for c in res.candidates if not c.in_comment]
     noise_hidden = sum(1 for c in non_comment if c.likely_noise and not include_noise)
@@ -201,11 +271,8 @@ async def suggest_and_verify_fix(
     sandbox: bool = False,
 ) -> dict[str, Any]:
     """Generate and self-verify a PQC fix. Tier-2 and Tier-2c (stored/external data impact) are NEVER auto-applied."""
-    root = Path(workspace_path).resolve()
-    target = safe_resolve_path(root, file_path)
-    if not target.is_file():
-        raise FileNotFoundError(f"File not found: {file_path}")
-    rel = target.relative_to(root).as_posix()
+    root = _resolve_workspace_root(workspace_path)
+    target, rel = _resolve_jailed_file(root, file_path, reject_symlinks=True)
     original_bytes = await asyncio.to_thread(target.read_bytes)
     original = original_bytes.decode("utf-8", errors="replace")
     lang = detect_language(target) or "unknown"
@@ -419,10 +486,20 @@ async def suggest_and_verify_fix(
             if not ok:
                 sandbox_result = {"status": "skipped", "reason": why, "checks": []}
             else:
-                report = await asyncio.to_thread(run_sandbox, root, [rel])
-                sandbox_result = report.to_dict()
-                if report.status == "failed":
-                    await asyncio.to_thread(target.write_bytes, original_bytes)
+                try:
+                    report = await asyncio.to_thread(run_sandbox, root, [rel])
+                    sandbox_result = report.to_dict()
+                except Exception as exc:  # noqa: BLE001
+                    sandbox_result = {
+                        "status": "unavailable",
+                        "reason": f"sandbox failed to run: {exc}",
+                        "checks": [],
+                    }
+                    report = None
+                if report is not None and report.status == "failed":
+                    # Re-verify target is still a regular in-root file (not swapped to a symlink) before rollback
+                    rollback_target, _ = _resolve_jailed_file(root, rel, reject_symlinks=True)
+                    await asyncio.to_thread(rollback_target.write_bytes, original_bytes)
                     applied = False
                     reverted_by_sandbox = True
 
@@ -463,9 +540,7 @@ async def generate_cbom(
     include_noise: bool = False,
 ) -> dict[str, Any]:
     """Generate a CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) for a local workspace."""
-    root = Path(workspace_path).resolve()
-    if not root.is_dir():
-        raise ValueError(f"Workspace directory not found: {workspace_path}")
+    root = _resolve_workspace_root(workspace_path)
     scan_res = await asyncio.to_thread(scan_repo_detailed, root, 10_000, 10_000)
     findings = rescore_findings(
         [
@@ -494,7 +569,7 @@ async def generate_cbom(
 @mcp.tool()
 async def audit_crypto_dependencies(workspace_path: str) -> dict[str, Any]:
     """Audit cryptographic manifests and lockfiles in a local workspace for PQC readiness."""
-    root = Path(workspace_path).resolve()
+    root = _resolve_workspace_root(workspace_path)
     return await asyncio.to_thread(audit_repo_dependencies, "mcp", str(root))
 
 
@@ -546,15 +621,20 @@ async def _healthz(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "service": "quantumpatch-mcp", "transport": "streamable-http"})
 
 
-def _build_transport_security(allowed_hosts: list[str] | None) -> TransportSecuritySettings | None:
+def _build_transport_security(
+    allowed_hosts: list[str] | None,
+    allowed_origins: list[str] | None = None,
+) -> TransportSecuritySettings | None:
     if not allowed_hosts:
         return None
     cleaned = [h.strip() for h in allowed_hosts if h.strip()]
     if not cleaned:
         return None
+    cleaned_origins = [o.strip() for o in (allowed_origins or ()) if o.strip()] or list(DEFAULT_LOOPBACK_ORIGINS)
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=cleaned,
+        allowed_origins=cleaned_origins,
     )
 
 
@@ -567,9 +647,14 @@ def build_streamable_http_app(
     stateless_http: bool = False,
     json_response: bool = False,
     allowed_hosts: list[str] | None = None,
+    allowed_origins: list[str] | None = None,
+    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+    rate_limit_rpm: int = DEFAULT_RATE_LIMIT_RPM,
+    rate_limit_clock: Callable[[], float] | None = None,
+    allowed_roots: list[str] | None = None,
     verifier: APIKeyVerifier | None = None,
 ) -> Any:
-    """Build the Streamable HTTP ASGI application with mandatory API-key auth (unless local dev flag is set)."""
+    """Build the Streamable HTTP ASGI application with Origin check, body cap, auth, and per-key rate limit."""
     if verifier is None:
         normalized_url = validate_http_config(
             host=host,
@@ -579,20 +664,46 @@ def build_streamable_http_app(
     else:
         normalized_url = backend_url.strip().rstrip("/")
 
+    if allowed_roots is not None:
+        set_allowed_roots(allowed_roots)
+
     starlette_app = mcp.streamable_http_app(
         streamable_http_path=streamable_http_path,
         json_response=json_response,
         stateless_http=stateless_http,
-        transport_security=_build_transport_security(allowed_hosts),
+        transport_security=_build_transport_security(allowed_hosts, allowed_origins),
         host=host,
     )
     starlette_app.routes.append(Route("/healthz", _healthz, methods=["GET"]))
 
-    if allow_unauthenticated_local and verifier is None:
-        return starlette_app
+    inner_app: Any = starlette_app
+    if not (allow_unauthenticated_local and verifier is None):
+        active_verifier = verifier or BackendAPIKeyVerifier(normalized_url)
+        limiter = (
+            SlidingWindowRateLimiter(
+                requests_per_minute=rate_limit_rpm,
+                clock=rate_limit_clock or __import__("time").monotonic,
+            )
+            if rate_limit_rpm > 0
+            else None
+        )
+        inner_app = APIKeyAuthMiddleware(inner_app, active_verifier, rate_limiter=limiter)
 
-    active_verifier = verifier or BackendAPIKeyVerifier(normalized_url)
-    return APIKeyAuthMiddleware(starlette_app, active_verifier)
+    return HTTPGuardMiddleware(
+        inner_app,
+        allowed_origins=allowed_origins,
+        max_body_bytes=max_body_bytes,
+    )
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -643,6 +754,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Comma-separated Host headers allowed by DNS-rebinding protection (e.g. mcp.example.com:443).",
     )
     parser.add_argument(
+        "--allowed-origins",
+        default=os.environ.get("QP_MCP_ALLOWED_ORIGINS", ""),
+        help=(
+            "Comma-separated HTTP Origin headers allowed in streamable-http mode "
+            "(default: loopback origins only; env: $QP_MCP_ALLOWED_ORIGINS)."
+        ),
+    )
+    parser.add_argument(
+        "--max-body-bytes",
+        type=int,
+        default=_env_int("QP_MCP_MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES),
+        help=(
+            f"Maximum HTTP request body size in bytes (default: {DEFAULT_MAX_BODY_BYTES}; "
+            "env: $QP_MCP_MAX_BODY_BYTES)."
+        ),
+    )
+    parser.add_argument(
+        "--rate-limit-rpm",
+        type=int,
+        default=_env_int("QP_MCP_RATE_LIMIT_RPM", DEFAULT_RATE_LIMIT_RPM),
+        help=(
+            f"Maximum authenticated HTTP requests per minute per API key (0 disables; "
+            f"default: {DEFAULT_RATE_LIMIT_RPM}; env: $QP_MCP_RATE_LIMIT_RPM)."
+        ),
+    )
+    parser.add_argument(
+        "--allowed-roots",
+        default=os.environ.get("QP_MCP_ALLOWED_ROOTS", ""),
+        help=(
+            "Optional comma-separated root directories restricting workspace_path for filesystem tools "
+            "(env: $QP_MCP_ALLOWED_ROOTS)."
+        ),
+    )
+    parser.add_argument(
         "--allow-unauthenticated-local",
         action="store_true",
         help="DEV ONLY: disable API-key auth in streamable-http mode (refused unless --host is loopback).",
@@ -652,11 +797,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    allowed_roots = [r.strip() for r in args.allowed_roots.split(",") if r.strip()] if args.allowed_roots else None
+    if allowed_roots:
+        try:
+            set_allowed_roots(allowed_roots)
+        except ValueError as exc:
+            sys.stderr.write(f"quantumpatch-mcp: error: {exc}\n")
+            raise SystemExit(2) from exc
+
     if args.transport == "stdio":
         mcp.run(transport="stdio")
         return
 
     allowed_hosts = [h.strip() for h in args.allowed_hosts.split(",") if h.strip()] if args.allowed_hosts else None
+    allowed_origins = [o.strip() for o in args.allowed_origins.split(",") if o.strip()] if args.allowed_origins else None
     try:
         app = build_streamable_http_app(
             host=args.host,
@@ -666,6 +820,10 @@ def main(argv: list[str] | None = None) -> None:
             stateless_http=args.stateless,
             json_response=args.json_response,
             allowed_hosts=allowed_hosts,
+            allowed_origins=allowed_origins,
+            max_body_bytes=args.max_body_bytes,
+            rate_limit_rpm=args.rate_limit_rpm,
+            allowed_roots=allowed_roots,
         )
     except ValueError as exc:
         sys.stderr.write(f"quantumpatch-mcp: error: {exc}\n")

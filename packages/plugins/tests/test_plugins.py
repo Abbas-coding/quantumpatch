@@ -371,3 +371,135 @@ def test_consumers_import_only_from_engine_public_api() -> None:
                     if alias.name.startswith("quantumpatch_engine."):
                         violations.append(f"{path.relative_to(packages_root)}:{node.lineno} imports {alias.name}")
     assert violations == [], f"Private engine submodule imports found:\n" + "\n".join(violations)
+
+
+def test_plugin_hooks_have_no_shell_or_exec_invocations() -> None:
+    """Confirm post-edit hooks never invoke subprocess, shell, eval, or exec."""
+    import ast
+
+    hook_files = [
+        PLUGINS_ROOT / "shared" / "post_edit_scan.py",
+        *(PLUGINS_ROOT / agent / "hooks" / "post_edit_scan.py" for agent in AGENTS),
+    ]
+    forbidden_imports = {"subprocess", "shlex", "pty", "popen2"}
+    forbidden_calls = {"eval", "exec", "compile", "system", "popen", "spawnl", "spawnv"}
+    violations: list[str] = []
+
+    for path in hook_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split(".")[0] in forbidden_imports:
+                        violations.append(f"{path}:{node.lineno} imports {alias.name}")
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.split(".")[0] in forbidden_imports:
+                    violations.append(f"{path}:{node.lineno} imports from {node.module}")
+            elif isinstance(node, ast.Call):
+                name = ""
+                if isinstance(node.func, ast.Name):
+                    name = node.func.id
+                elif isinstance(node.func, ast.Attribute):
+                    name = node.func.attr
+                if name in forbidden_calls:
+                    violations.append(f"{path}:{node.lineno} calls {name}()")
+    assert violations == [], "Unsafe shell/exec calls in plugin hooks:\n" + "\n".join(violations)
+
+
+def _run_hook_bytes(agent: str, payload: bytes, *, enabled: bool = True) -> subprocess.CompletedProcess[bytes]:
+    env = {k: v for k, v in os.environ.items() if k != "QUANTUMPATCH_POST_EDIT_HOOK"}
+    if enabled:
+        env["QUANTUMPATCH_POST_EDIT_HOOK"] = "1"
+    return subprocess.run(
+        [sys.executable, str(PLUGINS_ROOT / "shared" / "post_edit_scan.py"), "--agent", agent],
+        input=payload,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_hook_fuzz_odd_filenames_invalid_utf8_long_paths_binary_and_escapes(tmp_path: Path) -> None:
+    """Fuzz post_edit_scan.py: it must never crash (non-zero exit) or scan outside cwd."""
+    workspace = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+
+    # 1. Odd filename with spaces, parens, quotes, and shell metacharacters ($HOME, backticks)
+    weird_name = "my file (1) $HOME 'test'.py"
+    (workspace / weird_name).write_text("import hashlib\nh = hashlib.md5(b'a').hexdigest()\n", encoding="utf-8")
+    res_weird = _run_hook("claude", json.dumps({"cwd": str(workspace), "tool_input": {"file_path": weird_name}}), enabled=True)
+    assert res_weird.returncode == 0
+    out_weird = json.loads(res_weird.stdout)
+    assert "MD5" in out_weird["hookSpecificOutput"]["additionalContext"]
+
+    # 2. Binary file disguised with .py extension -> skipped cleanly, exit 0
+    (workspace / "binary.py").write_bytes(b"\x00\x01\x02import hashlib\nhashlib.md5(b'x')\x00")
+    res_bin = _run_hook("claude", json.dumps({"cwd": str(workspace), "tool_input": {"file_path": "binary.py"}}), enabled=True)
+    assert res_bin.returncode == 0 and res_bin.stdout.strip() == ""
+
+    # 3. Oversized file (> 512 KiB) -> skipped cleanly, exit 0
+    (workspace / "huge.py").write_text("# " + ("x" * (600 * 1024)) + "\nimport hashlib\nhashlib.md5(b'x')\n", encoding="utf-8")
+    res_huge = _run_hook("claude", json.dumps({"cwd": str(workspace), "tool_input": {"file_path": "huge.py"}}), enabled=True)
+    assert res_huge.returncode == 0 and res_huge.stdout.strip() == ""
+
+    # 4. Path escaping cwd (../outside/secret.py and symlink outside cwd) -> never scanned, exit 0
+    outside_secret = outside / "secret.py"
+    outside_secret.write_text("import hashlib\nh = hashlib.md5(b'secret').hexdigest()\n", encoding="utf-8")
+    for escape_path in ("../outside/secret.py", str(outside_secret)):
+        res_esc = _run_hook("claude", json.dumps({"cwd": str(workspace), "tool_input": {"file_path": escape_path}}), enabled=True)
+        assert res_esc.returncode == 0 and res_esc.stdout.strip() == ""
+
+    escape_link = workspace / "link_out.py"
+    try:
+        escape_link.symlink_to(outside_secret)
+    except OSError:
+        pass
+    else:
+        res_link = _run_hook("claude", json.dumps({"cwd": str(workspace), "tool_input": {"file_path": "link_out.py"}}), enabled=True)
+        assert res_link.returncode == 0 and res_link.stdout.strip() == ""
+
+    # 5. Hostile / malformed byte payloads: invalid UTF-8, null bytes, newlines, ultra-long paths, huge stdin, bad JSON shapes
+    fuzz_payloads: list[bytes] = [
+        b"\xff\xfe\x80\x81not-utf8",
+        b'{"cwd": "' + str(workspace).encode("utf-8") + b'", "tool_input": {"file_path": "weak\x00.py"}}',
+        json.dumps({"cwd": str(workspace), "tool_input": {"file_path": "odd\nname\r\n.py"}}).encode("utf-8"),
+        json.dumps({"cwd": str(workspace), "tool_input": {"file_path": "a/" * 2500 + "weak.py"}}).encode("utf-8"),
+        json.dumps({"cwd": "bad\x00cwd", "tool_input": {"file_path": weird_name}}).encode("utf-8"),
+        b"[]",
+        b"12345",
+        b"null",
+        json.dumps({"cwd": str(workspace), "tool_input": 42}).encode("utf-8"),
+        json.dumps({"cwd": str(workspace), "toolCall": {"args": ["not", "a", "dict"]}}).encode("utf-8"),
+        json.dumps({"cwd": str(workspace), "tool_input": {"file_path": str(workspace)}}).encode("utf-8"),  # directory
+        b'{"pad": "' + (b"X" * (2 * 1024 * 1024 + 64)) + b'"}',  # > 2 MiB stdin cap
+    ]
+    for agent in AGENTS:
+        for raw_payload in fuzz_payloads:
+            res = _run_hook_bytes(agent, raw_payload, enabled=True)
+            assert res.returncode == 0, f"Hook crashed for agent={agent} on payload={raw_payload[:80]!r}: stderr={res.stderr!r}"
+            if agent == "antigravity":
+                assert json.loads(res.stdout.decode("utf-8")) == {}
+            else:
+                assert res.stdout.strip() == b""
+
+
+def test_package_pyproject_wheel_scope_and_no_secrets() -> None:
+    """Confirm CLI and MCP pyproject.toml only package their own module and contain no .env or key fixtures."""
+    import tomllib
+
+    packages_root = PLUGINS_ROOT.parent
+    for pkg_dir, mod_name in (("cli", "quantumpatch_cli"), ("mcp", "quantumpatch_mcp"), ("engine", "quantumpatch_engine")):
+        root = packages_root / pkg_dir
+        cfg = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        includes = cfg.get("tool", {}).get("setuptools", {}).get("packages", {}).get("find", {}).get("include", [])
+        assert includes == [f"{mod_name}*"], f"{pkg_dir}/pyproject.toml unexpected package include: {includes}"
+        # Confirm no .env files or fixtures/keys exist inside the package source tree
+        src_tree = root / mod_name
+        bad_files = [
+            p.relative_to(root).as_posix()
+            for p in src_tree.rglob("*")
+            if p.is_file() and (p.name == ".env" or p.name.startswith(".env.") or "fixtures/keys" in p.as_posix())
+        ]
+        assert bad_files == [], f"Unexpected sensitive/fixture files in {src_tree}: {bad_files}"
