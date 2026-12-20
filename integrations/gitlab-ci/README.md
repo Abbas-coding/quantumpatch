@@ -44,6 +44,7 @@ quantumpatch_pqc_scan:
 | `QP_PATH` | `.` | Workspace path to scan |
 | `QP_DIFF` | *(empty)* | Optional git diff ref (e.g. `origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME...HEAD`) |
 | `QP_CONFIG` | *(empty)* | Optional path to `quantumpatch.yaml` (auto-discovered at repo root when omitted) |
+| `QP_POLICY_FROM_BASE` | `true` | On merge requests, read `quantumpatch.yaml` (`gates`, `suppressions`, `tier2`) from `origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` instead of the MR head |
 | `QP_PROFILE` | *(empty)* | Compliance profile override: `NIST_PQC`, `CNSA_2_0`, or `EU_PQC` |
 | `QP_SHELF_LIFE` | *(empty)* | Data shelf-life override in years (`1`–`50`) |
 | `QP_MIN_SCORE` | *(empty)* | Minimum readiness score (`0`–`100`) required to pass |
@@ -51,6 +52,7 @@ quantumpatch_pqc_scan:
 | `QP_FAIL_ON_SEVERITY` | *(empty)* | Fail if any active finding is at or above `critical`, `high`, `medium`, or `low` |
 | `QP_FAIL_ON_WAVE` | *(empty)* | Fail if any active finding is in migration wave `<= N` (`1`, `2`, or `3`) |
 | `QP_INCLUDE_NOISE` | `false` | Set `"true"` to include `likely_noise` findings (hidden by default) |
+| `QP_MAX_SARIF_RESULTS` | `5000` | Maximum SARIF results per run (`0` = unlimited) |
 | `QP_SARIF_FILE` | `quantumpatch-results.sarif` | Output SARIF 2.1.0 path |
 | `QP_CBOM_FILE` | `quantumpatch-cbom.json` | Output CycloneDX 1.6 CBOM path |
 | `QP_METRICS_FILE` | `quantumpatch-metrics.json` | Output JSON metrics and gate summary path |
@@ -58,3 +60,9 @@ quantumpatch_pqc_scan:
 ## Policy as code (`quantumpatch.yaml`)
 
 Place a `quantumpatch.yaml` at the root of your repository (generate one with `quantumpatch init`) to configure compliance profiles, per-path shelf life, blocked algorithms, and time-boxed suppressions. Leave `QP_PROFILE` / `QP_SHELF_LIFE` empty so the values from `quantumpatch.yaml` apply automatically.
+
+## Security model
+
+- On merge requests (`$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` set), `QP_POLICY_FROM_BASE: "true"` loads `quantumpatch.yaml` from the target branch (not the MR head) and logs a warning whenever the MR modifies the policy file, preventing an MR from weakening `gates`, adding `suppressions`, or enabling `tier2` automatic fixes for itself.
+- All variables are quoted, `--` separates CLI flags from `$QP_PATH`, and `QP_DIFF` values starting with `-` are rejected.
+- SARIF output is capped at `QP_MAX_SARIF_RESULTS` (`5000` by default) with a truncation note in `run.properties`.

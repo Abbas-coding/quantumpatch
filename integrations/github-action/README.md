@@ -80,6 +80,7 @@ Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.y
 | `path` | `.` | Workspace path to scan |
 | `diff` | `""` | Optional git diff ref for incremental PR scanning (e.g. `origin/main...HEAD`; requires `fetch-depth: 0`) |
 | `config` | `""` | Optional path to `quantumpatch.yaml` policy config (auto-discovered at repo root when omitted) |
+| `policy-from-base` | `"true"` | On `pull_request` events, read `quantumpatch.yaml` (`gates`, `suppressions`, `tier2`) from the base branch instead of the PR head (`"true"` / `"false"`) |
 | `compliance-profile` | `""` | Optional compliance profile override (`NIST_PQC`, `CNSA_2_0`, or `EU_PQC`; defaults to `quantumpatch.yaml` or `NIST_PQC`) |
 | `shelf-life` | `""` | Optional data shelf-life years override (`1`–`50`; defaults to `quantumpatch.yaml` or `10`) |
 | `min-readiness-score` | `""` | Minimum readiness score required to pass gate (`0`–`100`) |
@@ -87,10 +88,11 @@ Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.y
 | `fail-on-severity` | `""` | Fail gate if any active finding is at or above `critical`, `high`, `medium`, or `low` |
 | `fail-on-wave` | `""` | Fail gate if any active finding is in migration wave `<= N` (`"1"`, `"2"`, or `"3"`) |
 | `include-noise` | `"false"` | Include `likely_noise` findings that are hidden by default (`"true"` / `"false"`) |
+| `max-sarif-results` | `"5000"` | Maximum SARIF results per run (`0` disables truncation; default `5000` stays within GitHub Code Scanning's limit) |
 | `sarif-file` | `quantumpatch-results.sarif` | Output SARIF 2.1.0 path |
 | `cbom-file` | `quantumpatch-cbom.json` | Output CycloneDX 1.6 CBOM path |
-| `upload-sarif` | `"true"` | Upload SARIF 2.1.0 to GitHub Code Scanning (`"true"` / `"false"`) |
-| `comment-pr` | `"true"` | Post or update the sticky PR readiness summary comment on `pull_request` events (`"true"` / `"false"`) |
+| `upload-sarif` | `"true"` | Upload SARIF 2.1.0 to GitHub Code Scanning (`"true"` / `"false"`; skipped gracefully on fork PRs) |
+| `comment-pr` | `"true"` | Post or update the sticky PR readiness summary comment on `pull_request` events (`"true"` / `"false"`; degrades gracefully on read-only fork tokens) |
 | `python-version` | `"3.13"` | Python version passed to `actions/setup-python` |
 
 ## Outputs
@@ -102,6 +104,7 @@ Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.y
 | `tier1-count` | Number of active Tier-1 (auto-fixable) findings |
 | `tier2-count` | Number of active Tier-2 (asymmetric review) findings |
 | `noise-hidden-count` | Number of `likely_noise` findings hidden from results |
+| `policy-file-changed` | Whether the PR modified `quantumpatch.yaml` / policy config (`"true"` / `"false"`) |
 | `sarif-file` | Path to generated SARIF 2.1.0 file |
 | `cbom-file` | Path to generated CycloneDX 1.6 CBOM file |
 | `gate-passed` | Whether all configured policy gates passed (`"true"` / `"false"`) |
@@ -109,8 +112,20 @@ Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.y
 ## Required permissions
 
 - `contents: read` — checkout repository files and git history.
-- `security-events: write` — upload SARIF results when `upload-sarif: "true"`.
-- `pull-requests: write` — create/update the sticky PR comment when `comment-pr: "true"`.
+- `security-events: write` — upload SARIF results when `upload-sarif: "true"` (not available on fork PRs; skipped automatically).
+- `pull-requests: write` — create/update the sticky PR comment when `comment-pr: "true"` (not available on fork PRs; skipped gracefully with a notice).
+
+## Security model
+
+The Action treats pull-request contents and fork contributions as **untrusted**:
+
+- **What the Action trusts:** workflow inputs defined on the base branch, SHA-pinned third-party actions, and the base branch's `quantumpatch.yaml` (`origin/${{ github.base_ref }}`).
+- **What the Action does NOT trust:** files added or modified by a PR — including edits to `quantumpatch.yaml` / `.quantumpatch.yaml`.
+  - With `policy-from-base: "true"` (default on `pull_request`), the policy file is loaded from `origin/${{ github.base_ref }}` (or clean empty defaults if absent on base), so a PR cannot weaken `gates`, add `suppressions`, or enable `tier2` automatic fixes for itself.
+  - Any PR that touches the policy file triggers a `::warning::` annotation, sets `policy-file-changed: "true"`, and adds a review banner to the sticky PR summary.
+- **No shell injection or flag injection:** all inputs are passed via `env:` and double-quoted, `--` separates options from the scan path, and `diff` refs starting with `-` are rejected.
+- **Fork PRs & `pull_request_target`:** always trigger this Action on `pull_request` (never `pull_request_target` with a checkout of the PR head, which would expose write tokens/secrets to untrusted PR code). On fork PRs, SARIF upload and PR commenting degrade gracefully with a notice while the policy gate still fails the check if violated.
+- **Bounded outputs:** sticky PR comments truncate above 25 rows / 60,000 chars (safely below GitHub's 65,536-char limit) and sanitize untrusted filenames in Markdown tables; SARIF caps at `5000` results per run by default (`max-sarif-results`) with a truncation note in `run.properties`.
 
 ## Planned `v1` Marketplace release layout (not published yet)
 
