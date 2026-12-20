@@ -31,6 +31,13 @@ All non-2xx responses ALWAYS return:
 | `GET /api/scans/{id}/report` *(stretch)* | `200` | Executive PQC + Mosca HNDL report (`?format=json` or `?format=markdown` download) |
 | `GET /api/scans/compare?a={id1}&b={id2}` *(stretch)* | `200` | Side-by-side scan comparison (scores, finding deltas, FP %, cost, latency) |
 | `POST /api/scans/{id}/ask` *(stretch)* | `200` | Scan-grounded AI PQC Q&A (`{ question }` → `{ answer, citations, cost_usd }`) |
+| `GET /api/llm/presets` | `200` | OpenAI-compatible provider presets (`{ id, label, base_url }[]`) |
+| `GET /api/orgs/current/llm` | `200` | AI providers (keys masked: `has_key`, `key_last4`), the AI in use now (`in_use`: source `org` / `platform` / `none`, model, reason), monthly budget and spend, server capabilities (`can_store_keys`, `platform_key_available`, `private_urls_allowed`) |
+| `POST /api/orgs/current/llm/providers` | `201` | Add the `primary` or `fallback` provider (`{ role, preset, label, base_url, api_key, fast_model, strong_model, *_cost_per_1m }`); `llm:manage` (owner, admin). `400 LLM_URL_NOT_ALLOWED`, `409 PROVIDER_EXISTS`, `503 MASTER_KEY_MISSING` |
+| `PATCH /api/orgs/current/llm/providers/{id}` | `200` | Change settings; `api_key` omitted keeps the key, `""` removes it |
+| `DELETE /api/orgs/current/llm/providers/{id}` | `200` | Remove a provider (the fallback before the primary) |
+| `POST /api/orgs/current/llm/providers/{id}/test` | `200` | One-word request to the fast and strong models → `{ ok, message }` (the key is never echoed) |
+| `PUT /api/orgs/current/llm/budget` | `200` | Monthly AI cap (`{ monthly_budget_usd }`, 0 = no cap on the org's own key); `org:manage` (owner) |
 
 ---
 

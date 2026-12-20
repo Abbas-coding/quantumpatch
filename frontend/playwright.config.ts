@@ -63,6 +63,8 @@ export default defineConfig({
         QP_PUBLIC_URL: BASE_URL,
         QP_COOKIE_SECURE: "false",
         QP_SIGNUP_MODE: "invite_only",
+        // Test-only master key for stored AI provider keys (32 bytes, base64)
+        QP_MASTER_KEY: "ZTJlLW9ubHktbWFzdGVyLWtleS0wMTIzNDU2Nzg5YWI=",
         // Offline: deterministic scans with no LLM calls
         LLM_API_KEYS: " ",
         LLM_API_KEY: " ",

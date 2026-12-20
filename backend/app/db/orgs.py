@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
-
-from app.db._util import _load, new_id, now_iso
+from app.db._util import new_id, now_iso
 from app.db.session import _get_sessionmaker
 from app.models import (
     Organization,
-    ScanRow,
 )
 
 DEFAULT_ORG_ID = "org_default"
@@ -129,17 +125,7 @@ async def update_org_billing(
 
 
 async def get_org_monthly_spend_usd(org_id: str) -> float:
-    month_prefix = datetime.now(timezone.utc).strftime("%Y-%m")
-    _, maker = _get_sessionmaker()
-    async with maker() as session:
-        res = await session.execute(
-            select(ScanRow.metrics_json).where(
-                (ScanRow.org_id == org_id) | (ScanRow.org_id.is_(None) if org_id == DEFAULT_ORG_ID else False),
-                ScanRow.created_at.startswith(month_prefix),
-            )
-        )
-        total = 0.0
-        for (raw_metrics,) in res.all():
-            m = _load(raw_metrics, {})
-            total += float(m.get("total_cost_usd") or 0.0)
-        return round(total, 6)
+    """This calendar month's AI spend (the llm_usage ledger: scans, fixes, questions, refinements)."""
+    from app.db.llm import month_llm_spend
+
+    return await month_llm_spend(org_id)

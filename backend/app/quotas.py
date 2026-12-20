@@ -10,7 +10,6 @@ from app.db import (
     count_org_repositories,
     ensure_default_org,
     get_org,
-    get_org_monthly_spend_usd,
     list_repositories,
 )
 
@@ -118,19 +117,3 @@ async def check_repo_quota(org_id: str, is_private: bool = False, full_name: str
                 "code": "QUOTA_EXCEEDED",
             },
         )
-
-
-async def check_llm_budget(org_id: str) -> float:
-    """Return remaining monthly LLM budget USD or raise 429 if exhausted."""
-    org, limits = await _resolve_org_and_limits(org_id)
-    budget = float(org.get("monthly_llm_budget_usd") or limits["monthly_llm_budget_usd"])
-    spent = await get_org_monthly_spend_usd(org_id)
-    if budget > 0 and spent >= budget:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "detail": f"Monthly AI budget (${budget:.2f}) exhausted (spent ${spent:.2f}).",
-                "code": "LLM_BUDGET_EXCEEDED",
-            },
-        )
-    return max(0.0, round(budget - spent, 4))

@@ -10,10 +10,36 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from quantumpatch_engine import ALGOS
+from quantumpatch_engine.cbom import generate_cbom
+from quantumpatch_engine.llm import ANALYST_SYSTEM_PROMPT, CostTelemetry, LLMRouter
+from quantumpatch_engine.scanner import clone_repo, scan_repo, validate_github_repo_url
+from quantumpatch_engine.schemas import (
+    Finding,
+    FixTier,
+    ScanStatus,
+    Severity,
+    TraceEventType,
+)
+from quantumpatch_engine.scoring import (
+    compute_readiness_score,
+    compute_scan_metrics,
+    rescore_findings,
+)
+from quantumpatch_engine.tools import (
+    ANALYST_TOOL_SCHEMAS,
+    build_unified_diff,
+    dispatch_tool,
+    read_file_lines,
+    read_manifest,
+    safe_resolve_path,
+    wrap_untrusted,
+)
 
 from app.db import (
     apply_suppressions_to_findings,
@@ -25,21 +51,7 @@ from app.db import (
 )
 from app.graphs.state import CandidateFinding, ScanGraphState
 from app.graphs.triage import ai_triage_limit, carry_over, plan_triage
-from quantumpatch_engine.cbom import generate_cbom
-from quantumpatch_engine.llm import ANALYST_SYSTEM_PROMPT, CostTelemetry, LLMRouter
-from quantumpatch_engine import ALGOS
-from quantumpatch_engine.scanner import clone_repo, scan_repo, validate_github_repo_url
-from quantumpatch_engine.schemas import Finding, FixTier, ScanStatus, Severity, TraceEventType
-from quantumpatch_engine.scoring import compute_readiness_score, compute_scan_metrics, rescore_findings
-from quantumpatch_engine.tools import (
-    ANALYST_TOOL_SCHEMAS,
-    build_unified_diff,
-    dispatch_tool,
-    read_file_lines,
-    read_manifest,
-    safe_resolve_path,
-    wrap_untrusted,
-)
+from app.llm_access import llm_for_scan
 
 
 def _content_to_text(content: Any) -> str:
@@ -350,6 +362,7 @@ async def _investigate_single_candidate(
     telemetry: CostTelemetry,
     semaphore: asyncio.Semaphore,
     use_ai: bool = True,
+    budget_ok: Callable[[], bool] | None = None,
 ) -> Finding:
     """Investigate one scanner candidate using LLM tool calls under Semaphore(4)."""
     async with semaphore:
@@ -367,7 +380,8 @@ async def _investigate_single_candidate(
         )
 
         # Always pull immediate local context first so even heuristic mode has evidence
-        if not router.is_configured or not use_ai:
+        # Over the AI limit, or this month's AI budget ran out mid-scan: local heuristic.
+        if not router.is_configured or not use_ai or (budget_ok is not None and not budget_ok()):
             ctx_preview = read_file_lines(repo_local_path, file_path, max(1, line_start - 10), line_start + 15)
             await emit_event(
                 scan_id=scan_id,
@@ -676,10 +690,11 @@ async def analyst_node(state: ScanGraphState) -> ScanGraphState:
     data_shelf_life_years = int(state.get("data_shelf_life_years", 10))
 
     await update_scan(scan_id, status=ScanStatus.ANALYZING)
-    router = LLMRouter()
+    access = await llm_for_scan(scan_id)
+    router = access.router
     telemetry = CostTelemetry()
 
-    mode_desc = f"{router.config.fast_model}" if router.is_configured else "local evidence heuristic (no LLM_API_KEY)"
+    mode_desc = access.model_label
     plan = plan_triage(candidates, ai_triage_limit() if router.is_configured else 0)
     investigate = plan.ai + plan.heuristic
     await emit_event(
@@ -721,10 +736,16 @@ async def analyst_node(state: ScanGraphState) -> ScanGraphState:
             telemetry=telemetry,
             semaphore=sem,
             use_ai=i < len(plan.ai),  # over the AI limit: local heuristic
+            budget_ok=lambda: access.usable(telemetry),
         )
         for i, c in enumerate(investigate)
     ]
     verdicts: list[Finding] = await asyncio.gather(*tasks) if tasks else []
+    await access.record(telemetry, "triage", scan_id)
+    if access.is_configured and access.over_budget():
+        await emit_event(scan_id=scan_id, event_type=TraceEventType.STAGE, stage="analyst",
+                         message=f"This month's AI budget (${access.budget_usd:.2f}) ran out during this scan: the "
+                                 "remaining code patterns were judged by local heuristics.")
     findings = list(noise_findings)
     for c, verdict in zip(investigate, verdicts, strict=True):
         findings.append(verdict)

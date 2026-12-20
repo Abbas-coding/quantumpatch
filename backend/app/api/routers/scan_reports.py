@@ -8,13 +8,14 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from quantumpatch_engine.cbom import generate_cbom
-from quantumpatch_engine.llm import CostTelemetry, LLMRouter
+from quantumpatch_engine.llm import CostTelemetry
 from quantumpatch_engine.report import build_executive_report
 from quantumpatch_engine.scanner import audit_repo_dependencies
 
 from app import db
 from app.api.deps import get_scan_or_404
 from app.auth import AuthContext, require_permission
+from app.llm_access import llm_for_org
 from app.rate_limit import limit_requests
 from app.schemas import CBOMResponse, CIConfigResponse
 
@@ -95,10 +96,11 @@ async def ask_scan_assistant(
         f"Dependency summary: {dep_audit['summary']}"
     )
 
-    router = LLMRouter()
+    access = await llm_for_org(ctx.org_id)
+    router = access.router
     telemetry = CostTelemetry()
     answer = ""
-    if router.is_configured:
+    if access.is_configured:
         try:
             resp = await router.fast(temperature=0.1).ainvoke(
                 [
@@ -109,6 +111,7 @@ async def ask_scan_assistant(
                 ]
             )
             telemetry.record_response(resp, tier="fast", router=router, label=f"ask:{scan_id}")
+            await access.record(telemetry, "ask", scan_id)
             raw = resp.content
             answer = raw if isinstance(raw, str) else str(raw)
         except Exception:

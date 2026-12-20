@@ -7,9 +7,10 @@
 | repos:manage     |   x   |   x   |           |        |  onboard/remove repositories
 | tls:manage       |   x   |   x   |           |        |  add/remove monitored TLS endpoints
 | api_keys:manage  |   x   |   x   |           |        |
+| llm:manage       |   x   |   x   |           |        |  AI providers and their keys (BYOK)
 | members:manage   |   x   |   x   |           |        |  invite, change roles, remove members
 | orgs:create      |   x   |   x   |           |        |
-| org:manage       |   x   |       |           |        |  plan and organization settings
+| org:manage       |   x   |       |           |        |  plan, AI budget and organization settings
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ ROLES = ("owner", "admin", "developer", "viewer")
 
 _VIEWER = {"org:read"}
 _DEVELOPER = _VIEWER | {"scans:run"}
-_ADMIN = _DEVELOPER | {"repos:manage", "tls:manage", "api_keys:manage", "members:manage", "orgs:create"}
+_ADMIN = _DEVELOPER | {"repos:manage", "tls:manage", "api_keys:manage", "llm:manage", "members:manage",
+                      "orgs:create"}
 _OWNER = _ADMIN | {"org:manage"}
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
