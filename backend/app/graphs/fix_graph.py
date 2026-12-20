@@ -14,26 +14,48 @@ Guardrails:
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import re
-from typing import Any
+from collections.abc import Callable
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
-
-from app.db import emit_event, get_scan, save_findings, update_scan
-from app.graphs.scan_graph import _content_to_text, _deterministic_preview_patch, _extract_json_object
-from app.graphs.state import FixGraphState
 from quantumpatch_engine.cbom import generate_cbom
 from quantumpatch_engine.codemod import codemod_fix
-from quantumpatch_engine.llm import CostTelemetry, LLMRouter, REFINE_SYSTEM_PROMPT, REMEDIATOR_SYSTEM_PROMPT
-from quantumpatch_engine.schemas import Finding, FixTier, ScanStatus, TraceEventType, VerificationResult
-from quantumpatch_engine.scoring import compute_readiness_score, is_finding_verified_fixed
-from quantumpatch_engine.tools import build_unified_diff, safe_resolve_path, wrap_untrusted
-from quantumpatch_engine.scanner import scan_text
+from quantumpatch_engine.llm import (
+    REFINE_SYSTEM_PROMPT,
+    REMEDIATOR_SYSTEM_PROMPT,
+    CostTelemetry,
+    LLMRouter,
+)
 from quantumpatch_engine.sandbox import run_sandbox
-from quantumpatch_engine.verifier import git_head_text as _git_head_text, verify_file
+from quantumpatch_engine.scanner import scan_text
+from quantumpatch_engine.schemas import (
+    Finding,
+    FixTier,
+    ScanStatus,
+    TraceEventType,
+    VerificationResult,
+)
+from quantumpatch_engine.scoring import (
+    compute_readiness_score,
+    is_finding_verified_fixed,
+)
+from quantumpatch_engine.tools import (
+    build_unified_diff,
+    safe_resolve_path,
+    wrap_untrusted,
+)
+from quantumpatch_engine.verifier import git_head_text as _git_head_text
+from quantumpatch_engine.verifier import verify_file
+
+from app.db import emit_event, get_scan, save_findings, update_scan
+from app.graphs.scan_graph import (
+    _content_to_text,
+    _deterministic_preview_patch,
+    _extract_json_object,
+)
+from app.graphs.state import FixGraphState
+from app.llm_access import llm_for_scan
 
 
 def _head_content(repo_local_path: str, file_path: str, fallback_content: str) -> str:
@@ -54,10 +76,11 @@ async def _generate_remediated_content(
     previous_errors: list[str],
     router: LLMRouter,
     telemetry: CostTelemetry,
+    budget_ok: Callable[[], bool] | None = None,
 ) -> str:
     """Use LLM_STRONG_MODEL (with windowed patching for >120 line files). Returns the content
     unchanged when no LLM is configured or the model gives no usable patch."""
-    if not router.is_configured:
+    if not router.is_configured or (budget_ok is not None and not budget_ok()):
         return original_content
 
     error_block = ""
@@ -172,8 +195,10 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
     retry_errors = dict(state.get("retry_errors", {}))
     original_files = dict(state.get("original_files", {}))
     findings = [Finding(**f) for f in state.get("findings", [])]
-    router = LLMRouter()
+    access = await llm_for_scan(scan_id)
+    router = access.router
     telemetry = CostTelemetry()
+    no_ai_hint = "" if access.is_configured else f". No AI patch: {access.reason}; fix it by hand"
 
     await update_scan(scan_id, status=ScanStatus.FIXING)
     attempt_num = retry_count + 1
@@ -258,11 +283,12 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                             previous_errors=prev_errs,
                             router=router,
                             telemetry=telemetry,
+                            budget_ok=lambda: access.usable(telemetry),
                         )
                         method = f"AI patch ({router.config.strong_model})"
                     if new_content == base_content and retry_count == 0:
                         reason = codemod.reason if codemod is not None else "no patch"
-                        reason += "" if router.is_configured else ". Set an LLM key for an AI patch, or fix it by hand"
+                        reason += no_ai_hint
                         await emit_event(
                             scan_id=scan_id,
                             event_type=TraceEventType.FIX_STATUS,
@@ -293,7 +319,8 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                     # Tier 2c without an LLM: nothing to draft. Record why it isn't fixed (the migration plan
                     # is on the finding itself).
                     reason = (f"Tier-2c: existing data depends on {f.algorithm} here ({f.data_impact_reason}); "
-                              "migrate with the plan instead of swapping. Set an LLM key for a draft migration diff")
+                              "migrate with the plan instead of swapping" + (
+                                  "" if access.is_configured else f". No AI draft: {access.reason}"))
                     await emit_event(
                         scan_id=scan_id,
                         event_type=TraceEventType.FIX_STATUS,
@@ -311,6 +338,7 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                         previous_errors=prev_errs,
                         router=router,
                         telemetry=telemetry,
+                        budget_ok=lambda: access.usable(telemetry),
                     )
                     diff_text = (
                         build_unified_diff(f.file_path, original_files[file_path], new_content)
@@ -328,6 +356,7 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
         return results
 
     grouped_results = await asyncio.gather(*(_process_file_group(fp, grp) for fp, grp in by_file.items()))
+    await access.record(telemetry, "fix", scan_id)
     by_id: dict[str, Finding] = {f.id: f for f in passthrough}
     for grp in grouped_results:
         for f in grp:
@@ -681,10 +710,11 @@ async def refine_finding_patch(
         raise FileNotFoundError(f"File not found in repo: {finding.file_path}")
     orig_content = target_path.read_text(encoding="utf-8", errors="replace")
 
-    router = LLMRouter()
+    access = await llm_for_scan(finding.scan_id)
+    router = access.router
     telemetry = CostTelemetry()
-    if not router.is_configured:
-        raise RuntimeError("LLM_API_KEY is not configured for interactive patch refinement.")
+    if not access.is_configured:
+        raise RuntimeError(f"No AI available for refinement: {access.reason}.")
 
     prompt = (
         f"Finding: {finding.algorithm} in {finding.file_path}:{finding.line_start}-{finding.line_end}\n"
@@ -698,6 +728,7 @@ async def refine_finding_patch(
         [SystemMessage(content=REFINE_SYSTEM_PROMPT), HumanMessage(content=prompt)]
     )
     telemetry.record_response(resp, tier="strong", router=router, label=f"refine:{finding.id}")
+    await access.record(telemetry, "refine", finding.scan_id)
     parsed = _extract_json_object(_content_to_text(resp.content))
     if not parsed or not isinstance(parsed.get("updated_file_content"), str):
         raise RuntimeError("LLM did not return a valid refined file payload.")

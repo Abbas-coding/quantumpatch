@@ -15,10 +15,11 @@ Run a deterministic, read-only PQC audit using the bundled `quantumpatch` MCP se
 2. **Audit manifests and lockfiles**:
    - Call `audit_crypto_dependencies(workspace_path=<repo_root>)`.
 3. **Structure output for terminal review**:
-   - Top summary: readiness score, compliance profile, policy gate result, files scanned, confirmed Tier-1 vs Tier-2 counts, suppressed count.
+   - Top summary: readiness score, compliance profile, policy gate result, files scanned, confirmed Tier-1, Tier-2, and Tier-2c (`tier2c_count`) counts, suppressed count.
    - Compact table per wave:
-     - **Wave 1 (`TIER_1_AUTO`)**: safe drop-in classical upgrades (MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).
-     - **Wave 2 (`TIER_2_REVIEW`)**: quantum-vulnerable asymmetric crypto (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`) with Harvest-Now-Decrypt-Later risk.
+     - **Wave 1 (`TIER_1_AUTO`)**: safe drop-in classical upgrades (`data_impact` is `none`/empty: MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).
+     - **Wave 2 — Tier 2c (`data_impact: stored | external`)**: findings where a drop-in swap would break stored data (e.g. MD5 password hashes) or external wire formats; include `data_impact_reason` and `data_impact_plan`.
+     - **Wave 2 — Asymmetric (`TIER_2_REVIEW`)**: quantum-vulnerable asymmetric crypto (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`) with Harvest-Now-Decrypt-Later risk.
      - **Wave 3**: cryptographic dependency upgrades and cross-service protocol/certificate changes.
    - Suggest next step: `pqc-fix` for verified Tier-1 patches and Tier-2 plans, `cbom` for CycloneDX 1.6 export, or `probe_tls_endpoint` for live domains.
 

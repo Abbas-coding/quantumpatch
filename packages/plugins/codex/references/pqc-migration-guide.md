@@ -2,13 +2,18 @@
 
 Shared cryptographic guidance for QuantumPatch agent plugins (Claude Code, Codex, Antigravity).
 
-## Migration Waves
+## Migration Waves & Tiers
 
 | Wave | Fix Tier | Scope | Examples | Policy |
 |---|---|---|---|---|
-| **Wave 1** | `TIER_1_AUTO` | Safe drop-in classical upgrades | MD5 -> SHA-256, SHA-1 -> SHA-256, DES/3DES/RC4 -> AES-256-GCM, AES-ECB -> AES-256-GCM, weak PRNG -> CSPRNG, TLS <= 1.2 -> TLS 1.3 | Auto-fixable once verified (`syntax_ok` + `rescan_clean`) |
-| **Wave 2** | `TIER_2_REVIEW` | Quantum-vulnerable asymmetric crypto (Harvest-Now-Decrypt-Later risk) | RSA, ECDH, ECDSA, DH, DSA, Ed25519, JWT `RS256`/`ES256` | **Never auto-applied.** Requires architectural review, hybrid rollout, and human approval |
+| **Wave 1** | `TIER_1_AUTO` | Safe drop-in classical upgrades (`data_impact: none`) | MD5 -> SHA-256 (non-stored), SHA-1 -> SHA-256, DES/3DES/RC4 -> AES-256-GCM, AES-ECB -> AES-256-GCM, weak PRNG -> CSPRNG, TLS <= 1.2 -> TLS 1.3 | Auto-fixable once verified (`syntax_ok` + `rescan_clean` + optional Docker sandbox) |
+| **Wave 2 (Tier 2c)** | `TIER_2_REVIEW` (`data_impact: stored \| external`) | Swaps that would break stored data or external protocols | MD5/SHA-1 password hashes in a DB, stored encrypted columns, Content-MD5 / ETag wire formats | **Never auto-applied.** Explain `data_impact_reason`, present `migration_plan` (dual-verify / rehash-on-login), and do **not** retry as a drop-in swap |
+| **Wave 2 (Asymmetric)** | `TIER_2_REVIEW` | Quantum-vulnerable asymmetric crypto (Harvest-Now-Decrypt-Later risk) | RSA, ECDH, ECDSA, DH, DSA, Ed25519, JWT `RS256`/`ES256` | **Never auto-applied.** Requires architectural review, hybrid rollout, and human approval |
 | **Wave 3** | Dependencies & boundaries | Cryptographic libraries, certificates, external peers | OpenSSL / cryptography / BouncyCastle / Go crypto upgrades, cross-service TLS & PKI | Plan & staged rollout |
+
+## Sandbox Verification
+
+When Docker is available (`docker_available()` is true), pass `sandbox=true` to `suggest_and_verify_fix` (or `--sandbox` to `quantumpatch fix`) to build, typecheck, and test the patched repository inside a **network-less Docker container**. Any fix that introduces a regression is automatically reverted.
 
 ## NIST Post-Quantum Targets
 
@@ -26,6 +31,6 @@ Shared cryptographic guidance for QuantumPatch agent plugins (Claude Code, Codex
 ## Non-Negotiable Guardrails
 
 1. **Never weaken cryptography** just to make a check or test pass.
-2. **Never auto-apply Tier-2 asymmetric migrations.** When uncertain whether a change is a safe drop-in replacement, classify it as Tier-2 (review required).
-3. **Verify every Tier-1 patch** via `suggest_and_verify_fix` (`syntax_ok` and `rescan_clean`) before applying, and run existing project tests when available.
+2. **Never auto-apply Tier-2 or Tier-2c (`data_impact: stored | external`) migrations.** When a fix is declined for Tier 2c, present `migration_plan` instead of retrying.
+3. **Verify every Tier-1 patch** via `suggest_and_verify_fix` (`syntax_ok` and `rescan_clean`) before applying, and run sandbox verification (`sandbox=true` / `--sandbox`) when Docker is available.
 4. **Never fabricate CycloneDX CBOM fields** or leak secrets, credentials, or private keys in reports.

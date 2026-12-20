@@ -72,6 +72,15 @@ def check_security_config() -> None:
     """Fail fast at startup on unsafe configuration, and warn about risky settings."""
     secret_key()  # raises if missing outside dev mode
     signup_mode()  # raises on a typo rather than silently picking a mode
+    from app.security import secretbox
+
+    try:
+        current, _ = secretbox.master_keys()  # raises on a malformed key rather than failing at first use
+    except secretbox.SecretBoxError as exc:
+        raise SecurityConfigError(str(exc)) from exc
+    if current is None:
+        logger.warning("QP_MASTER_KEY is not set: organizations can't store their own AI provider keys "
+                       "(generate one with: openssl rand -base64 32).")
     if is_dev_mode():
         logger.warning(
             "QP_DEV_MODE is enabled: unauthenticated requests act as an ADMIN. "

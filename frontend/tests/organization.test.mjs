@@ -25,7 +25,7 @@ test("organization settings are separate from personal settings and require memb
   }
   for (const role of ["owner", "admin"]) {
     const paths = organizationSettings(role).map((item) => item.href);
-    assert.deepEqual(paths, [members, "/settings/invites", "/settings/api-keys"]);
+    assert.deepEqual(paths, [members, "/settings/invites", "/settings/api-keys", "/settings/ai-providers"]);
     for (const path of paths) {
       assert.equal(isPersonalSettings(path), false);
       assert.equal(safeNext(path), path);

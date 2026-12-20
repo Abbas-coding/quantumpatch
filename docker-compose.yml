@@ -13,6 +13,11 @@
 #
 #   echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env
 #
+# Recommended: a master key, so organizations can store their own AI provider keys (encrypted with it).
+# Keep it out of database backups; losing it means re-entering those keys.
+#
+#   echo "QP_MASTER_KEY=$(openssl rand -base64 32)" >> .env
+#
 # Optional: POSTGRES_PASSWORD in that same .env (letters and digits only, since it is placed
 # inside a URL), and backend/.env (copied from backend/.env.example) for LLM keys and GitHub.
 #
@@ -41,6 +46,9 @@ x-backend-env: &backend-env
   # The address people use (sign-in links, emails, allowed request origin). Must match Caddy's.
   QP_PUBLIC_URL: ${QP_PUBLIC_URL:-http://localhost}
   QP_SECRET_KEY: "${QP_SECRET_KEY:?Set QP_SECRET_KEY in a .env file next to docker-compose.yml (generate one with: openssl rand -hex 32)}"
+  # From the .env next to this file (this setting wins over backend/.env). Empty: AI keys can't be stored.
+  QP_MASTER_KEY: "${QP_MASTER_KEY:-}"
+  QP_MASTER_KEY_PREVIOUS: "${QP_MASTER_KEY_PREVIOUS:-}"
 
 services:
   postgres:
