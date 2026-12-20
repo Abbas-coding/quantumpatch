@@ -33,6 +33,9 @@ def _sqlite_additive_migrations(sync_conn) -> None:  # noqa: ANN001
             "data_impact": "VARCHAR(16) NOT NULL DEFAULT ''",
             "data_impact_reason": "TEXT NOT NULL DEFAULT ''",
             "data_impact_plan": "TEXT NOT NULL DEFAULT ''",
+            "tier2_class": "VARCHAR(16) NOT NULL DEFAULT ''",
+            "tier2_reason": "TEXT NOT NULL DEFAULT ''",
+            "tier2_preconditions_json": "TEXT NOT NULL DEFAULT '[]'",
         },
         "tls_probes": {
             "org_id": "TEXT",

@@ -27,7 +27,9 @@ from quantumpatch_engine.llm import (
     CostTelemetry,
     LLMRouter,
 )
+from quantumpatch_engine.policy import PolicyConfig, load_policy
 from quantumpatch_engine.sandbox import run_sandbox
+from quantumpatch_engine.tier2 import assess_tier2, hybrid_kex_fix
 from quantumpatch_engine.scanner import scan_text
 from quantumpatch_engine.schemas import (
     Finding,
@@ -199,6 +201,7 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
     router = access.router
     telemetry = CostTelemetry()
     no_ai_hint = "" if access.is_configured else f". No AI patch: {access.reason}; fix it by hand"
+    policy = await asyncio.to_thread(_repo_policy, repo_local_path)
 
     await update_scan(scan_id, status=ScanStatus.FIXING)
     attempt_num = retry_count + 1
@@ -227,6 +230,37 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
     sem = asyncio.Semaphore(3)
     file_lock = asyncio.Lock()
 
+    async def _tier2_config_fix(f: Finding, target_path, head_content: str) -> Finding | None:
+        """Tier 2a: add the hybrid post-quantum key-exchange group. Applied only when every precondition is met
+        (quantumpatch.yaml tier2.auto_pr included); otherwise kept as a review diff with what's missing."""
+        current = target_path.read_text(encoding="utf-8", errors="replace")
+        patched = hybrid_kex_fix(current, language=f.language, line_start=f.line_start, file_path=f.file_path)
+        if patched is None:
+            return None
+        a = assess_tier2(current, algorithm=f.algorithm, language=f.language, line_start=f.line_start,
+                         line_end=f.line_end, file_path=f.file_path, data_impact=f.data_impact,
+                         repo_root=repo_local_path, policy=policy)
+        diff = build_unified_diff(f.file_path, head_content, patched)
+        update = {"tier2_class": a.tier2_class, "tier2_reason": a.reason,
+                  "tier2_preconditions": [p.to_dict() for p in a.preconditions], "patch_diff": diff}
+        method = "codemod (Tier 2a): add X25519MLKEM768 ahead of the classical key-exchange groups"
+        if a.ready:
+            target_path.write_text(patched, encoding="utf-8")
+            await emit_event(scan_id=scan_id, event_type=TraceEventType.FIX_STATUS, stage="remediator",
+                             message=f"Applied Tier-2a fix to {f.file_path}:{f.line_start}: hybrid post-quantum key "
+                                     "exchange (every precondition met)",
+                             payload={"finding_id": f.id, "file_path": f.file_path, "tier2_class": "config",
+                                      "auto_applied": True, "method": method})
+            return f.model_copy(update={**update, "verification_json": {"method": method, "tier2_auto": True}})
+        missing = "; ".join(f"{p.label}: {p.unlock or p.detail}" for p in a.blockers)
+        reason = f"Tier 2a, not applied until its preconditions are met. {missing}"
+        await emit_event(scan_id=scan_id, event_type=TraceEventType.FIX_STATUS, stage="remediator",
+                         message=f"Tier-2a fix for {f.file_path}:{f.line_start} kept for review: {missing}",
+                         payload={"finding_id": f.id, "file_path": f.file_path, "tier2_class": "config",
+                                  "auto_applied": False, "blockers": [p.id for p in a.blockers]})
+        return f.model_copy(update={**update, "verification_json": {"skipped": True, "skip_reason": reason,
+                                                                     "method": "none"}})
+
     async def _process_file_group(file_path: str, group: list[Finding]) -> list[Finding]:
         results: list[Finding] = []
         async with sem:
@@ -243,6 +277,11 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                     original_files[file_path] = _head_content(repo_local_path, file_path, on_disk)
 
             for f in group:
+                if f.tier2_class == "config" and retry_count == 0:
+                    done = await _tier2_config_fix(f, target_path, original_files[file_path])
+                    if done is not None:
+                        results.append(done)
+                        continue
                 if f.fix_tier != FixTier.TIER_1_AUTO and f.patch_diff and retry_count == 0:
                     await emit_event(
                         scan_id=scan_id,
@@ -391,7 +430,7 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
 
     for f in findings:
         prior = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
-        if f.is_false_positive or f.fix_tier != FixTier.TIER_1_AUTO or prior.get("skipped"):
+        if f.is_false_positive or not _auto_applied(f) or prior.get("skipped"):
             verified_findings.append(f)
             continue
 
@@ -424,6 +463,8 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
         ver_dict = ver.model_dump()
         if prior.get("method"):
             ver_dict["method"] = prior["method"]
+        if prior.get("tier2_auto"):
+            ver_dict["tier2_auto"] = True
         if self_healed:
             ver_dict["self_healed"] = True
 
@@ -476,7 +517,7 @@ async def _sandbox_check(scan_id: str, repo_local_path: str, findings: list[Find
     verification round. A check the patch breaks (it passes on the original code) fails the findings whose
     files the errors name, or all of this round's patches when none is named; they go to the retry with the
     tool's output, then are reverted. Unavailable or inconclusive results never fail a patch."""
-    patched = [f for f in findings if f.fix_tier == FixTier.TIER_1_AUTO and not f.is_false_positive
+    patched = [f for f in findings if _auto_applied(f) and not f.is_false_positive
                and f.id not in retry_errors and isinstance(f.verification_json, dict)
                and f.verification_json.get("syntax_ok") and f.verification_json.get("rescan_clean")]
     if not patched or sandbox_mode() == "off":
@@ -514,6 +555,23 @@ async def _sandbox_check(scan_id: str, repo_local_path: str, findings: list[Find
     return out
 
 
+def _ver(f: Finding) -> dict:
+    return f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
+
+
+def _auto_applied(f: Finding) -> bool:
+    """A patch written to the workspace by the pipeline: Tier 1, or a Tier-2a fix whose preconditions are met."""
+    return f.fix_tier == FixTier.TIER_1_AUTO or bool(_ver(f).get("tier2_auto"))
+
+
+def _repo_policy(repo_local_path: str) -> PolicyConfig:
+    """The repository's quantumpatch.yaml (it decides whether Tier-2 fixes may be applied); defaults if unreadable."""
+    try:
+        return load_policy(repo_local_path)
+    except (OSError, ValueError):
+        return PolicyConfig()
+
+
 def _finding_still_present(repo_local_path: str, finding: Finding) -> bool:
     try:
         text = safe_resolve_path(repo_local_path, finding.file_path).read_text(encoding="utf-8", errors="replace")
@@ -543,12 +601,12 @@ async def rescore_node(state: FixGraphState) -> FixGraphState:
     passing_files = {
         f.file_path
         for f in findings
-        if not f.is_false_positive and f.fix_tier == FixTier.TIER_1_AUTO and f.id not in retry_errors
+        if not f.is_false_positive and _auto_applied(f) and f.id not in retry_errors
     }
     reverted_files: set[str] = set()
     final_findings: list[Finding] = []
     for f in findings:
-        if f.id in retry_errors and f.fix_tier == FixTier.TIER_1_AUTO:
+        if f.id in retry_errors and _auto_applied(f):
             if f.file_path in original_files and f.file_path not in reverted_files and f.file_path not in passing_files:
                 try:
                     target_path = safe_resolve_path(repo_local_path, f.file_path)
@@ -572,7 +630,7 @@ async def rescore_node(state: FixGraphState) -> FixGraphState:
     before_score = float(state.get("before_score", 0.0))
     after_score = compute_readiness_score(final_findings, exclude_verified_fixes=True)
     fixed_count = sum(1 for f in final_findings if not f.is_false_positive and is_finding_verified_fixed(f))
-    tier1_total = sum(1 for f in final_findings if not f.is_false_positive and f.fix_tier == FixTier.TIER_1_AUTO)
+    tier1_total = sum(1 for f in final_findings if not f.is_false_positive and _auto_applied(f))
     syntax_ok = bool(state.get("syntax_ok", True)) if tier1_total > 0 else True
     rescan_clean = bool(state.get("rescan_clean", True)) if tier1_total > 0 else True
 

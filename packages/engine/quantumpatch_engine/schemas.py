@@ -110,6 +110,10 @@ class Finding(BaseModel):
     data_impact: str = ""
     data_impact_reason: str = ""
     data_impact_plan: str = ""
+    # Tier-2 kind: "config" (2a), "in_repo" (2b), "cross_boundary" (2c) or "", why, and 2a preconditions
+    tier2_class: str = ""
+    tier2_reason: str = ""
+    tier2_preconditions: list[dict] = Field(default_factory=list)
 
 
 class ScanMetrics(BaseModel):

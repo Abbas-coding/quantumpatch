@@ -102,9 +102,12 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
 _BLOCKING_IMPACTS = {"stored", "external"}
 
 
-def _data_impact(candidate: dict) -> dict[str, str]:
-    """The engine's data-impact fields for a candidate (see quantumpatch_engine.stateful)."""
-    return {k: str(candidate.get(k) or "") for k in ("data_impact", "data_impact_reason", "data_impact_plan")}
+def _data_impact(candidate: dict) -> dict[str, object]:
+    """The engine's data-impact (stateful.py) and Tier-2 (tier2.py) fields for a candidate."""
+    out: dict = {k: str(candidate.get(k) or "") for k in ("data_impact", "data_impact_reason", "data_impact_plan",
+                                                        "tier2_class", "tier2_reason")}
+    out["tier2_preconditions"] = list(candidate.get("tier2_preconditions") or [])
+    return out
 
 
 def _guard_data_impact(candidate: dict, fix_tier: FixTier) -> FixTier:

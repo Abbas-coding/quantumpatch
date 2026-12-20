@@ -8,7 +8,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-_JSON_COLUMNS = {"metrics_json", "cbom_json", "payload_json", "verification_json", "raw_json"}
+_JSON_COLUMNS = {"metrics_json", "cbom_json", "payload_json", "verification_json", "raw_json",
+                 "tier2_preconditions_json"}
 
 
 def now_iso() -> str:

@@ -203,6 +203,10 @@ class FindingRow(Base):
     data_impact: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     data_impact_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     data_impact_plan: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # Engine tier2.py: "config" (2a) / "in_repo" (2b) / "cross_boundary" (2c) / "", why, and 2a preconditions
+    tier2_class: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    tier2_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    tier2_preconditions_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
 
 
 class TraceEventRow(Base):

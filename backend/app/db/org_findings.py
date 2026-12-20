@@ -18,7 +18,7 @@ from app.models import FindingRow, Repository, ScanRow
 from app.schemas import ScanStatus
 
 STATUSES = ("open", "fixed", "suppressed", "dismissed")
-TIERS = ("tier_1_auto", "tier_2_review", "tier_2c")
+TIERS = ("tier_1_auto", "tier_2a", "tier_2_review", "tier_2c")
 SEVERITIES = ("critical", "high", "medium", "low")
 SORTS = ("risk", "severity", "wave", "file", "algorithm", "repo")
 _SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -49,8 +49,12 @@ def _repo_name(repo_url: str, full_name: str | None) -> str:
     return "/".join(parts[-2:]) if len(parts) >= 2 else repo_url
 
 
-def tier_of(fix_tier: str, data_impact: str) -> str:
-    return "tier_2c" if data_impact in {"stored", "external"} else fix_tier
+def tier_of(fix_tier: str, data_impact: str, tier2_class: str = "") -> str:
+    """tier_2c: stored data or another system depends on it, or key / certificate material. tier_2a: a TLS
+    setting with a deterministic hybrid fix (engine tier2.py). tier_2_review: any other Tier-2 finding."""
+    if data_impact in {"stored", "external"} or tier2_class == "cross_boundary":
+        return "tier_2c"
+    return "tier_2a" if tier2_class == "config" else fix_tier
 
 
 def status_of(is_false_positive: bool, ai_reasoning: str, verification: dict[str, Any]) -> str:
@@ -106,19 +110,19 @@ async def query_org_findings(org_id: str, filters: FindingFilters, *, sort: str 
         light = (await session.execute(
             select(FindingRow.id, FindingRow.scan_id, FindingRow.file_path, FindingRow.line_start,
                    FindingRow.algorithm, FindingRow.severity, FindingRow.migration_wave, FindingRow.fix_tier,
-                   FindingRow.data_impact, FindingRow.is_false_positive,
+                   FindingRow.data_impact, FindingRow.tier2_class, FindingRow.is_false_positive,
                    func.substr(FindingRow.ai_reasoning, 1, 11),  # enough for "[Suppressed"
                    FindingRow.verification_json, FindingRow.risk_score)
             .where(FindingRow.scan_id.in_(list(by_scan)))
         )).all()
 
     rows: list[dict[str, Any]] = []
-    for (fid, scan_id, path, line, algo, sev, wave, fix_tier, impact, is_fp, reasoning, ver, risk) in light:
+    for (fid, scan_id, path, line, algo, sev, wave, fix_tier, impact, t2, is_fp, reasoning, ver, risk) in light:
         scan = by_scan[scan_id]
         rows.append({
             "id": fid, "scan_id": scan_id, "repo": scan["key"], "repo_name": scan["repo_name"],
             "file_path": path, "line": line, "algorithm": algo, "severity": sev, "wave": int(wave),
-            "tier": tier_of(fix_tier, impact or ""),
+            "tier": tier_of(fix_tier, impact or "", t2 or ""),
             # Only a verification with a re-scan result can be a verified fix: skip parsing the rest.
             "status": status_of(bool(is_fp), reasoning or "",
                                 (_load(ver, {}) or {}) if ver and "rescan_clean" in ver else {}),

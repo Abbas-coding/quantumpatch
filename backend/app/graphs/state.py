@@ -19,6 +19,9 @@ class CandidateFinding(TypedDict, total=False):
     data_impact: str
     data_impact_reason: str
     data_impact_plan: str
+    tier2_class: str
+    tier2_reason: str
+    tier2_preconditions: list[dict]
 
 
 class ScanGraphState(TypedDict, total=False):

@@ -179,6 +179,36 @@ that is `"stored"` or `"external"` becomes `tier_2_review` (Tier 2c: never auto-
 SARIF carries the three fields as result properties. Accuracy is measured by
 `benchmarks/data_impact.py` (see [benchmarks/](benchmarks/README.md)).
 
+## Tier 2: which migrations can become automatic (2a / 2b / 2c)
+
+Tier-2 findings get a class (`tier2_class` on candidates and findings, `assess_tier2()` for one finding):
+
+- **2a, `config`**: a TLS key-exchange group list that pins classical groups: nginx `ssl_ecdh_curve` /
+  `ssl_conf_command Groups`, Go `CurvePreferences`, OpenSSL `Groups` / `Curves`. Go 1.24+ and OpenSSL 3.5+
+  offer the hybrid post-quantum group `X25519MLKEM768` by default, and an explicit list switches that off.
+  `hybrid_kex_fix()` puts `X25519MLKEM768` first and keeps every existing group for older peers.
+- **2b, `in_repo`**: both ends of a protocol in this repository. Planned (Phase D3): nothing is 2b yet.
+- **2c, `cross_boundary`**: stored data or another system depends on it (see Tier 2c above), or it is key or
+  certificate material. Never automatic.
+
+Each 2a finding lists its **preconditions** (`tier2_preconditions`: id, label, met / unmet / unknown, detail,
+how to unlock): the library supports the hybrid group (Go 1.24+ from `go.mod`'s `go` / `toolchain` lines,
+OpenSSL 3.5+ declared in the policy, since the server's OpenSSL isn't visible in a repository), TLS 1.3 isn't
+excluded, Go's `tlsmlkem=0` isn't set, and **the repository's `quantumpatch.yaml` allows it**. Tier-2
+pull requests are off by default:
+
+```yaml
+tier2:
+  auto_pr: true                  # default false
+  allowed_classes: [config]      # config (2a), in_repo (2b); cross_boundary (2c) is refused
+  runtime:
+    openssl: "3.5"               # where nginx / OpenSSL-configured servers run
+```
+
+The web app applies a 2a fix only when every precondition is met, then verifies it like Tier 1 (syntax,
+re-scan, sandbox) and reverts it if that fails; otherwise the fix is a review diff that says what's missing.
+More platforms (Java, Node.js, Caddy, HAProxy, Envoy, Apache, cloud load-balancer policies) come later.
+
 ## Verifying fixes: syntax everywhere, then a sandbox
 
 The verifier checks each patched file: Python with `py_compile`, JavaScript with `node --check`, JSON,
