@@ -7,6 +7,8 @@ import { fmtDuration, isVerified, PROFILE_LABEL, scoreColor } from "@/lib/format
 import { ScoreGauge } from "./ScoreGauge";
 import { FindingsTable, type FindingsFilter } from "./FindingsTable";
 import { FindingDrawer } from "./FindingDrawer";
+import { Tier2Changes } from "./Tier2Changes";
+import { useWorkspaceAccess } from "./useWorkspaceAccess";
 import { FixPanel } from "./FixPanel";
 import { PrPanel } from "./PrPanel";
 import { ProfileSimulator } from "./ProfileSimulator";
@@ -109,6 +111,7 @@ export function ReadinessPanel({
   const [tableFilter, setTableFilter] = useState<FindingsFilter>("active");
   const m = scan.metrics_json;
   const active = scan.findings.filter((f) => !f.is_false_positive);
+  const { run } = useWorkspaceAccess();
   const tier1 = active.filter((f) => f.fix_tier === "tier_1_auto").length;
   const tier2 = active.length - tier1;
   const candidates = m.total_candidates ?? scan.findings.length;
@@ -146,7 +149,7 @@ export function ReadinessPanel({
             </>
           ) : tier1 === 0 && tier2 > 0 ? (
             <>
-              All {tier2} findings are asymmetric. The score moves once those migrations are reviewed and merged.
+              Review each Tier 2 finding for migration requirements and available changes.
             </>
           ) : (
             <>Scored against {PROFILE_LABEL[scan.compliance_profile] ?? scan.compliance_profile} with a {scan.data_shelf_life_years}-year data shelf life.</>
@@ -197,6 +200,7 @@ export function ReadinessPanel({
         </section>
 
         <FixPanel scan={scan} />
+        <Tier2Changes findings={scan.findings} onInspect={setOpen} fixing={scan.status === "fixing"} />
         <FindingsTable
           findings={scan.findings}
           onOpen={setOpen}
@@ -216,7 +220,7 @@ export function ReadinessPanel({
         </div>
       </div>
 
-      <FindingDrawer finding={openFresh} shelfLife={scan.data_shelf_life_years} onClose={() => setOpen(null)} />
+      <FindingDrawer readOnly={!run || scan.status === "fixing"} finding={openFresh} shelfLife={scan.data_shelf_life_years} onClose={() => setOpen(null)} />
     </div>
   );
 }

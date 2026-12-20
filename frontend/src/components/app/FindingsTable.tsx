@@ -1,6 +1,6 @@
 "use client";
 
-import { isTier2c } from "@/lib/data-impact";
+import { tierLabel } from "@/lib/tier2";
 import { sandboxChip } from "@/lib/sandbox";
 import { useMemo, useState } from "react";
 import { Tabs } from "radix-ui";
@@ -11,24 +11,13 @@ import { isVerified, SEVERITY_ORDER, severityTone, splitPath } from "@/lib/forma
 export type FindingsFilter = "active" | "1" | "2" | "3" | "dismissed";
 type TierFilter = "all" | "tier_1_auto" | "tier_2_review";
 
-export function TierBadge({ tier, impact }: { tier: Finding["fix_tier"]; impact?: Finding["data_impact"] }) {
-  if (isTier2c({ fix_tier: tier, data_impact: impact })) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 rounded border border-brass/35 px-1.5 py-0.5 text-[11px] text-brass"
-        title={impact === "stored" ? "Existing data depends on this algorithm" : "Another system depends on this algorithm"}
-      >
-        Tier 2c · migrate
-      </span>
-    );
-  }
-  return tier === "tier_1_auto" ? (
-    <span className="inline-flex items-center gap-1 rounded border border-seaglass/30 px-1.5 py-0.5 text-[11px] text-seaglass">
-      Tier 1 · auto
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 rounded border border-brass/35 px-1.5 py-0.5 text-[11px] text-brass">
-      Tier 2 · review
+export function TierBadge({ finding }: { finding: Finding }) {
+  const tone = finding.fix_tier === "tier_1_auto" ? "border-seaglass/30 text-seaglass"
+    : finding.tier2_class === "config" || finding.tier2_class === "in_repo"
+      ? "border-lattice/35 text-lattice" : "border-brass/35 text-brass";
+  return (
+    <span title={finding.tier2_reason} className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] ${tone}`}>
+      {tierLabel(finding)}
     </span>
   );
 }
@@ -49,6 +38,10 @@ export function VerifyBadges({ f }: { f: Finding }) {
         {v.sandbox_ok === false ? "Reverted · broke the build" : "Reverted · needs review"}
       </span>
     );
+  }
+  if (v.tier2_agent) {
+    const result = sandboxChip(v.sandbox_status);
+    return result && <span title={v.sandbox_reason} className={`text-xs ${result.tone === "ok" ? "text-seaglass" : "text-brass"}`}>{result.label}</span>;
   }
   if (v.syntax_ok == null && v.rescan_clean == null) return null;
   const chip = sandboxChip(v.sandbox);
@@ -207,7 +200,7 @@ export function FindingsTable({
                 [
                   ["all", "All tiers"],
                   ["tier_1_auto", "Tier 1 auto"],
-                  ["tier_2_review", "Tier 2 review"],
+                  ["tier_2_review", "All Tier 2"],
                 ] as const
               ).map(([val, lbl]) => (
                 <button
@@ -256,14 +249,14 @@ export function FindingsTable({
                   <td className="px-4 py-3">
                     {isVerified(f) ? (
                       <span className="inline-flex items-center gap-1 text-[13px] text-seaglass">
-                        <Check className="size-3.5" /> Fixed
+                        <Check className="size-3.5" /> {f.verification_json.tier2_auto ? "Verified" : "Fixed"}
                       </span>
                     ) : (
                       <RiskBar value={f.risk_score} />
                     )}
                   </td>
                   <td className="px-2 py-3">
-                    <div className={`font-medium ${f.is_false_positive || isVerified(f) ? "text-vellum/60 line-through decoration-mist/50" : severityTone[f.severity]}`}>
+                    <div className={`font-medium ${f.is_false_positive || (isVerified(f) && !f.verification_json.tier2_auto) ? "text-vellum/60 line-through decoration-mist/50" : severityTone[f.severity]}`}>
                       {f.algorithm}
                     </div>
                     <div className="text-xs capitalize text-mist">{f.severity}</div>
@@ -285,7 +278,7 @@ export function FindingsTable({
                   <td className="px-2 py-3">
                     {!f.is_false_positive && (
                       <div className="flex flex-col items-start gap-1">
-                        <TierBadge tier={f.fix_tier} impact={f.data_impact} />
+                        <TierBadge finding={f} />
                         <VerifyBadges f={f} />
                       </div>
                     )}

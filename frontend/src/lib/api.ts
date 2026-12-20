@@ -40,6 +40,8 @@ import type {
   WorkspaceCurrentResponse,
   WorkspaceRole,
 } from "@/types";
+import { groupChanges, normalizeTier2 } from "@/lib/tier2";
+import { isVerified } from "@/lib/format";
 import { normalizeDataImpact } from "@/lib/data-impact";
 import { normalizeSandbox } from "@/lib/sandbox";
 import {
@@ -91,8 +93,21 @@ function normalizeVerification(raw: unknown): Partial<VerificationResult> & {
   if (!Object.keys(v).length) return {};
   const attempts = num(v.attempts, 0);
   return {
-    syntax_ok: Boolean(v.syntax_ok),
-    rescan_clean: Boolean(v.rescan_clean),
+    syntax_ok: typeof v.syntax_ok === "boolean" ? v.syntax_ok : undefined,
+    rescan_clean: typeof v.rescan_clean === "boolean" ? v.rescan_clean : undefined,
+    tier2_auto: v.tier2_auto === true,
+    tier2_agent: v.tier2_agent === true,
+    change_id: str(v.change_id),
+    protocol: str(v.protocol),
+    summary: str(v.summary),
+    pr_url: str(v.pr_url),
+    sandbox_status: normalizeSandbox(v.sandbox_status),
+    changed_files: Array.isArray(v.changed_files) ? v.changed_files.filter((file): file is string => typeof file === "string") : [],
+    switch: v.switch ? {
+      name: str(obj(v.switch).name),
+      default: str(obj(v.switch).default),
+      how_to_enable: str(obj(v.switch).how_to_enable),
+    } : undefined,
     attempts,
     errors: Array.isArray(v.errors) ? v.errors.map(String) : [],
     status: typeof v.status === "string" ? v.status : undefined,
@@ -134,6 +149,7 @@ export function normalizeFinding(raw: unknown, scanId = ""): Finding {
     recommended_target: str(f.recommended_target),
     patch_diff: str(f.patch_diff),
     verification_json: normalizeVerification(f.verification_json ?? f.verification),
+    ...normalizeTier2(f),
     data_impact: normalizeDataImpact(f.data_impact),
     data_impact_reason: str(f.data_impact_reason),
     data_impact_plan: str(f.data_impact_plan),
@@ -351,14 +367,14 @@ export const api = {
         }
         if (detail.status === "done") {
           const tier1 = detail.findings.filter((f) => !f.is_false_positive && f.fix_tier === "tier_1_auto");
-          const verified = tier1.filter((f) => f.verification_json?.syntax_ok && f.verification_json?.rescan_clean);
+          const verified = tier1.filter(isVerified).length + groupChanges(detail.findings).size;
           return {
             scan_id: detail.id,
             syntax_ok: tier1.every((f) => f.verification_json?.syntax_ok !== false),
             rescan_clean: tier1.every((f) => f.verification_json?.rescan_clean !== false),
             before_score: detail.before_score,
             after_score: detail.after_score,
-            fixed_count: verified.length,
+            fixed_count: verified,
             findings: detail.findings,
           };
         }
@@ -376,6 +392,16 @@ export const api = {
     const r = obj(await request(`/api/scans/${encodeURIComponent(id)}/cbom`));
     // schemas.py wraps as {scan_id, cbom}; contract PDF returns the raw BOM.
     return { scan_id: id, cbom: r.bomFormat ? r : obj(r.cbom) };
+  },
+
+  async openTier2Pr(id: string, change: string): Promise<GitHubPRResponse> {
+    if (USE_MOCK) {
+      return { ...clone(MOCK_PR_RESPONSE), scan_id: id };
+    }
+    return normalizePr(await request(`/api/scans/${encodeURIComponent(id)}/tier2-pr`, {
+      method: "POST",
+      body: JSON.stringify({ change }),
+    }), id);
   },
 
   async openPr(id: string, body: GitHubPRRequest = {}): Promise<GitHubPRResponse> {

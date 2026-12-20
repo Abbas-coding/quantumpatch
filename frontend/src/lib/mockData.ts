@@ -377,6 +377,32 @@ export const MOCK_FINDINGS: Finding[] = [
     recommended_target: "",
     patch_diff: "",
   },
+  {
+    ...base,
+    id: "fnd_config",
+    file_path: "deploy/nginx.conf",
+    line_start: 4, line_end: 4, language: "nginx",
+    algorithm: "ECDH", standard_ref: "TLS 1.3",
+    is_false_positive: false, severity: "medium", migration_wave: 2,
+    vulnerability_score: 7, urgency_score: 6, exposure_score: 8, risk_score: 33.6,
+    data_context: "TLS key exchange",
+    ai_reasoning: "The server explicitly lists classical groups. Older clients still need those groups during migration.",
+    code_snippet: "ssl_ecdh_curve X25519:prime256v1;",
+    fix_tier: "tier_2_review", tier2_class: "config",
+    tier2_reason: "This server can offer a hybrid group first while retaining both existing groups.",
+    tier2_preconditions: [
+      {id:"tls13", label:"TLS 1.3 enabled", status:"met", detail:"TLS 1.3 is permitted by this configuration.", unlock:""},
+      {id:"library", label:"OpenSSL 3.5 or newer", status:"unknown", detail:"The deployed version is missing from the repository.", unlock:"Check openssl version on the server before changing the group list."},
+      {id:"policy", label:"Tier 2 pull requests allowed", status:"unmet", detail:"The repository has not opted in.", unlock:"Set tier2.auto_pr to true in quantumpatch.yaml after review."}
+    ],
+    recommended_target:"X25519MLKEM768",
+    patch_diff: `--- a/deploy/nginx.conf
++++ b/deploy/nginx.conf
+@@ -4 +4 @@
+-ssl_ecdh_curve X25519:prime256v1;
++ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;
+`,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -393,10 +419,10 @@ export const MOCK_SCAN_DETAIL: ScanDetail = {
   before_score: 42,
   after_score: null,
   metrics_json: {
-    total_candidates: 10,
-    confirmed_findings: 6,
+    total_candidates: MOCK_FINDINGS.length,
+    confirmed_findings: MOCK_FINDINGS.length - 4,
     false_positives: 4,
-    fp_reduction_pct: 40,
+    fp_reduction_pct: 400 / MOCK_FINDINGS.length,
     total_cost_usd: 0.034,
     latency_ms: 38_420,
   },

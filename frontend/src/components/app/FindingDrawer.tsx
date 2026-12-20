@@ -12,6 +12,9 @@ import type { Finding, SuppressionKind } from "@/types";
 import { isVerified, severityTone, shikiLang, snippetStartLine, WAVE_LABEL } from "@/lib/format";
 import { CodeBlock } from "./CodeBlock";
 import { DiffView } from "./DiffView";
+import { Tier2Checklist } from "./Tier2Checklist";
+import { Tier2Change } from "./Tier2Changes";
+import { savedChangeId, supportsTier2Change } from "@/lib/tier2";
 import { isTier2c } from "@/lib/data-impact";
 import { TierBadge, VerifyBadges } from "./FindingsTable";
 import { PatchRefiner } from "./PatchRefiner";
@@ -137,11 +140,13 @@ function capitalize(text: string): string {
 
 export function FindingDrawer({
   finding,
-  shelfLife, readOnly=false,
+  shelfLife,
+  readOnly = false,
   onClose,
 }: {
   finding: Finding | null;
-  shelfLife?: number; readOnly?: boolean;
+  shelfLife?: number;
+  readOnly?: boolean;
   onClose: () => void;
 }) {
   const f = finding;
@@ -191,7 +196,7 @@ export function FindingDrawer({
                       <span className="rounded border border-abyss-3 px-1.5 py-0.5 text-vellum/80">
                         {isTier2c(f) ? `Wave ${f.migration_wave} · Data migration` : WAVE_LABEL[f.migration_wave]}
                       </span>
-                      <TierBadge tier={f.fix_tier} impact={f.data_impact} />
+                      <TierBadge finding={f} />
                       <VerifyBadges f={f} />
                     </>
                   )}
@@ -213,14 +218,22 @@ export function FindingDrawer({
                   </div>
                 </section>
 
+                <Tier2Checklist finding={f} />
+                <Tier2Change findings={[f]} readOnly={readOnly} />
+                {!f.is_false_positive && f.fix_tier === "tier_2_review" && f.verification_json.skipped && (
+                  <p className="rounded-lg border border-brass/30 bg-brass/5 p-4 text-sm text-brass">
+                    {f.verification_json.skip_reason || "No change passed verification."}
+                  </p>
+                )}
+
                 {!f.is_false_positive && isTier2c(f) && (
                   <section aria-labelledby="impact-h" className="rounded-lg border border-brass/30 bg-brass/[0.05] p-4 sm:p-5">
                     <h3 id="impact-h" className="text-sm font-medium text-brass">
-                      {f.data_impact === "stored" ? "Existing data depends on this" : "Another system depends on this"}
+                      {f.data_impact === "stored" ? "Existing data depends on this" : f.data_impact === "external" ? "Another system depends on this" : "Coordinated migration required"}
                     </h3>
                     <p className="mt-2 max-w-[72ch] text-[15px] leading-relaxed text-vellum/90">
-                      {capitalize(f.data_impact_reason ?? "")}. Swapping the algorithm in place would break it, so
-                      this is never auto-patched.
+                      {capitalize(f.data_impact_reason || f.tier2_reason || "This change crosses a trust boundary.")}
+                      {" "}Tier 2c requires a migration plan and is never auto-patched.
                     </p>
                     {f.data_impact_plan && (
                       <>
@@ -251,7 +264,7 @@ export function FindingDrawer({
                         <dd className="mt-0.5 text-vellum/90">{f.standard_ref}</dd>
                       </div>
                     )}
-                    {!f.is_false_positive && f.fix_tier === "tier_2_review" && !isTier2c(f) && (
+                    {!f.is_false_positive && f.fix_tier === "tier_2_review" && !isTier2c(f) && f.tier2_class !== "in_repo" && (
                       <div>
                         <dt className="flex items-center gap-1 text-mist">
                           <Clock className="size-3.5" /> Harvest-now, decrypt-later window
@@ -284,7 +297,9 @@ export function FindingDrawer({
                   <section aria-labelledby="patch-h">
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <h3 id="patch-h" className="text-sm font-medium text-vellum/90">
-                        {f.fix_tier === "tier_2_review"
+                        {supportsTier2Change(f)
+                          ? savedChangeId(f) ? "Verified change for review" : f.verification_json.reverted ? "Change reverted" : "Proposed change (not applied)"
+                          : f.fix_tier === "tier_2_review"
                           ? "Proposed migration"
                           : isVerified(f)
                             ? "Verified patch"
@@ -301,12 +316,12 @@ export function FindingDrawer({
                         !f.verification_json.skipped && (
                         <span className="text-xs text-mist">Not applied yet. Auto-fix compiles and re-scans it first.</span>
                       )}
-                      {f.fix_tier === "tier_2_review" && (
+                      {f.fix_tier === "tier_2_review" && !supportsTier2Change(f) && (
                         <span className="inline-flex items-center gap-1.5 text-xs text-brass">
                           <TriangleAlert className="size-3.5" />{" "}
                           {isTier2c(f)
-                            ? "Needs a data migration. Changes to stored or shared data are never auto-applied."
-                            : "Needs human review. Asymmetric changes are never auto-applied."}
+                            ? "Coordinate this migration with the affected systems."
+                            : "Requires human review."}
                         </span>
                       )}
                     </div>
@@ -321,7 +336,7 @@ export function FindingDrawer({
                         ))}
                       </div>
                     )}
-                    {!readOnly && <PatchRefiner scanId={f.scan_id} finding={f} />}
+                    {!readOnly && !supportsTier2Change(f) && !isTier2c(f) && <PatchRefiner scanId={f.scan_id} finding={f} />}
                   </section>
                 )}
                 {!readOnly && !f.is_false_positive && <FindingSuppressionPanel key={f.id} finding={f} />}
