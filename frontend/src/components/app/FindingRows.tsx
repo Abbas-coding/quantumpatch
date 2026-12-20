@@ -67,9 +67,9 @@ export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo
                 <td className={"px-4 capitalize " + severityTone[f.severity]}>{f.severity}</td>
                 <td className="px-4 font-mono text-mist">W{f.migration_wave}</td>
                 <td className="px-4">
-                  <TierBadge tier={f.fix_tier} impact={f.data_impact} />
+                  <TierBadge finding={f} />
                 </td>
-                <td className="px-4 text-mist capitalize">{f.status}</td>
+                <td className="px-4 text-mist capitalize">{f.status === "fixed" && f.verification_json.tier2_auto ? "Verified" : f.status}</td>
               </tr>
             ))}
           </tbody>
@@ -78,7 +78,7 @@ export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo
       <FindingDrawer
         finding={current ?? null}
         shelfLife={demo ? undefined : scan.data?.data_shelf_life_years}
-        readOnly={demo || !run}
+        readOnly={demo || !run || scan.data?.status === "fixing"}
         onClose={() => setSelected(null)}
       />
     </>

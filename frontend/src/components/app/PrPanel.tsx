@@ -9,14 +9,16 @@ import { toastError } from "@/app/providers";
 import { CbomDialog } from "./CbomDialog";
 import { CiConfigDialog } from "./CiConfigDialog";
 import { ReportDialog } from "./ReportDialog";
-import { repoSlug } from "@/lib/format";
+import { useWorkspaceAccess } from "./useWorkspaceAccess";
+import { isVerified, repoSlug } from "@/lib/format";
 
 export function PrPanel({ scan }: { scan: ScanDetail }) {
   const qc = useQueryClient();
   const reduce = useReducedMotion();
+  const { run } = useWorkspaceAccess();
   const fixed = scan.after_score != null;
   const verified = scan.findings.filter(
-    (f) => f.fix_tier === "tier_1_auto" && !f.is_false_positive && f.verification_json.syntax_ok && f.verification_json.rescan_clean,
+    (f) => f.fix_tier === "tier_1_auto" && !f.is_false_positive && isVerified(f),
   ).length;
   const review = scan.findings.filter((f) => f.fix_tier === "tier_2_review" && !f.is_false_positive).length;
 
@@ -42,7 +44,7 @@ export function PrPanel({ scan }: { scan: ScanDetail }) {
       </h2>
       <p className="mt-1 max-w-[60ch] text-sm text-mist">
         Export the inventory for compliance, then open a pull request with the verified patches.
-        Tier-2 migrations go into the PR description as a review checklist.
+        Tier 2 code changes are submitted separately.
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -52,12 +54,12 @@ export function PrPanel({ scan }: { scan: ScanDetail }) {
         {!prUrl && (
           <button
             onClick={() => pr.mutate()}
-            disabled={!fixed || pr.isPending}
+            disabled={!run || !fixed || pr.isPending || scan.status === "fixing"}
             title={fixed ? undefined : "Run auto-fix first"}
             className="inline-flex items-center gap-2 rounded-md bg-vellum px-4 py-2.5 text-sm font-semibold text-abyss hover:bg-white disabled:cursor-not-allowed disabled:bg-abyss-3 disabled:text-mist"
           >
             {pr.isPending ? <Loader2 className="size-4 animate-spin" /> : <GitPullRequest className="size-4" />}
-            {pr.isPending ? "Opening pull request…" : "Open GitHub PR"}
+            {pr.isPending ? "Opening pull request…" : "Open Tier 1 and inventory PR"}
           </button>
         )}
       </div>

@@ -6,7 +6,9 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, CircleSlash, Loader2, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { FixResponse, ScanDetail, TraceEvent } from "@/types";
-import { api, subscribeFixEvents } from "@/lib/api";
+import { api, ApiError, subscribeFixEvents } from "@/lib/api";
+import { checklist, savedChangeId } from "@/lib/tier2";
+import { useWorkspaceAccess } from "./useWorkspaceAccess";
 import { isVerified } from "@/lib/format";
 import { toastError } from "@/app/providers";
 
@@ -133,7 +135,12 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
   const reduceMotion = useReducedMotion();
   const tier1 = scan.findings.filter((f) => !f.is_false_positive && f.fix_tier === "tier_1_auto");
   const tier2 = scan.findings.filter((f) => !f.is_false_positive && f.fix_tier === "tier_2_review");
-  const alreadyFixed = tier1.length > 0 && tier1.every(isVerified);
+  const { run } = useWorkspaceAccess();
+  const ready = tier2.filter(f => checklist(f).ready && !savedChangeId(f));
+  // A blocked configuration can still produce a proposed diff on the first run.
+  const needsPreview = tier2.some(f => f.tier2_class === "config" && !f.patch_diff && !f.verification_json.skipped && !f.verification_json.reverted && !savedChangeId(f));
+  const eligible = tier1.length + ready.length > 0 || needsPreview;
+  const alreadyFixed = tier1.length > 0 && tier1.every(isVerified) && !ready.length && !needsPreview;
 
   const [rows, setRows] = useState<Rows>({});
   const [log, setLog] = useState<LogLine[]>([]);
@@ -141,6 +148,7 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
   useEffect(() => () => unsub.current?.(), []);
 
   const fix = useMutation({
+    mutationKey: ["fix", scan.id],
     mutationFn: () => api.fixScan(scan.id),
     onMutate: () => {
       setRows(Object.fromEntries(tier1.map((f) => [f.id, { phase: "queued" as Phase }])));
@@ -190,12 +198,14 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
           before_score: res.before_score ?? old.before_score,
           findings: old.findings.map((f) => {
             const u = byId.get(f.id);
-            return u ? { ...f, ...u, verification_json: { ...f.verification_json, ...u.verification_json } } : f;
+            return u ?? f;
           }),
         };
       });
       qc.invalidateQueries({ queryKey: ["scan", scan.id] });
       qc.invalidateQueries({ queryKey: ["scans"] });
+      qc.invalidateQueries({ queryKey: ["org-findings"] });
+      qc.invalidateQueries({ queryKey: ["portfolio"] });
       toast.success(`${res.fixed_count} ${res.fixed_count === 1 ? "fix" : "fixes"} verified`, {
         description: `Readiness ${Math.round(res.before_score ?? 0)} → ${Math.round(res.after_score ?? 0)}`,
       });
@@ -203,6 +213,12 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
     onError: (e) => {
       unsub.current?.();
       setRows({});
+      // Long sandbox runs can outlive the foreground wait. ScanView polls while fixing.
+      qc.invalidateQueries({ queryKey: ["scan", scan.id] });
+      if (e instanceof ApiError && e.code === "FIX_TIMEOUT") {
+        toast.info("Verification is taking longer than expected. The report will refresh as it finishes.");
+        return;
+      }
       toastError(e);
     },
   });
@@ -217,24 +233,19 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
             Auto-fix and self-verify
           </h2>
           <p className="mt-1 text-sm text-mist">
-            {tier1.length > 0 ? (
-              <>
-                {tier1.length} Tier-1 {tier1.length === 1 ? "issue has a provable fix" : "issues have provable fixes"}: each
-                patch must compile and pass a re-scan before it counts.
-              </>
-            ) : (
-              <>Nothing here is safe to change automatically.</>
-            )}{" "}
-            {tier2.length > 0 &&
-              `${tier2.length} asymmetric ${tier2.length === 1 ? "migration stays" : "migrations stay"} as ${tier2.length === 1 ? "a diff" : "diffs"} for human review.`}
+            {tier1.length > 0 && "Tier 1 patches must pass syntax checks and a re-scan. "}
+            {ready.length > 0 && `${ready.length} Tier 2 ${ready.length === 1 ? "finding is" : "findings are"} ready for isolated verification. `}
+            {tier2.length > 0 && (ready.length ? "Verified Tier 2 changes get separate pull requests." : "Open a Tier 2 finding to review its migration requirements.")}
+
+            {!tier1.length && !tier2.length && "No active findings."}
           </p>
         </div>
         <button
           onClick={() => fix.mutate()}
-          disabled={fix.isPending || alreadyFixed || tier1.length === 0}
+          disabled={!run || fix.isPending || scan.status === "fixing" || alreadyFixed || !eligible}
           className="inline-flex items-center gap-2 rounded-md bg-signal px-4 py-2.5 text-sm font-semibold text-[#031019] transition-colors hover:bg-[#6dd5ff] disabled:cursor-not-allowed disabled:bg-abyss-3 disabled:text-mist"
         >
-          {fix.isPending ? (
+          {fix.isPending || scan.status === "fixing" ? (
             <>
               <Loader2 className="size-4 animate-spin" /> Patching and verifying…
             </>
@@ -242,11 +253,11 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
             <>
               <Check className="size-4" /> Fixes verified
             </>
-          ) : tier1.length === 0 ? (
+          ) : !eligible ? (
             <>Review-only repo</>
           ) : (
             <>
-              <Wand2 className="size-4" /> Auto-fix verifiable issues
+              <Wand2 className="size-4" /> {!tier1.length && !ready.length ? "Generate review diffs" : "Auto-fix verifiable issues"}
             </>
           )}
         </button>

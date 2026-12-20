@@ -19,9 +19,12 @@ export function sampleFindings(params: URLSearchParams, suppressed: string[] = [
           ? "dismissed"
           : "open",
       tier:
-        f.fix_tier === "tier_2_review" && (f.data_impact === "stored" || f.data_impact === "external")
-          ? "tier_2c"
-          : f.fix_tier,
+        f.tier2_class === "config"
+          ? "tier_2a"
+          : f.tier2_class === "cross_boundary" ||
+              (f.fix_tier === "tier_2_review" && (f.data_impact === "stored" || f.data_impact === "external"))
+            ? "tier_2c"
+            : f.fix_tier,
     };
   });
   const facets: FindingsPage["facets"] = { status: {}, severity: {}, tier: {}, repo: {}, wave: {}, algorithm: {} };

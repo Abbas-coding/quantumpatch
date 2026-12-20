@@ -63,7 +63,24 @@ export interface TraceEvent {
   created_at: ISODateString;
 }
 
+export interface Tier2Precondition {
+  id: string;
+  label: string;
+  status: "met" | "unmet" | "unknown";
+  detail: string;
+  unlock: string;
+}
+
 export interface VerificationResult {
+  tier2_auto?: boolean;
+  tier2_agent?: boolean;
+  change_id?: string;
+  pr_url?: string;
+  protocol?: string;
+  summary?: string;
+  switch?: { name: string; default: string; how_to_enable: string };
+  changed_files?: string[];
+  sandbox_status?: SandboxStatus;
   syntax_ok: boolean;
   rescan_clean: boolean;
   attempts: number;
@@ -108,6 +125,9 @@ export interface Finding {
   ai_reasoning: string;
   code_snippet: string;
   fix_tier: FixTier;
+  tier2_class?: "config" | "in_repo" | "cross_boundary" | "";
+  tier2_reason?: string;
+  tier2_preconditions?: Tier2Precondition[];
   recommended_target: string;
   /** Valid unified diff (difflib.unified_diff) or "" — render with diff2html. */
   patch_diff: string;
