@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from quantumpatch_engine.schemas import ComplianceProfile, Finding, FixTier
 from quantumpatch_engine.scoring import rescore_findings
@@ -29,6 +29,43 @@ class PolicyGates(BaseModel):
     block_algorithms: list[str] = Field(default_factory=list)
 
 
+TIER2_CLASSES = ("config", "in_repo", "cross_boundary")   # Tier 2a, 2b, 2c
+
+
+class Tier2Runtime(BaseModel):
+    """Facts about where the code runs that the repository doesn't show (versions, as "3.5", "1.24")."""
+
+    openssl: str | None = None   # the TLS library under nginx / OpenSSL-configured servers
+    go: str | None = None        # overrides go.mod when the build uses a newer toolchain
+
+
+class Tier2Policy(BaseModel):
+    """When QuantumPatch may open pull requests for Tier-2 migrations (off by default)."""
+
+    auto_pr: bool = False
+    # config = 2a (TLS / library settings), in_repo = 2b (both protocol ends in this repo).
+    # cross_boundary (2c) is never automatic: stored data or other systems depend on it.
+    allowed_classes: list[str] = Field(default_factory=lambda: ["config", "in_repo"])
+    require_tests: bool = True
+    require_hybrid: bool = True
+    max_files_changed: int = Field(default=10, ge=1, le=200)
+    runtime: Tier2Runtime = Field(default_factory=Tier2Runtime)
+
+    @field_validator("runtime", mode="before")
+    @classmethod
+    def _runtime(cls, v: object) -> object:
+        return {} if v is None else v   # `runtime:` with every line commented out
+
+    @field_validator("allowed_classes")
+    @classmethod
+    def _classes(cls, v: list[str]) -> list[str]:
+        bad = [c for c in v if c not in ("config", "in_repo")]
+        if bad:
+            raise ValueError(f"tier2.allowed_classes can be config and in_repo (got {bad}); "
+                             "cross_boundary migrations are never automatic")
+        return v
+
+
 class PolicyConfig(BaseModel):
     compliance_profile: str = ComplianceProfile.NIST_PQC.value
     data_shelf_life_years: int = Field(default=10, ge=1, le=50)
@@ -36,6 +73,7 @@ class PolicyConfig(BaseModel):
     path_shelf_life: dict[str, int] = Field(default_factory=dict)
     gates: PolicyGates = Field(default_factory=PolicyGates)
     suppressions: list[PolicySuppression] = Field(default_factory=list)
+    tier2: Tier2Policy = Field(default_factory=Tier2Policy)
 
 
 class PolicyGateResult(BaseModel):
@@ -110,6 +148,8 @@ def load_policy(repo_root: str | Path, config_path: str | Path | None = None) ->
         data["ignore_paths"] = []
     if data.get("path_shelf_life") is None:
         data["path_shelf_life"] = {}
+    if data.get("tier2") is None:
+        data["tier2"] = {}
     return PolicyConfig(**data)
 
 
@@ -266,10 +306,24 @@ suppressions: []
   #   algorithm: "MD5"
   #   reason: "Non-security cache key checksum"
   #   expires: "2027-12-31"
+
+# Tier-2 migrations (post-quantum key exchange and signatures). Pull requests are opt-in.
+tier2:
+  auto_pr: false                 # true: open PRs for Tier-2 fixes whose preconditions are all met
+  allowed_classes: [config]      # config = 2a (TLS settings); in_repo = 2b; stored data (2c) never
+  require_tests: true            # 2b: tests must cover the changed code
+  require_hybrid: true           # keep the classical algorithm alongside the post-quantum one
+  max_files_changed: 10
+  runtime:                       # versions the repository doesn't show
+    # openssl: "3.5"             # nginx / OpenSSL servers: X25519MLKEM768 needs OpenSSL 3.5+
+    # go: "1.24"                 # only if the build uses a newer Go than go.mod says
 """
 
 
 __all__ = [
+    "TIER2_CLASSES",
+    "Tier2Policy",
+    "Tier2Runtime",
     "PolicyConfig",
     "PolicyGateResult",
     "PolicyGates",

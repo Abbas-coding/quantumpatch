@@ -7,7 +7,7 @@ export const options = {
   status: ["open", "fixed", "suppressed", "dismissed"],
   severity: ["critical", "high", "medium", "low"],
   wave: ["1", "2", "3"],
-  tier: ["tier_1_auto", "tier_2_review", "tier_2c"],
+  tier: ["tier_1_auto", "tier_2a", "tier_2_review", "tier_2c"],
 } as const;
 export type OrgFinding = Finding & {
   status: (typeof options.status)[number];
@@ -41,7 +41,9 @@ export function labelFor(key: Dimension, value: string) {
       ? "Tier 1 · auto"
       : value === "tier_2c"
         ? "Tier 2c · migrate"
-        : "Tier 2 · review";
+        : value === "tier_2a"
+          ? "Tier 2a · config"
+          : "Tier 2 · review";
   if (key === "repo" || key === "algorithm") return value;
   return value.charAt(0).toUpperCase() + value.slice(1);
 }

@@ -34,6 +34,8 @@ test("only supported query values reach the API", () => {
   );
   assert.deepEqual(Object.fromEntries(p), { severity: "high", status: "open", q: "rsa" });
   assert.equal(labelFor("tier", "tier_2c"), "Tier 2c · migrate");
+  assert.equal(labelFor("tier", "tier_2a"), "Tier 2a · config");
+  assert.equal(new URLSearchParams(findingsParams("tier=tier_2a")).get("tier"), "tier_2a");
 });
 test("sample counts ignore their own filter and respect other filters", () => {
   const all = sampleFindings(findingsParams("wave=1"));

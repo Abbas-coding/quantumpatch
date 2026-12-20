@@ -45,8 +45,8 @@ async def list_org_findings(
 ) -> dict[str, object]:
     """Filter values combine with AND across filters and OR within one (`?wave=1&wave=2`).
 
-    tier: tier_1_auto | tier_2_review | tier_2c (a Tier-2 finding whose swap would break stored or shared
-    data). status: open | fixed (verified fix) | suppressed | dismissed (false positive). sort: risk
+    tier: tier_1_auto | tier_2a (TLS setting with a hybrid fix) | tier_2_review (other Tier 2) | tier_2c (stored
+    or shared data, or key material). status: open | fixed (verified fix) | suppressed | dismissed (false positive). sort: risk
     (highest first) | severity | wave | file | algorithm | repo. `facets` count, for each filter, what each
     value would show with the other filters applied.
     """

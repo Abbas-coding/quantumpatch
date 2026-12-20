@@ -23,6 +23,7 @@ from quantumpatch_engine.scanner import (
     jvm_ast,
 )
 from quantumpatch_engine.scanner.comments import CommentMap
+from quantumpatch_engine.scanner.hybrid import find_kex_settings
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
 from quantumpatch_engine.scanner.rules import (
@@ -142,6 +143,11 @@ class Candidate(BaseModel):
     data_impact: str = ""
     data_impact_reason: str = ""
     data_impact_plan: str = ""
+    # Tier-2 kind (tier2.py): "config" (2a) | "in_repo" (2b) | "cross_boundary" (2c) | "", why, and for
+    # 2a the preconditions for an automatic pull request ({id, label, status, detail, unlock}).
+    tier2_class: str = ""
+    tier2_reason: str = ""
+    tier2_preconditions: list[dict] = Field(default_factory=list)
     recommended_target: str
     standard_ref: str
     severity: str
@@ -158,6 +164,8 @@ class Candidate(BaseModel):
             fix_tier=FixTier(self.fix_tier), recommended_target=self.recommended_target,
             fingerprint=self.fingerprint, data_impact=self.data_impact,
             data_impact_reason=self.data_impact_reason, data_impact_plan=self.data_impact_plan,
+            tier2_class=self.tier2_class, tier2_reason=self.tier2_reason,
+            tier2_preconditions=list(self.tier2_preconditions),
         )
         data.update(overrides)
         return Finding(**data)
@@ -427,6 +435,18 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
         if c:
             found[(hit.line, hit.algorithm)] = c
 
+    # TLS key-exchange group lists that pin classical groups only (switching off the post-quantum default).
+    pq_lines: set[int] = set()
+    for kex in find_kex_settings(text, language, rel_path):
+        if not kex.pins_classical:
+            found.pop((kex.line, "ECDH"), None)   # a list with ML-KEM isn't a finding, whatever flagged it
+            pq_lines.update(range(kex.line, kex.end_line + 1))
+            continue
+        c = _make_candidate(rel_path, language, lines, kex.line, kex.end_line, "ECDH", "tls.kex_classical_groups",
+                            "ast", 0.9, f"{kex.kind} key exchange groups: {':'.join(kex.groups)}", layout=test_layout)
+        if c:
+            found[(kex.line, "ECDH")] = c
+
     hit_lines = {k[0] for k in found}
     passes = [(REGEX_RULES, "regex")] + ([(MENTION_RULES, "mention")] if include_mentions else [])
     for rules, detector in passes:
@@ -442,7 +462,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if len(line) > 2000:  # minified / data blobs
                 continue
             for rule in active:
-                if (idx, rule.algorithm) in found:
+                if (idx, rule.algorithm) in found or (rule.algorithm == "ECDH" and idx in pq_lines):
                     continue
                 # a stronger detector already claimed this line (AST/regex beat mentions)
                 if idx in hit_lines and (detector == "mention" or (
@@ -482,7 +502,21 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
         c.fingerprint = compute_fingerprint(rel_path, c.algorithm, line_text, seen[key])
         seen[key] += 1
         _set_data_impact(c, text)
+        _set_tier2(c, text)
     return ordered
+
+
+def _set_tier2(c: Candidate, text: str, repo_root: Path | None = None, policy: object | None = None) -> None:
+    """Classify a Tier-2 finding (2a / 2b / 2c) and, for 2a, check its preconditions."""
+    if c.likely_noise or c.fix_tier != "tier_2_review":
+        return
+    from quantumpatch_engine.tier2 import assess_tier2  # tier2 imports policy, which imports the schemas
+
+    a = assess_tier2(text, algorithm=c.algorithm, language=c.language, line_start=c.line_start, line_end=c.line_end,
+                     file_path=c.file_path, detector=c.detector, data_impact=c.data_impact, repo_root=repo_root,
+                     policy=policy)  # type: ignore[arg-type]
+    c.tier2_class, c.tier2_reason = a.tier2_class, a.reason
+    c.tier2_preconditions = [p.to_dict() for p in a.preconditions]
 
 
 def _set_data_impact(c: Candidate, text: str, repo_root: Path | None = None, memo: dict | None = None) -> None:
@@ -537,6 +571,12 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
     files = 0
     layout = detect_test_layout(root)
     memo: dict = {}
+    try:  # the repository's own quantumpatch.yaml decides whether Tier-2 pull requests are allowed
+        from quantumpatch_engine.policy import load_policy
+
+        policy = load_policy(root)
+    except (OSError, ValueError):
+        policy = None
     for p, lang in iter_source_files(root):
         text = _read_text(p)
         if text is None:
@@ -548,6 +588,8 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
         for c in found:
             if c.fix_tier == "tier_1_auto" and not c.likely_noise and not c.data_impact:
                 _set_data_impact(c, text, root, memo)
+            if c.fix_tier == "tier_2_review" and not c.likely_noise:
+                _set_tier2(c, text, root, policy)   # go.mod and the repo's policy can decide preconditions
         all_cands.extend(found)
 
     # Finding ids are unique per workspace: salt with root path so rescanning never collides.

@@ -40,6 +40,9 @@ _FINDING_COLUMNS = {
     "data_impact",
     "data_impact_reason",
     "data_impact_plan",
+    "tier2_class",
+    "tier2_reason",
+    "tier2_preconditions_json",
 }
 
 
@@ -74,6 +77,9 @@ def _finding_to_row(f: Finding, scan_id: str) -> FindingRow:
         data_impact=data.get("data_impact", ""),
         data_impact_reason=data.get("data_impact_reason", ""),
         data_impact_plan=data.get("data_impact_plan", ""),
+        tier2_class=data.get("tier2_class", ""),
+        tier2_reason=data.get("tier2_reason", ""),
+        tier2_preconditions_json=_dump(data.get("tier2_preconditions") or []),
     )
 
 
@@ -138,6 +144,9 @@ def _row_to_finding(row: FindingRow) -> Finding:
         data_impact=row.data_impact or "",
         data_impact_reason=row.data_impact_reason or "",
         data_impact_plan=row.data_impact_plan or "",
+        tier2_class=row.tier2_class or "",
+        tier2_reason=row.tier2_reason or "",
+        tier2_preconditions=_load(row.tier2_preconditions_json, []) or [],
     )
 
 
