@@ -17,11 +17,12 @@ Run a read-only cryptographic audit using the bundled `quantumpatch` MCP server.
 2. **Audit cryptographic dependencies**:
    - Call `audit_crypto_dependencies(workspace_path=<repo_root>)`.
 3. **Group findings by migration wave**:
-   - **Wave 1 (`TIER_1_AUTO`):** Safe drop-in classical upgrades (MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).
-   - **Wave 2 (`TIER_2_REVIEW`):** Quantum-vulnerable asymmetric crypto (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`) with Harvest-Now-Decrypt-Later risk.
+   - **Wave 1 (`TIER_1_AUTO`):** Safe drop-in classical upgrades (`data_impact` is `none`/empty: MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).
+   - **Wave 2 — Tier 2c (`data_impact: stored | external`):** Findings where a drop-in swap would break stored data (e.g. MD5 password hashes) or external protocols. Surface `data_impact`, `data_impact_reason`, and `data_impact_plan`.
+   - **Wave 2 — Asymmetric (`TIER_2_REVIEW`):** Quantum-vulnerable asymmetric crypto (RSA, ECDH, ECDSA, DH, Ed25519, JWT `RS256`/`ES256`) with Harvest-Now-Decrypt-Later risk.
    - **Wave 3 (Dependencies & boundaries):** Cryptographic libraries and cross-system protocols/certificates.
 4. **Present the audit**:
-   - Lead with readiness score, compliance profile, policy gate status, files scanned, and Tier-1 vs Tier-2 confirmed counts (plus suppressed count).
+   - Lead with readiness score, compliance profile, policy gate status, files scanned, and Tier-1, Tier-2, and Tier-2c (`tier2c_count`) confirmed counts (plus suppressed count).
    - Use clickable `file://` links for affected files and line ranges. For extensive reports, write a structured markdown artifact and highlight key decisions in chat.
    - Recommend next steps: `pqc-fix` for verified Tier-1 fixes and Tier-2 migration plans, `cbom` for CycloneDX 1.6 export, or `probe_tls_endpoint` for live TLS checks.
 

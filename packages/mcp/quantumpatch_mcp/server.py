@@ -33,16 +33,19 @@ from quantumpatch_engine import (
     apply_policy,
     audit_repo_dependencies,
     build_cbom,
+    classify_data_impact,
     codemod_fix,
     compute_readiness_score,
     detect_language,
     detect_test_layout,
+    docker_available,
     evaluate_gates,
     load_policy,
     make_unified_diff,
     probe_tls,
     render_starter_policy_yaml,
     rescore_findings,
+    run_sandbox,
     safe_resolve_path,
     scan_git_diff as engine_scan_git_diff,
     scan_repo_detailed,
@@ -126,6 +129,7 @@ async def scan_workspace(
         "confirmed_count": len(confirmed),
         "tier1_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_1_AUTO),
         "tier2_count": sum(1 for f in confirmed if f.fix_tier == FixTier.TIER_2_REVIEW),
+        "tier2c_count": sum(1 for f in confirmed if f.data_impact in {"stored", "external"}),
         "suppressed_count": len(suppressed),
         "noise_hidden_count": noise_hidden,
         "test_paths": dict(scan_res.test_paths),
@@ -156,6 +160,7 @@ async def scan_file(
         "file_path": rel,
         "language": lang,
         "findings_count": len(visible),
+        "tier2c_count": sum(1 for c in visible if c.data_impact in {"stored", "external"}),
         "noise_hidden_count": noise_hidden,
         "findings": [c.model_dump() for c in visible],
     }
@@ -178,6 +183,7 @@ async def scan_git_diff(
         "diff_ref": diff_ref,
         "files_scanned": res.files_scanned,
         "total_candidates": res.total_candidates,
+        "tier2c_count": sum(1 for c in visible if c.data_impact in {"stored", "external"}),
         "noise_hidden_count": noise_hidden,
         "findings": [c.model_dump() for c in visible],
     }
@@ -192,14 +198,16 @@ async def suggest_and_verify_fix(
     apply: bool = False,
     line_start: int = 0,
     fingerprint: str = "",
+    sandbox: bool = False,
 ) -> dict[str, Any]:
-    """Generate and self-verify a PQC fix. Tier-2 asymmetric migrations are NEVER auto-applied."""
+    """Generate and self-verify a PQC fix. Tier-2 and Tier-2c (stored/external data impact) are NEVER auto-applied."""
     root = Path(workspace_path).resolve()
     target = safe_resolve_path(root, file_path)
     if not target.is_file():
         raise FileNotFoundError(f"File not found: {file_path}")
     rel = target.relative_to(root).as_posix()
-    original = await asyncio.to_thread(target.read_text, encoding="utf-8", errors="replace")
+    original_bytes = await asyncio.to_thread(target.read_bytes)
+    original = original_bytes.decode("utf-8", errors="replace")
     lang = detect_language(target) or "unknown"
     info = _lookup_algo_info(algorithm)
     is_tier2 = _is_tier2_algorithm(algorithm)
@@ -226,9 +234,41 @@ async def suggest_and_verify_fix(
     codemod_rule = ""
     codemod_summary = ""
     decline_reason = ""
+    migration_plan = ""
     effective_line = line_start if line_start > 0 else 1
 
     if patched_content:
+        impact = await asyncio.to_thread(
+            classify_data_impact,
+            original,
+            algorithm=algorithm,
+            language=lang,
+            line_start=effective_line,
+            file_path=rel,
+            repo_root=root,
+        )
+        if impact.kind in {"stored", "external"}:
+            diff = make_unified_diff(original, patched_content, rel)
+            return {
+                "file_path": rel,
+                "algorithm": algorithm,
+                "fix_tier": FixTier.TIER_2_REVIEW.value,
+                "tier2c": True,
+                "data_impact": impact.kind,
+                "data_impact_reason": impact.reason,
+                "data_impact_plan": impact.plan,
+                "migration_plan": impact.plan,
+                "recommended_target": recommended_target,
+                "standard_ref": standard_ref,
+                "applied": False,
+                "auto_apply_blocked": bool(apply),
+                "codemod_applied": False,
+                "decline_reason": f"Tier-2c, existing data depends on it: {impact.reason}",
+                "syntax_ok": True,
+                "rescan_clean": False,
+                "errors": [f"Tier-2c, existing data depends on it: {impact.reason}"],
+                "patch_diff": diff,
+            }
         candidate_text = patched_content
     elif line_start > 0:
         cm = await asyncio.to_thread(
@@ -242,14 +282,30 @@ async def suggest_and_verify_fix(
             repo_root=root,
         )
         if not cm.applied:
+            impact = await asyncio.to_thread(
+                classify_data_impact,
+                original,
+                algorithm=algorithm,
+                language=lang,
+                line_start=line_start,
+                file_path=rel,
+                repo_root=root,
+            )
+            plan = cm.migration_plan or impact.plan
+            is_tier2c = bool(plan) or impact.kind in {"stored", "external"}
             return {
                 "file_path": rel,
                 "algorithm": algorithm,
-                "fix_tier": FixTier.TIER_1_AUTO.value,
+                "fix_tier": FixTier.TIER_2_REVIEW.value if is_tier2c else FixTier.TIER_1_AUTO.value,
+                "tier2c": is_tier2c,
+                "data_impact": impact.kind,
+                "data_impact_reason": impact.reason,
+                "data_impact_plan": plan,
+                "migration_plan": plan,
                 "recommended_target": recommended_target,
                 "standard_ref": standard_ref,
                 "applied": False,
-                "auto_apply_blocked": False,
+                "auto_apply_blocked": bool(apply and is_tier2c),
                 "codemod_applied": False,
                 "decline_reason": cm.reason,
                 "syntax_ok": True,
@@ -274,6 +330,8 @@ async def suggest_and_verify_fix(
             rules_used: list[str] = []
             summaries: list[str] = []
             declines: list[str] = []
+            plans: list[str] = []
+            tier2c_candidate = None
             effective_line = matching[0].line_start
             for cand in matching:
                 cm = await asyncio.to_thread(
@@ -294,18 +352,31 @@ async def suggest_and_verify_fix(
                         rules_used.append(cm.rule)
                     if cm.summary:
                         summaries.append(cm.summary)
-                elif cm.reason:
-                    declines.append(cm.reason)
+                else:
+                    if cm.reason:
+                        declines.append(cm.reason)
+                    plan = cm.migration_plan or cand.data_impact_plan
+                    if plan:
+                        plans.append(plan)
+                    if cand.data_impact in {"stored", "external"} or cm.migration_plan:
+                        tier2c_candidate = tier2c_candidate or cand
             if not applied_any:
                 decline_reason = "; ".join(dict.fromkeys(declines)) or "No deterministic codemod available."
+                migration_plan = "\n".join(dict.fromkeys(plans))
+                is_tier2c = tier2c_candidate is not None or bool(migration_plan)
                 return {
                     "file_path": rel,
                     "algorithm": algorithm,
-                    "fix_tier": FixTier.TIER_1_AUTO.value,
+                    "fix_tier": FixTier.TIER_2_REVIEW.value if is_tier2c else FixTier.TIER_1_AUTO.value,
+                    "tier2c": is_tier2c,
+                    "data_impact": tier2c_candidate.data_impact if tier2c_candidate else "",
+                    "data_impact_reason": tier2c_candidate.data_impact_reason if tier2c_candidate else "",
+                    "data_impact_plan": migration_plan,
+                    "migration_plan": migration_plan,
                     "recommended_target": recommended_target,
                     "standard_ref": standard_ref,
                     "applied": False,
-                    "auto_apply_blocked": False,
+                    "auto_apply_blocked": bool(apply and is_tier2c),
                     "codemod_applied": False,
                     "decline_reason": decline_reason,
                     "syntax_ok": True,
@@ -334,14 +405,41 @@ async def suggest_and_verify_fix(
         fingerprint=fingerprint,
     )
     outcome = await verify_patch(root, finding, candidate_text, apply=apply)
-    return {
+    applied = outcome.applied
+    reverted_by_sandbox = False
+    sandbox_result: dict[str, Any] | None = None
+
+    if sandbox:
+        if not apply:
+            sandbox_result = {"status": "skipped", "reason": "apply=False writes nothing to build", "checks": []}
+        elif not applied:
+            sandbox_result = {"status": "skipped", "reason": "fix was not applied", "checks": []}
+        else:
+            ok, why = await asyncio.to_thread(docker_available)
+            if not ok:
+                sandbox_result = {"status": "skipped", "reason": why, "checks": []}
+            else:
+                report = await asyncio.to_thread(run_sandbox, root, [rel])
+                sandbox_result = report.to_dict()
+                if report.status == "failed":
+                    await asyncio.to_thread(target.write_bytes, original_bytes)
+                    applied = False
+                    reverted_by_sandbox = True
+
+    result: dict[str, Any] = {
         "file_path": rel,
         "algorithm": algorithm,
         "fix_tier": FixTier.TIER_1_AUTO.value,
+        "tier2c": False,
+        "data_impact": "none",
+        "data_impact_reason": "",
+        "data_impact_plan": "",
+        "migration_plan": migration_plan,
         "recommended_target": recommended_target,
         "standard_ref": standard_ref,
-        "applied": outcome.applied,
+        "applied": applied,
         "auto_apply_blocked": False,
+        "reverted_by_sandbox": reverted_by_sandbox,
         "codemod_applied": bool(codemod_rule) or not bool(patched_content),
         "codemod_rule": codemod_rule,
         "codemod_summary": codemod_summary,
@@ -351,6 +449,9 @@ async def suggest_and_verify_fix(
         "errors": outcome.verification.errors,
         "patch_diff": outcome.patch_diff,
     }
+    if sandbox_result is not None:
+        result["sandbox"] = sandbox_result
+    return result
 
 
 @mcp.tool()
