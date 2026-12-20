@@ -57,6 +57,12 @@ from app.graphs.scan_graph import (
     _extract_json_object,
 )
 from app.graphs.state import FixGraphState
+from app.graphs.tier2_agent import (
+    remove_saved_change,
+    run_in_repo_migrations,
+    save_change,
+    tier2a_change_id,
+)
 from app.llm_access import llm_for_scan
 
 
@@ -190,6 +196,277 @@ async def _generate_remediated_content(
 # LangGraph Graph 2 Nodes
 # =============================================================================
 
+async def _run_tier2a_config_migrations(
+    scan_id: str,
+    repo_local_path: str,
+    findings: list[Finding],
+    *,
+    policy: PolicyConfig,
+) -> dict[str, Finding]:
+    """Tier 2a in isolation: group ready config findings by file, build the change from HEAD bottom-up,
+    verify it on its own (syntax, re-scan, sandbox), save it under .git/quantumpatch/ for its own pull
+    request, and always restore the workspace file. Not-ready findings stay review diffs with blockers."""
+    by_file: dict[str, list[Finding]] = {}
+    for f in findings:
+        by_file.setdefault(f.file_path, []).append(f)
+
+    method = "codemod (Tier 2a): add X25519MLKEM768 ahead of the classical key-exchange groups"
+    out: dict[str, Finding] = {}
+
+    for file_path, group in by_file.items():
+        try:
+            target_path = safe_resolve_path(repo_local_path, file_path)
+            if not target_path.is_file():
+                continue
+        except ValueError:
+            continue
+
+        on_disk = target_path.read_text(encoding="utf-8", errors="replace")
+        head_content = _head_content(repo_local_path, file_path, on_disk)
+
+        ready_items = []
+        not_ready_items = []
+        for f in group:
+            a = assess_tier2(
+                head_content,
+                algorithm=f.algorithm,
+                language=f.language,
+                line_start=f.line_start,
+                line_end=f.line_end,
+                file_path=f.file_path,
+                data_impact=f.data_impact,
+                repo_root=repo_local_path,
+                policy=policy,
+            )
+            if a.ready:
+                ready_items.append((f, a))
+            else:
+                not_ready_items.append((f, a))
+
+        for f, a in not_ready_items:
+            preview = hybrid_kex_fix(head_content, language=f.language, line_start=f.line_start, file_path=f.file_path)
+            if preview is None:
+                continue
+            diff = build_unified_diff(f.file_path, head_content, preview)
+            missing = "; ".join(f"{p.label}: {p.unlock or p.detail}" for p in a.blockers)
+            reason = f"Tier 2a, not applied until its preconditions are met. {missing}"
+            await emit_event(
+                scan_id=scan_id,
+                event_type=TraceEventType.FIX_STATUS,
+                stage="remediator",
+                message=f"Tier-2a fix for {f.file_path}:{f.line_start} kept for review: {missing}",
+                payload={
+                    "finding_id": f.id,
+                    "file_path": f.file_path,
+                    "tier2_class": "config",
+                    "auto_applied": False,
+                    "blockers": [p.id for p in a.blockers],
+                },
+            )
+            out[f.id] = f.model_copy(
+                update={
+                    "tier2_class": a.tier2_class,
+                    "tier2_reason": a.reason,
+                    "tier2_preconditions": [p.to_dict() for p in a.preconditions],
+                    "patch_diff": diff,
+                    "verification_json": {"skipped": True, "skip_reason": reason, "method": "none"},
+                }
+            )
+
+        if not ready_items:
+            continue
+
+        patched = head_content
+        applied_items = []
+        for f, a in sorted(ready_items, key=lambda pair: -pair[0].line_start):
+            next_text = hybrid_kex_fix(patched, language=f.language, line_start=f.line_start, file_path=f.file_path)
+            if next_text is not None and next_text != patched:
+                patched = next_text
+                applied_items.append((f, a))
+
+        if not applied_items:
+            continue
+
+        change_id = tier2a_change_id(file_path)
+        per_finding_results: dict[str, dict] = {}
+        report = None
+        sandbox_errors: list[str] = []
+
+        target_path.write_text(patched, encoding="utf-8")
+        try:
+            for f, _a in applied_items:
+                result = await verify_file(
+                    repo_local_path=repo_local_path,
+                    file_path=f.file_path,
+                    language=f.language,
+                    algorithm=f.algorithm,
+                )
+                syntax_ok = bool(result.get("syntax_ok", False))
+                rescan_clean = bool(result.get("rescan_clean", False))
+                errors = [str(e) for e in result.get("errors", [])]
+                if rescan_clean and f.fingerprint and await asyncio.to_thread(
+                    _finding_still_present, repo_local_path, f
+                ):
+                    rescan_clean = False
+                    errors.append(f"re-scan still finds this {f.algorithm} finding at its original code")
+                per_finding_results[f.id] = {
+                    "syntax_ok": syntax_ok,
+                    "rescan_clean": rescan_clean,
+                    "errors": errors,
+                }
+
+            all_passed = all(r["syntax_ok"] and r["rescan_clean"] for r in per_finding_results.values())
+            if all_passed and sandbox_mode() != "off":
+                await emit_event(
+                    scan_id=scan_id,
+                    event_type=TraceEventType.STAGE,
+                    stage="verifier",
+                    message=f"Sandbox: build, typecheck and tests for Tier-2a change in {file_path} in a "
+                            "network-less container...",
+                )
+                report = await asyncio.to_thread(
+                    run_sandbox,
+                    repo_local_path,
+                    [file_path],
+                    timeout_s=int(os.getenv("QP_SANDBOX_TIMEOUT", "300")),
+                )
+                await emit_event(
+                    scan_id=scan_id,
+                    event_type=TraceEventType.FIX_STATUS,
+                    stage="verifier",
+                    tool_name="sandbox",
+                    message=f"Sandbox {report.status}: {report.reason}",
+                    payload={
+                        "status": report.status,
+                        "reason": report.reason,
+                        "change_id": change_id,
+                        "attempt": 1,
+                        "checks": [
+                            {"check": c.check, "status": c.status, "exit_code": c.exit_code}
+                            for c in report.checks
+                        ],
+                    },
+                )
+                if report.status == "failed":
+                    all_passed = False
+                    sandbox_errors = [
+                        f"Sandbox {r.check} fails after the patch (it passes on the original code):\n"
+                        f"{r.output[-1500:]}"
+                        for r in report.regressions
+                    ]
+        finally:
+            target_path.write_text(on_disk, encoding="utf-8")
+
+        diff = build_unified_diff(file_path, head_content, patched)
+        if all_passed:
+            seen_pre: set[str] = set()
+            preconditions: list[dict[str, str]] = []
+            for _f, a in applied_items:
+                for p in a.preconditions:
+                    if p.id not in seen_pre:
+                        seen_pre.add(p.id)
+                        preconditions.append(p.to_dict())
+            saved = {
+                "kind": "2a",
+                "change_id": change_id,
+                "file_path": file_path,
+                "files": {file_path: patched},
+                "finding_ids": [f.id for f, _ in applied_items],
+                "lines": sorted(f.line_start for f, _ in applied_items),
+                "preconditions": preconditions,
+                "verification": {"syntax_ok": True, "rescan_clean": True, "attempts": 1},
+                "sandbox": report.to_dict() if report else {},
+            }
+            await asyncio.to_thread(save_change, repo_local_path, change_id, saved)
+            for f, a in applied_items:
+                ver_dict = {
+                    "syntax_ok": True,
+                    "rescan_clean": True,
+                    "attempts": 1,
+                    "errors": [],
+                    "method": method,
+                    "tier2_auto": True,
+                    "change_id": change_id,
+                }
+                if report is not None:
+                    ver_dict["sandbox"] = report.status
+                    ver_dict["sandbox_reason"] = report.reason
+                await emit_event(
+                    scan_id=scan_id,
+                    event_type=TraceEventType.FIX_STATUS,
+                    stage="remediator",
+                    message=(
+                        f"Tier-2a fix for {f.file_path}:{f.line_start} verified in isolation "
+                        "and ready for its own pull request"
+                    ),
+                    payload={
+                        "finding_id": f.id,
+                        "file_path": f.file_path,
+                        "tier2_class": "config",
+                        "auto_applied": True,
+                        "change_id": change_id,
+                        "method": method,
+                    },
+                )
+                out[f.id] = f.model_copy(
+                    update={
+                        "tier2_class": a.tier2_class,
+                        "tier2_reason": a.reason,
+                        "tier2_preconditions": [p.to_dict() for p in a.preconditions],
+                        "patch_diff": diff,
+                        "verification_json": ver_dict,
+                    }
+                )
+        else:
+            await asyncio.to_thread(remove_saved_change, repo_local_path, change_id)
+            for f, a in applied_items:
+                res = per_finding_results[f.id]
+                errors = [*res["errors"], *sandbox_errors]
+                ver_dict = {
+                    "syntax_ok": res["syntax_ok"],
+                    "rescan_clean": res["rescan_clean"],
+                    "attempts": 1,
+                    "errors": errors,
+                    "reverted": True,
+                    "method": method,
+                }
+                if report is not None:
+                    ver_dict["sandbox"] = report.status
+                    ver_dict["sandbox_reason"] = report.reason
+                    if report.status == "failed":
+                        ver_dict["sandbox_ok"] = False
+                await emit_event(
+                    scan_id=scan_id,
+                    event_type=TraceEventType.FIX_STATUS,
+                    stage="verifier",
+                    tool_name="py_compile / node --check",
+                    message=(
+                        f"Verify {f.file_path} [{f.algorithm}] (Tier 2a): "
+                        f"FAILED ({'; '.join(errors)[:120]}) — reverted"
+                    ),
+                    payload={
+                        "finding_id": f.id,
+                        "file_path": f.file_path,
+                        "status": "failed",
+                        "reverted": True,
+                        "syntax_ok": res["syntax_ok"],
+                        "rescan_clean": res["rescan_clean"],
+                        "errors": errors,
+                    },
+                )
+                out[f.id] = f.model_copy(
+                    update={
+                        "tier2_class": a.tier2_class,
+                        "tier2_reason": a.reason,
+                        "tier2_preconditions": [p.to_dict() for p in a.preconditions],
+                        "patch_diff": diff,
+                        "verification_json": ver_dict,
+                    }
+                )
+
+    return out
+
+
 async def remediator_node(state: FixGraphState) -> FixGraphState:
     scan_id = state["scan_id"]
     repo_local_path = state["repo_local_path"]
@@ -222,19 +499,29 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
     in_repo_done: dict[str, Finding] = {}
     in_repo = [f for f in findings if f.tier2_class == "in_repo" and not f.is_false_positive]
     if in_repo and retry_count == 0:
-        from app.graphs.tier2_agent import run_in_repo_migrations
-
         in_repo_done = await run_in_repo_migrations(
             scan_id, repo_local_path, in_repo, router=router, ai_configured=access.is_configured,
             ai_reason=access.reason, telemetry=telemetry, policy=policy,
             budget_ok=lambda: access.usable(telemetry))
 
+    # Tier 2a next, also on the clean workspace: each ready config change is verified in isolation,
+    # saved for its own pull request, and the file is restored so Tier-1 edits never mix into it.
+    config_done: dict[str, Finding] = {}
+    config_findings = [
+        f for f in findings
+        if f.tier2_class == "config" and not f.is_false_positive and f.id not in in_repo_done
+    ]
+    if config_findings and retry_count == 0:
+        config_done = await _run_tier2a_config_migrations(
+            scan_id, repo_local_path, config_findings, policy=policy
+        )
+
     # Group findings by file_path: run different files in parallel (Sem=3),
     # while running findings inside the same file sequentially to avoid clobbering edits.
     by_file: dict[str, list[Finding]] = {}
-    passthrough: list[Finding] = list(in_repo_done.values())
+    passthrough: list[Finding] = [*in_repo_done.values(), *config_done.values()]
     for f in findings:
-        if f.id in in_repo_done:
+        if f.id in in_repo_done or f.id in config_done:
             continue
         if f.is_false_positive or (retry_count > 0 and (f.fix_tier != FixTier.TIER_1_AUTO or f.id not in retry_errors)):
             passthrough.append(f)
@@ -243,37 +530,6 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
 
     sem = asyncio.Semaphore(3)
     file_lock = asyncio.Lock()
-
-    async def _tier2_config_fix(f: Finding, target_path, head_content: str) -> Finding | None:
-        """Tier 2a: add the hybrid post-quantum key-exchange group. Applied only when every precondition is met
-        (quantumpatch.yaml tier2.auto_pr included); otherwise kept as a review diff with what's missing."""
-        current = target_path.read_text(encoding="utf-8", errors="replace")
-        patched = hybrid_kex_fix(current, language=f.language, line_start=f.line_start, file_path=f.file_path)
-        if patched is None:
-            return None
-        a = assess_tier2(current, algorithm=f.algorithm, language=f.language, line_start=f.line_start,
-                         line_end=f.line_end, file_path=f.file_path, data_impact=f.data_impact,
-                         repo_root=repo_local_path, policy=policy)
-        diff = build_unified_diff(f.file_path, head_content, patched)
-        update = {"tier2_class": a.tier2_class, "tier2_reason": a.reason,
-                  "tier2_preconditions": [p.to_dict() for p in a.preconditions], "patch_diff": diff}
-        method = "codemod (Tier 2a): add X25519MLKEM768 ahead of the classical key-exchange groups"
-        if a.ready:
-            target_path.write_text(patched, encoding="utf-8")
-            await emit_event(scan_id=scan_id, event_type=TraceEventType.FIX_STATUS, stage="remediator",
-                             message=f"Applied Tier-2a fix to {f.file_path}:{f.line_start}: hybrid post-quantum key "
-                                     "exchange (every precondition met)",
-                             payload={"finding_id": f.id, "file_path": f.file_path, "tier2_class": "config",
-                                      "auto_applied": True, "method": method})
-            return f.model_copy(update={**update, "verification_json": {"method": method, "tier2_auto": True}})
-        missing = "; ".join(f"{p.label}: {p.unlock or p.detail}" for p in a.blockers)
-        reason = f"Tier 2a, not applied until its preconditions are met. {missing}"
-        await emit_event(scan_id=scan_id, event_type=TraceEventType.FIX_STATUS, stage="remediator",
-                         message=f"Tier-2a fix for {f.file_path}:{f.line_start} kept for review: {missing}",
-                         payload={"finding_id": f.id, "file_path": f.file_path, "tier2_class": "config",
-                                  "auto_applied": False, "blockers": [p.id for p in a.blockers]})
-        return f.model_copy(update={**update, "verification_json": {"skipped": True, "skip_reason": reason,
-                                                                     "method": "none"}})
 
     async def _process_file_group(file_path: str, group: list[Finding]) -> list[Finding]:
         results: list[Finding] = []
@@ -291,11 +547,6 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                     original_files[file_path] = _head_content(repo_local_path, file_path, on_disk)
 
             for f in group:
-                if f.tier2_class == "config" and retry_count == 0:
-                    done = await _tier2_config_fix(f, target_path, original_files[file_path])
-                    if done is not None:
-                        results.append(done)
-                        continue
                 if f.fix_tier != FixTier.TIER_1_AUTO and f.patch_diff and retry_count == 0:
                     await emit_event(
                         scan_id=scan_id,
@@ -444,7 +695,7 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
 
     for f in findings:
         prior = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
-        if f.is_false_positive or not _auto_applied(f) or prior.get("skipped"):
+        if f.is_false_positive or f.fix_tier != FixTier.TIER_1_AUTO or prior.get("skipped"):
             verified_findings.append(f)
             continue
 
@@ -477,8 +728,6 @@ async def verifier_node(state: FixGraphState) -> FixGraphState:
         ver_dict = ver.model_dump()
         if prior.get("method"):
             ver_dict["method"] = prior["method"]
-        if prior.get("tier2_auto"):
-            ver_dict["tier2_auto"] = True
         if self_healed:
             ver_dict["self_healed"] = True
 
@@ -531,7 +780,7 @@ async def _sandbox_check(scan_id: str, repo_local_path: str, findings: list[Find
     verification round. A check the patch breaks (it passes on the original code) fails the findings whose
     files the errors name, or all of this round's patches when none is named; they go to the retry with the
     tool's output, then are reverted. Unavailable or inconclusive results never fail a patch."""
-    patched = [f for f in findings if _auto_applied(f) and not f.is_false_positive
+    patched = [f for f in findings if f.fix_tier == FixTier.TIER_1_AUTO and not f.is_false_positive
                and f.id not in retry_errors and isinstance(f.verification_json, dict)
                and f.verification_json.get("syntax_ok") and f.verification_json.get("rescan_clean")]
     if not patched or sandbox_mode() == "off":
@@ -573,11 +822,6 @@ def _ver(f: Finding) -> dict:
     return f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
 
 
-def _auto_applied(f: Finding) -> bool:
-    """A patch written to the workspace by the pipeline: Tier 1, or a Tier-2a fix whose preconditions are met."""
-    return f.fix_tier == FixTier.TIER_1_AUTO or bool(_ver(f).get("tier2_auto"))
-
-
 def _repo_policy(repo_local_path: str) -> PolicyConfig:
     """The repository's quantumpatch.yaml (it decides whether Tier-2 fixes may be applied); defaults if unreadable."""
     try:
@@ -615,12 +859,12 @@ async def rescore_node(state: FixGraphState) -> FixGraphState:
     passing_files = {
         f.file_path
         for f in findings
-        if not f.is_false_positive and _auto_applied(f) and f.id not in retry_errors
+        if not f.is_false_positive and f.fix_tier == FixTier.TIER_1_AUTO and f.id not in retry_errors
     }
     reverted_files: set[str] = set()
     final_findings: list[Finding] = []
     for f in findings:
-        if f.id in retry_errors and _auto_applied(f):
+        if f.id in retry_errors and f.fix_tier == FixTier.TIER_1_AUTO:
             if f.file_path in original_files and f.file_path not in reverted_files and f.file_path not in passing_files:
                 try:
                     target_path = safe_resolve_path(repo_local_path, f.file_path)
@@ -644,7 +888,11 @@ async def rescore_node(state: FixGraphState) -> FixGraphState:
     before_score = float(state.get("before_score", 0.0))
     after_score = compute_readiness_score(final_findings, exclude_verified_fixes=True)
     fixed_count = sum(1 for f in final_findings if not f.is_false_positive and is_finding_verified_fixed(f))
-    tier1_total = sum(1 for f in final_findings if not f.is_false_positive and _auto_applied(f))
+    tier1_total = sum(1 for f in final_findings if not f.is_false_positive and f.fix_tier == FixTier.TIER_1_AUTO)
+    auto_total = sum(
+        1 for f in final_findings
+        if not f.is_false_positive and (f.fix_tier == FixTier.TIER_1_AUTO or _ver(f).get("tier2_auto"))
+    )
     syntax_ok = bool(state.get("syntax_ok", True)) if tier1_total > 0 else True
     rescan_clean = bool(state.get("rescan_clean", True)) if tier1_total > 0 else True
 
@@ -676,7 +924,7 @@ async def rescore_node(state: FixGraphState) -> FixGraphState:
         event_type=TraceEventType.FIX_STATUS,
         stage="rescore",
         message=(
-            f"Auto-Fix complete — {fixed_count}/{tier1_total} Tier-1 issues verified | "
+            f"Auto-Fix complete — {fixed_count}/{auto_total} verified | "
             f"Readiness Score: {before_score} -> {after_score}"
         ),
         payload={

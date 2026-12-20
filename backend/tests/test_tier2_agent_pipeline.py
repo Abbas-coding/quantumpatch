@@ -122,11 +122,13 @@ async def test_a_passing_change_is_saved_for_its_own_pr_and_the_workspace_restor
     assert "Requested files" in script.prompts[1] and "etc/passwd" not in script.prompts[1].split("Requested files")[1]
     assert sandbox.calls[0][2] == GOOD                                     # the sandbox saw the patched files
     assert untouched(repo)                                                 # and the workspace is back to HEAD
-    saved = agent.load_saved_change(repo, "jwt:EdDSA")
-    assert saved["files"] == GOOD and saved["switch"]["name"] == "PQJWT" and saved["rollback"] == ["turn off PQJWT"]
+    saved = agent.load_saved_change(repo, agent.tier2b_change_id("jwt:EdDSA"))
+    assert saved["kind"] == "2b" and saved["files"] == GOOD and saved["switch"]["name"] == "PQJWT"
+    assert saved["rollback"] == ["turn off PQJWT"]
     for f in await findings_of(scan_id):
         v = ver(f)
         assert v["tier2_agent"] and v["protocol"] == "jwt:EdDSA" and v["attempts"] == 1, v
+        assert v["change_id"] == "tier2b-jwt-EdDSA"
         assert "+func verifyPQ" in f.patch_diff and "mldsa.Verify" in f.patch_diff
         assert not v.get("reverted") and not is_finding_verified_fixed(f)  # still Ed25519 by default
 
@@ -153,7 +155,7 @@ async def test_a_change_that_never_passes_is_not_kept(tmp_path: Path, setup) -> 
     scan_id, repo = await scan(tmp_path)
     await fix_graph.run_fix_pipeline(scan_id)
     assert len(script.prompts) == 3 and "undefined: mldsa.Verfy" in script.prompts[1]
-    assert untouched(repo) and agent.load_saved_change(repo, "jwt:EdDSA") is None
+    assert untouched(repo) and agent.load_saved_change(repo, agent.tier2b_change_id("jwt:EdDSA")) is None
     for f in await findings_of(scan_id):
         v = ver(f)
         assert v["skipped"] and "no change passed the checks after 3 attempt(s)" in v["skip_reason"]

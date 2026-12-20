@@ -11,8 +11,9 @@ from app import db
 from app.api.deps import get_scan_or_404
 from app.api.errors import api_error
 from app.auth import AuthContext, require_permission
-from app.github_pr import GitHubPRError, create_pull_request, create_tier2b_pull_request
+from app.github_pr import GitHubPRError, create_pull_request, create_tier2_pull_request
 from app.graphs import refine_finding_patch
+from app.graphs.tier2_agent import CHANGE_ID_RE
 from app.rate_limit import limit_requests
 from app.schemas import (
     Finding,
@@ -122,26 +123,26 @@ async def open_scan_pr(
     return GitHubPRResponse(scan_id=scan_id, pr_url=pr_url, branch_name=branch_name, title=pr_title)
 
 
-class Tier2bPRRequest(BaseModel):
-    protocol: str = Field(min_length=3, max_length=40, pattern=r"^(jwt|raw):(EdDSA|RSA|ECDSA)$")
+class Tier2PRRequest(BaseModel):
+    change: str = Field(min_length=8, max_length=40, pattern=CHANGE_ID_RE)
 
 
 @router.post(
-    "/api/scans/{scan_id}/tier2b-pr",
+    "/api/scans/{scan_id}/tier2-pr",
     response_model=GitHubPRResponse,
     dependencies=[Depends(limit_requests("public", "RATE_LIMIT_PUBLIC_PER_MIN", 30))],
 )
-async def open_tier2b_pr(
+async def open_tier2_pr(
     scan_id: str,
-    body: Tier2bPRRequest,
+    body: Tier2PRRequest,
     ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> GitHubPRResponse:
-    """Open the pull request for a verified Tier 2b change (one signature protocol), separate from the Tier-1 PR."""
+    """Open the pull request for a verified Tier 2a or Tier 2b change, separate from the Tier-1 PR."""
     scan = await get_scan_or_404(scan_id, ctx)
     await db.emit_event(scan_id=scan_id, event_type=TraceEventType.TOOL_CALL, stage="github_pr", tool_name="github_pr",
-                        message=f"Opening the Tier 2b pull request for {body.protocol}...")
+                        message=f"Opening the Tier 2 pull request for {body.change}...")
     try:
-        res = await create_tier2b_pull_request(scan, body.protocol)
+        res = await create_tier2_pull_request(scan, body.change)
     except GitHubPRError as exc:
         await db.emit_event(scan_id=scan_id, event_type=TraceEventType.ERROR, stage="github_pr", message=exc.detail,
                             payload={"code": exc.code})
@@ -149,11 +150,12 @@ async def open_tier2b_pr(
     updated = []
     for f in scan.findings:
         v = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
-        if v.get("tier2_agent") and v.get("protocol") == body.protocol:
+        if v.get("change_id") == body.change:
             updated.append(f.model_copy(update={"verification_json": {**v, "pr_url": res.pr_url}}))
-    await db.save_findings(scan_id, updated)
+    if updated:
+        await db.save_findings(scan_id, updated)
     await db.emit_event(scan_id=scan_id, event_type=TraceEventType.OBSERVATION, stage="github_pr", tool_name="github_pr",
-                        message=f"Tier 2b pull request opened: {res.pr_url}", payload=res.model_dump())
+                        message=f"Tier 2 pull request opened: {res.pr_url}", payload=res.model_dump())
     return res
 
 

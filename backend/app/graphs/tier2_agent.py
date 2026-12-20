@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -46,6 +48,18 @@ from app.db import emit_event
 from app.graphs.scan_graph import _content_to_text
 
 STAGE = "tier2_agent"
+CHANGE_ID_RE = r"^(?:tier2a-[0-9a-f]{12}|tier2b-(?:jwt|raw)-(?:EdDSA|RSA|ECDSA))$"
+_CHANGE_ID_RE = re.compile(CHANGE_ID_RE)
+
+
+def tier2a_change_id(file_path: str) -> str:
+    """Stable saved-change ID for a Tier 2a config file."""
+    return f"tier2a-{hashlib.sha256(file_path.encode('utf-8')).hexdigest()[:12]}"
+
+
+def tier2b_change_id(protocol_id: str) -> str:
+    """Stable saved-change ID for a Tier 2b signature protocol."""
+    return f"tier2b-{protocol_id.replace(':', '-')}"
 
 
 def _retries() -> int:
@@ -64,14 +78,30 @@ def _agent_router(router: LLMRouter) -> LLMRouter:
     return LLMRouter(dataclasses.replace(router.config, timeout_seconds=max(timeout, router.config.timeout_seconds)))
 
 
-def saved_change_path(repo_local_path: str | Path, protocol_id: str) -> Path:
-    """Where a verified 2b change waits for its pull request (inside .git: ignored by git, removed with the clone)."""
-    return Path(repo_local_path) / ".git" / "quantumpatch" / f"tier2b-{protocol_id.replace(':', '-')}.json"
+def saved_change_path(repo_local_path: str | Path, change_id: str) -> Path:
+    """Where a verified Tier 2 change waits for its pull request (inside .git: ignored by git, removed with the clone)."""
+    if not _CHANGE_ID_RE.fullmatch(change_id):
+        raise ValueError(f"invalid change id: {change_id!r}")
+    return Path(repo_local_path) / ".git" / "quantumpatch" / f"{change_id}.json"
 
 
-def load_saved_change(repo_local_path: str | Path, protocol_id: str) -> dict | None:
+def save_change(repo_local_path: str | Path, change_id: str, data: dict) -> Path:
+    path = saved_change_path(repo_local_path, change_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def remove_saved_change(repo_local_path: str | Path, change_id: str) -> None:
     try:
-        return json.loads(saved_change_path(repo_local_path, protocol_id).read_text(encoding="utf-8"))
+        saved_change_path(repo_local_path, change_id).unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
+
+
+def load_saved_change(repo_local_path: str | Path, change_id: str) -> dict | None:
+    try:
+        return json.loads(saved_change_path(repo_local_path, change_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -163,9 +193,10 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
     agent = _agent_router(router)
     context = await asyncio.to_thread(gather_context, root, protocol, protocols)
     listing = await asyncio.to_thread(list_go_files, root)
+    change_id = tier2b_change_id(protocol_id)
     await _event(scan_id, f"Tier 2b: migrating {protocol.family} {protocol.kind} signatures "
                           f"({len(protocol.signs)} signing, {len(protocol.verifies)} verifying site(s)) with "
-                          f"{agent.config.strong_model}", protocol=protocol_id)
+                          f"{agent.config.strong_model}", protocol=protocol_id, change_id=change_id)
     errors, previous, last_problem = "", None, ""
     for attempt in range(1, _retries() + 2):
         # `context` grows with every file the model reads, so a retry still has them
@@ -203,21 +234,23 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
             continue
         # Passed: keep the change for its own pull request, and give the workspace back untouched.
         diffs = [build_unified_diff(p, b or "", reply.files[p]) for p, b in sorted(before.items())]
-        saved = {"protocol": protocol.to_dict(), "files": reply.files, "summary": reply.summary,
-                 "switch": reply.switch, "rollout": reply.rollout, "rollback": reply.rollback,
-                 "review_checklist": reply.review_checklist, "sandbox": report.to_dict() if report else {},
-                 "attempts": attempt, "finding_ids": [f.id for f in group]}
-        path = saved_change_path(root, protocol_id)
-        await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread(path.write_text, json.dumps(saved), "utf-8")
+        saved = {"kind": "2b", "change_id": change_id, "protocol": protocol.to_dict(), "files": reply.files,
+                 "summary": reply.summary, "switch": reply.switch, "rollout": reply.rollout,
+                 "rollback": reply.rollback, "review_checklist": reply.review_checklist,
+                 "sandbox": report.to_dict() if report else {}, "attempts": attempt,
+                 "finding_ids": [f.id for f in group]}
+        await asyncio.to_thread(save_change, root, change_id, saved)
         await asyncio.to_thread(restore_files, root, before)
         await _event(scan_id, f"Tier 2b: change for {protocol_id} builds and passes its tests "
                               f"({len(reply.files)} file(s), attempt {attempt}); ready for its own pull request",
-                     protocol=protocol_id, attempt=attempt, files=sorted(reply.files), sandbox=report.reason)
+                     protocol=protocol_id, change_id=change_id, attempt=attempt, files=sorted(reply.files),
+                     sandbox=report.reason)
         verification = {"method": f"agent (Tier 2b, {agent.config.strong_model})", "tier2_agent": True,
-                        "protocol": protocol_id, "summary": reply.summary, "switch": reply.switch,
-                        "changed_files": sorted(reply.files), "attempts": attempt,
-                        "sandbox_status": report.status if report else "", "sandbox_reason": report.reason if report else ""}
+                        "change_id": change_id, "protocol": protocol_id, "summary": reply.summary,
+                        "switch": reply.switch, "changed_files": sorted(reply.files), "attempts": attempt,
+                        "sandbox_status": report.status if report else "",
+                        "sandbox_reason": report.reason if report else ""}
         return [f.model_copy(update={"patch_diff": "".join(diffs), "verification_json": verification}) for f in group]
+    await asyncio.to_thread(remove_saved_change, root, change_id)
     return _skip(group, f"Tier 2b: no change passed the checks after {_retries() + 1} attempt(s). Last problem: "
                         f"{last_problem[:400]}", tier2_agent_attempts=_retries() + 1, protocol=protocol_id)
