@@ -28,10 +28,12 @@ from quantumpatch_engine.scanner.hybrid import (
     setting_at,
     tls13_allowed,
 )
+from quantumpatch_engine.scanner.protocols import Protocol, ProtocolMap, Site
 
 CLASS_LABELS = {"config": "2a", "in_repo": "2b", "cross_boundary": "2c"}
 MIN_GO = (1, 24)          # crypto/tls: X25519MLKEM768, on by default when CurvePreferences is nil
 MIN_OPENSSL = (3, 5)      # OpenSSL: ML-KEM and the X25519MLKEM768 hybrid group
+MIN_GO_MLDSA = (1, 27)    # crypto/mldsa (FIPS 204 ML-DSA): Tier 2b uses the standard library only
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class Tier2Assessment:
     tier2_class: str                       # "config" | "in_repo" | "cross_boundary" | ""
     reason: str
     preconditions: tuple[Precondition, ...] = field(default_factory=tuple)
+    protocol: str = ""                     # 2b: the signature protocol (ProtocolMap key), e.g. "jwt:EdDSA"
 
     @property
     def label(self) -> str:
@@ -171,10 +174,57 @@ def _config_preconditions(content: str, setting: KexSetting, file_path: str, rep
     return tuple(out)
 
 
+def _sites(sites: list[Site], limit: int = 4) -> str:
+    out = ", ".join(f"{s.file}:{s.line}" for s in sites[:limit])
+    return out + (f" and {len(sites) - limit} more" if len(sites) > limit else "")
+
+
+def _in_repo_preconditions(protocol: Protocol, protocols: ProtocolMap, file_path: str, repo_root: Path | None,
+                           tier2: Tier2Policy) -> list[Precondition]:
+    pre = [Precondition("both_ends", "Signed and verified in this repository", "met",
+                        f"signed at {_sites(protocol.signs)}; verified at "
+                        f"{_sites([v for v in protocol.verifies if v.family == protocol.family])}"),
+           Precondition("not_published", "No verification keys published for others", "met",
+                        "no JWKS, .well-known or public-key routes found")]
+    if protocol.short_lived:
+        pre.append(Precondition("short_lived", "Signatures expire (none kept long-term)", "met",
+                                "every signing site sets an expiry"))
+    else:
+        pre.append(Precondition("short_lived", "Signatures expire (none kept long-term)", "unknown",
+                                "couldn't see an expiry where these are signed",
+                                "If these signatures are stored or checked by older copies of the software, this is a "
+                                "Tier 2c migration; if not, add an expiry or review the change by hand"))
+    go_mod = _go_mod(repo_root, file_path)
+    declared = _version(tier2.runtime.go)
+    version, source = (declared, "tier2.runtime.go") if declared else _go_version(go_mod)
+    if version is None:
+        pre.append(Precondition("library", f"Go {_fmt(MIN_GO_MLDSA)} or newer (ML-DSA in crypto/mldsa)", "unknown",
+                                "no go.mod found", "Declare tier2.runtime.go in quantumpatch.yaml"))
+    elif version >= MIN_GO_MLDSA:
+        pre.append(Precondition("library", f"Go {_fmt(MIN_GO_MLDSA)} or newer (ML-DSA in crypto/mldsa)", "met",
+                                f"Go {_fmt(version)} ({source})"))
+    else:
+        pre.append(Precondition("library", f"Go {_fmt(MIN_GO_MLDSA)} or newer (ML-DSA in crypto/mldsa)", "unmet",
+                                f"Go {_fmt(version)} ({source})",
+                                f"Upgrade to Go {_fmt(MIN_GO_MLDSA)} or newer (go.mod), then rescan"))
+    if tier2.require_tests:
+        missing = protocols.untested(protocol)
+        if missing:
+            pre.append(Precondition("tests", "Tests cover the verifying code", "unmet",
+                                    f"no Go tests in {', '.join(missing)}",
+                                    "Add tests for the verifying code (or set tier2.require_tests: false)"))
+        else:
+            pre.append(Precondition("tests", "Tests cover the verifying code", "met",
+                                    "Go tests next to every verifying site"))
+    pre.append(_policy_precondition(tier2, "in_repo"))
+    return pre
+
+
 def assess_tier2(content: str, *, algorithm: str, language: str, line_start: int, line_end: int | None = None,
                  file_path: str = "", detector: str = "", data_impact: str = "",
                  repo_root: str | Path | None = None,
-                 policy: PolicyConfig | Tier2Policy | None = None) -> Tier2Assessment:
+                 policy: PolicyConfig | Tier2Policy | None = None,
+                 protocols: ProtocolMap | None = None) -> Tier2Assessment:
     """Which kind of Tier-2 migration a finding is, and (for 2a) its preconditions."""
     if data_impact in {"stored", "external"}:
         who = "existing data" if data_impact == "stored" else "another system"
@@ -190,6 +240,23 @@ def assess_tier2(content: str, *, algorithm: str, language: str, line_start: int
             f"TLS key exchange setting: adding the hybrid {HYBRID_GROUP} group protects recorded traffic against "
             "future quantum computers, and the classical groups stay for older peers",
             _config_preconditions(content, setting, file_path, root, _policy(policy)))
+    protocol = protocols.for_finding(file_path, line_start, algorithm) if protocols and language == "go" else None
+    if protocol is not None and protocol.signs and protocols.published:
+        where = _sites(protocols.published, 2)
+        return Tier2Assessment("cross_boundary", f"this repository publishes verification keys ({where}), so others "
+                                                 "verify these signatures too: migrate with a plan")
+    if protocol is not None and protocol.in_repo:
+        if protocol.certificates:
+            return Tier2Assessment("cross_boundary", "certificates: their signatures are stored and checked by every "
+                                                     f"holder ({', '.join(protocol.certificates[:2])}): migrate with a "
+                                                     "plan")
+        root = Path(repo_root) if repo_root is not None else None
+        return Tier2Assessment(
+            "in_repo",
+            f"{algorithm} signatures ({protocol.kind}) are created and checked only in this repository: verification "
+            "can accept both the old and an ML-DSA signature, with ML-DSA signing behind a switch that starts off",
+            tuple(_in_repo_preconditions(protocol, protocols, file_path, root, _policy(policy))),
+            protocol=protocol.id)
     return Tier2Assessment("", "needs a reviewed code change: no automatic migration for this yet")
 
 

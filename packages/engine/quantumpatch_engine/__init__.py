@@ -9,6 +9,7 @@ from quantumpatch_engine.cbom import build_cbom, generate_cbom
 from quantumpatch_engine.codemod import CodemodResult, apply_deterministic_tier1_fix, codemod_fix
 from quantumpatch_engine.sandbox import SandboxReport, docker_available, run_sandbox
 from quantumpatch_engine.stateful import DataImpact, classify_data_impact
+from quantumpatch_engine.scanner.protocols import Protocol, ProtocolMap, analyze_protocols
 from quantumpatch_engine.tier2 import Precondition, Tier2Assessment, assess_tier2, hybrid_kex_fix
 from quantumpatch_engine.diff_scan import get_git_diff_changed_lines, scan_git_diff
 from quantumpatch_engine.policy import (
@@ -80,6 +81,9 @@ __all__ = [
     "build_executive_report",
     "build_sarif",
     "assess_tier2",
+    "analyze_protocols",
+    "Protocol",
+    "ProtocolMap",
     "classify_data_impact",
     "docker_available",
     "hybrid_kex_fix",

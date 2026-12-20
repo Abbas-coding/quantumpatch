@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 
 # Ensure deterministic offline mode before importing app modules that load .env
-for _var in ("LLM_API_KEYS", "LLM_API_KEY", "LLM_FALLBACK_API_KEYS", "LLM_FALLBACK_API_KEY"):
+for _var in ("LLM_API_KEYS", "LLM_API_KEY", "LLM_FALLBACK_API_KEYS", "LLM_FALLBACK_API_KEY",
+             # never real GitHub credentials in tests (the engine's load_dotenv() can pick up a .env)
+             "GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_BOT_TOKEN", "GITHUB_WEBHOOK_SECRET"):
     os.environ[_var] = " "
 
 

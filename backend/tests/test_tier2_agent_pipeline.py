@@ -1,0 +1,183 @@
+"""Tier 2b in the fix pipeline: the agent's proposal must pass the guardrails, keep the old protocol working and
+pass the sandbox; failures are undone and fed back; success is saved for its own pull request and the workspace
+is given back untouched. The AI and the sandbox are scripted here."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from quantumpatch_engine import scan_repo_detailed
+from quantumpatch_engine.sandbox import CheckRun, SandboxReport
+from quantumpatch_engine.scoring import is_finding_verified_fixed
+
+from app import db
+
+fix_graph = importlib.import_module("app.graphs.fix_graph")
+agent = importlib.import_module("app.graphs.tier2_agent")
+
+JWK = 'package jwk\n\nimport "github.com/golang-jwt/jwt/v5"\n\nvar SigningMethod = &jwt.SigningMethodEd25519{}\n'
+SIGN = ('package cmd\n\nimport (\n\t"time"\n\n\t"github.com/golang-jwt/jwt/v5"\n\t"example.com/app/pkg/jwk"\n)\n\n'
+        'func Mint(key any) (string, error) {\n\tclaims := jwt.RegisteredClaims{ExpiresAt: '
+        'jwt.NewNumericDate(time.Now().Add(time.Hour))}\n\ttoken := jwt.NewWithClaims(jwk.SigningMethod, claims)\n'
+        '\treturn token.SignedString(key)\n}\n')
+VERIFY = ('package web\n\nimport (\n\t"errors"\n\n\t"github.com/golang-jwt/jwt/v5"\n)\n\n'
+          'func Parse(bearer string, pub any) (*jwt.Token, error) {\n'
+          '\treturn jwt.ParseWithClaims(bearer, &jwt.RegisteredClaims{}, func(t *jwt.Token) (interface{}, error) {\n'
+          '\t\tif _, ok := t.Method.(*jwt.SigningMethodEd25519); !ok {\n'
+          '\t\t\treturn nil, errors.New("invalid signing method")\n\t\t}\n\t\treturn pub, nil\n\t})\n}\n')
+VERIFY_TEST = 'package web\n\nimport "testing"\n\nfunc TestParse(t *testing.T) {}\n'
+GOOD = {"pkg/web/auth.go": VERIFY.replace('import (\n\t"errors"\n', 'import (\n\t"crypto/mldsa"\n\t"errors"\n') +
+        "\nfunc verifyPQ(pk *mldsa.PublicKey, m, s []byte) error { return mldsa.Verify(pk, m, s, nil) }\n",
+        "pkg/web/auth_test.go": VERIFY_TEST.replace('import "testing"', 'import (\n\t"crypto/mldsa"\n\t"testing"\n)') +
+        "\nfunc TestPQ(t *testing.T) { _, _ = mldsa.GenerateKey(mldsa.MLDSA65()) }\n"}
+READY = "tier2:\n  auto_pr: true\n  allowed_classes: [config, in_repo]\n"
+
+
+def answer(files: dict[str, str], **extra: object) -> str:
+    return json.dumps({"summary": "accept both", "switch": {"name": "PQJWT", "default": "off"},
+                       "files": [{"path": p, "content": c} for p, c in files.items()],
+                       "rollout": ["deploy", "turn on PQJWT"], "rollback": ["turn off PQJWT"],
+                       "review_checklist": ["new key stored like the old one"], **extra})
+
+
+class Script:
+    """The AI: answers in order, and records what it was asked."""
+
+    def __init__(self, *answers: str) -> None:
+        self.answers, self.prompts = list(answers), []
+
+    async def __call__(self, router, telemetry, messages, label) -> str:
+        self.prompts.append("\n".join(m.content for m in messages))
+        return self.answers.pop(0) if self.answers else answer({})
+
+
+class Sandbox:
+    def __init__(self, *statuses: str) -> None:
+        self.statuses, self.calls = list(statuses), []
+
+    def __call__(self, root, changed, timeout_s=0) -> SandboxReport:
+        self.calls.append((Path(root), list(changed), {p: (Path(root) / p).read_text() for p in changed}))
+        status = self.statuses.pop(0) if self.statuses else "passed"
+        out = "" if status == "passed" else "pkg/web/auth.go:12: undefined: mldsa.Verfy"
+        return SandboxReport(status, "3 of 3 checks passed" if status == "passed" else "the patch breaks go-build",
+                             [CheckRun("go-build", "build", status, 0 if status == "passed" else 1, out)])
+
+
+@pytest.fixture
+def setup(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_API_KEYS", "test-key")
+    monkeypatch.setenv("QP_SANDBOX", "auto")
+    script, sandbox = Script(), Sandbox()
+    monkeypatch.setattr(agent, "_ask", script)
+    monkeypatch.setattr(agent, "run_sandbox", sandbox)
+    monkeypatch.setattr(fix_graph, "run_sandbox", lambda *a, **k: SandboxReport("inconclusive", "not used"))
+    return script, sandbox
+
+
+async def scan(tmp_path: Path, policy: str = READY) -> tuple[str, Path]:
+    repo = tmp_path / "repo"
+    files = {"go.mod": "module example.com/app\n\ngo 1.27\n", "pkg/jwk/jwk.go": JWK, "pkg/cmd/jwt.go": SIGN,
+             "pkg/config/keys.go": "package config\n\n// KEYS_MARKER: where the server keeps its keys\n",
+             "pkg/web/auth.go": VERIFY, "pkg/web/auth_test.go": VERIFY_TEST}
+    if policy:
+        files["quantumpatch.yaml"] = policy
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    for cmd in (["init", "-q"], ["add", "."], ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "x"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True)  # noqa: ASYNC221 - test setup
+    await db.init_db()
+    scan_id = await db.create_scan("https://github.com/o/r")
+    await db.update_scan(scan_id, repo_local_path=str(repo))
+    res = scan_repo_detailed(repo, max_candidates=100, per_algorithm_cap=100)
+    findings = [c.to_finding(scan_id).model_copy(update={"id": f"{scan_id[:6]}_{c.id}"})
+                for c in res.candidates if not c.likely_noise]
+    assert {f.tier2_class for f in findings} == {"in_repo"}, [(f.file_path, f.tier2_class) for f in findings]
+    await db.save_findings(scan_id, findings)
+    return scan_id, repo
+
+
+def ver(f) -> dict:
+    return f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
+
+
+def untouched(repo: Path) -> bool:
+    return subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True,
+                          check=True).stdout.strip() == ""
+
+
+async def findings_of(scan_id: str) -> list:
+    return (await db.get_scan(scan_id)).findings
+
+
+async def test_a_passing_change_is_saved_for_its_own_pr_and_the_workspace_restored(tmp_path: Path, setup) -> None:
+    script, sandbox = setup
+    script.answers = ['{"read": ["pkg/jwk/jwk.go", "../../etc/passwd"]}', answer(GOOD)]
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert "Requested files" in script.prompts[1] and "etc/passwd" not in script.prompts[1].split("Requested files")[1]
+    assert sandbox.calls[0][2] == GOOD                                     # the sandbox saw the patched files
+    assert untouched(repo)                                                 # and the workspace is back to HEAD
+    saved = agent.load_saved_change(repo, "jwt:EdDSA")
+    assert saved["files"] == GOOD and saved["switch"]["name"] == "PQJWT" and saved["rollback"] == ["turn off PQJWT"]
+    for f in await findings_of(scan_id):
+        v = ver(f)
+        assert v["tier2_agent"] and v["protocol"] == "jwt:EdDSA" and v["attempts"] == 1, v
+        assert "+func verifyPQ" in f.patch_diff and "mldsa.Verify" in f.patch_diff
+        assert not v.get("reverted") and not is_finding_verified_fixed(f)  # still Ed25519 by default
+
+
+async def test_rejections_are_undone_and_fed_back(tmp_path: Path, setup) -> None:
+    script, sandbox = setup
+    evil = {**GOOD, "pkg/web/auth.go": GOOD["pkg/web/auth.go"].replace('"crypto/mldsa"', '"crypto/mldsa"\n\t"os/exec"')}
+    drops_old = {**GOOD, "pkg/web/auth.go": "package web\n\nimport \"crypto/mldsa\"\n\nfunc V(pk *mldsa.PublicKey, m, "
+                 "s []byte) error { return mldsa.Verify(pk, m, s, nil) }\n"}
+    script.answers = ['{"read": ["pkg/config/keys.go"]}', answer(evil), answer(drops_old), answer(GOOD)]
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert "os/exec" in script.prompts[2] and "Your previous attempt" in script.prompts[2]
+    assert "KEYS_MARKER" in script.prompts[2]                              # what it read is still there on retry
+    assert "old signatures must keep verifying" in script.prompts[3]
+    assert len(sandbox.calls) == 1 and untouched(repo)                    # rejected ones never reached the sandbox
+    assert {ver(f)["attempts"] for f in await findings_of(scan_id)} == {3}
+
+
+async def test_a_change_that_never_passes_is_not_kept(tmp_path: Path, setup) -> None:
+    script, sandbox = setup
+    script.answers = [answer(GOOD)] * 3
+    sandbox.statuses = ["failed", "failed", "inconclusive"]
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert len(script.prompts) == 3 and "undefined: mldsa.Verfy" in script.prompts[1]
+    assert untouched(repo) and agent.load_saved_change(repo, "jwt:EdDSA") is None
+    for f in await findings_of(scan_id):
+        v = ver(f)
+        assert v["skipped"] and "no change passed the checks after 3 attempt(s)" in v["skip_reason"]
+        assert "sandbox inconclusive" in v["skip_reason"] and f.patch_diff == ""
+
+
+async def test_not_ready_means_no_ai_spend(tmp_path: Path, setup) -> None:
+    script, _ = setup
+    scan_id, _repo = await scan(tmp_path, policy="")
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert script.prompts == []
+    for f in await findings_of(scan_id):
+        assert "not attempted until its preconditions are met" in ver(f)["skip_reason"]
+        assert "tier2.auto_pr: true" in ver(f)["skip_reason"]
+
+
+@pytest.mark.parametrize(("env", "why"), [({"QP_SANDBOX": "off"}, "QP_SANDBOX is off"),
+                                          ({"LLM_API_KEYS": " "}, "needs an AI provider")])
+async def test_no_sandbox_or_no_ai_means_no_change(tmp_path: Path, setup, monkeypatch: pytest.MonkeyPatch,
+                                                   env: dict[str, str], why: str) -> None:
+    script, _ = setup
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert script.prompts == [] and untouched(repo)
+    assert all(why in ver(f)["skip_reason"] for f in await findings_of(scan_id))

@@ -217,11 +217,25 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
         payload={"attempt": attempt_num, "retrying_ids": list(retry_errors.keys())},
     )
 
+    # Tier 2b first, on the clean workspace (its sandbox compares against the original code): an agent migrates
+    # each signature protocol this repository signs and verifies itself. See app/graphs/tier2_agent.py.
+    in_repo_done: dict[str, Finding] = {}
+    in_repo = [f for f in findings if f.tier2_class == "in_repo" and not f.is_false_positive]
+    if in_repo and retry_count == 0:
+        from app.graphs.tier2_agent import run_in_repo_migrations
+
+        in_repo_done = await run_in_repo_migrations(
+            scan_id, repo_local_path, in_repo, router=router, ai_configured=access.is_configured,
+            ai_reason=access.reason, telemetry=telemetry, policy=policy,
+            budget_ok=lambda: access.usable(telemetry))
+
     # Group findings by file_path: run different files in parallel (Sem=3),
     # while running findings inside the same file sequentially to avoid clobbering edits.
     by_file: dict[str, list[Finding]] = {}
-    passthrough: list[Finding] = []
+    passthrough: list[Finding] = list(in_repo_done.values())
     for f in findings:
+        if f.id in in_repo_done:
+            continue
         if f.is_false_positive or (retry_count > 0 and (f.fix_tier != FixTier.TIER_1_AUTO or f.id not in retry_errors)):
             passthrough.append(f)
             continue

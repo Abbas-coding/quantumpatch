@@ -23,6 +23,7 @@ from quantumpatch_engine.scanner import (
     jvm_ast,
 )
 from quantumpatch_engine.scanner.comments import CommentMap
+from quantumpatch_engine.scanner.protocols import analyze_protocols
 from quantumpatch_engine.scanner.hybrid import find_kex_settings
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
@@ -506,7 +507,8 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     return ordered
 
 
-def _set_tier2(c: Candidate, text: str, repo_root: Path | None = None, policy: object | None = None) -> None:
+def _set_tier2(c: Candidate, text: str, repo_root: Path | None = None, policy: object | None = None,
+               protocols: object | None = None) -> None:
     """Classify a Tier-2 finding (2a / 2b / 2c) and, for 2a, check its preconditions."""
     if c.likely_noise or c.fix_tier != "tier_2_review":
         return
@@ -514,7 +516,7 @@ def _set_tier2(c: Candidate, text: str, repo_root: Path | None = None, policy: o
 
     a = assess_tier2(text, algorithm=c.algorithm, language=c.language, line_start=c.line_start, line_end=c.line_end,
                      file_path=c.file_path, detector=c.detector, data_impact=c.data_impact, repo_root=repo_root,
-                     policy=policy)  # type: ignore[arg-type]
+                     policy=policy, protocols=protocols)  # type: ignore[arg-type]
     c.tier2_class, c.tier2_reason = a.tier2_class, a.reason
     c.tier2_preconditions = [p.to_dict() for p in a.preconditions]
 
@@ -577,6 +579,10 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
         policy = load_policy(root)
     except (OSError, ValueError):
         policy = None
+    try:  # who signs and who verifies, across the repository (Tier 2b vs 2c)
+        protocols = analyze_protocols(root, layout.contains)
+    except (OSError, ValueError, RecursionError):
+        protocols = None
     for p, lang in iter_source_files(root):
         text = _read_text(p)
         if text is None:
@@ -589,7 +595,7 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
             if c.fix_tier == "tier_1_auto" and not c.likely_noise and not c.data_impact:
                 _set_data_impact(c, text, root, memo)
             if c.fix_tier == "tier_2_review" and not c.likely_noise:
-                _set_tier2(c, text, root, policy)   # go.mod and the repo's policy can decide preconditions
+                _set_tier2(c, text, root, policy, protocols)   # go.mod, the policy and other files decide
         all_cands.extend(found)
 
     # Finding ids are unique per workspace: salt with root path so rescanning never collides.

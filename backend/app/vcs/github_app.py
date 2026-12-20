@@ -11,6 +11,19 @@ from typing import Any, Protocol
 import httpx
 import jwt
 
+API = "https://api.github.com"
+# What an App token for opening a pull request may do: nothing else, on one repository.
+PR_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+
+class GitHubAppError(Exception):
+    """GitHub refused the App's own credentials (wrong App ID or key) or the token exchange."""
+
+
+def _http(**kw: Any) -> httpx.AsyncClient:
+    """HTTP client for GitHub (tests replace this)."""
+    return httpx.AsyncClient(timeout=15.0, **kw)
+
 
 class VCSProvider(Protocol):
     def verify_webhook_signature(
@@ -57,6 +70,29 @@ class GitHubAppProvider:
         expected = "sha256=" + hmac.new(resolved_secret, payload, hashlib.sha256).hexdigest()
         return hmac.compare_digest(expected, signature_header.strip())
 
+    @property
+    def configured(self) -> bool:
+        return bool(self.app_id and self.private_key_pem)
+
+    def _app_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.mint_app_jwt()}", "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "QuantumPatch"}
+
+    async def installation_for_repo(self, owner: str, repo: str) -> dict[str, Any] | None:
+        """The App's installation on owner/repo ({id, account: {login, type}}), or None if not installed there."""
+        try:
+            headers = self._app_headers()
+        except (ValueError, jwt.PyJWTError) as exc:
+            raise GitHubAppError(f"Can't sign as the GitHub App: {type(exc).__name__}") from exc
+        async with _http() as client:
+            resp = await client.get(f"{API}/repos/{owner}/{repo}/installation", headers=headers)
+        if resp.status_code == 404:
+            return None
+        if resp.status_code != 200:
+            raise GitHubAppError(f"GitHub refused the App's credentials (HTTP {resp.status_code}); check "
+                                 "GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY")
+        return resp.json()
+
     def mint_app_jwt(self) -> str:
         """Create an RS256 GitHub App JWT (valid up to 10 minutes)."""
         if not self.app_id or not self.private_key_pem:
@@ -69,22 +105,28 @@ class GitHubAppProvider:
         }
         return jwt.encode(payload, self.private_key_pem, algorithm="RS256")
 
-    async def get_installation_token(self, installation_id: int) -> str | None:
-        """Exchange an installation ID for a short-lived repository clone/PR token."""
-        if not (self.app_id and self.private_key_pem):
+    async def get_installation_token(
+        self,
+        installation_id: int,
+        repositories: list[str] | None = None,
+        permissions: dict[str, str] | None = None,
+    ) -> str | None:
+        """Exchange an installation ID for a short-lived (1 hour) token, optionally narrowed to some repositories
+        (names, not owner/name) and permissions."""
+        if not self.configured:
             fallback = os.getenv("GITHUB_BOT_TOKEN", "").strip()
             return fallback or None
-        app_jwt = self.mint_app_jwt()
-        headers = {
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        url = f"https://api.github.com/app/installations/{installation_id}/access_tokens"
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, headers=headers)
-            resp.raise_for_status()
-            return resp.json().get("token")
+        body: dict[str, Any] = {}
+        if repositories:
+            body["repositories"] = repositories
+        if permissions:
+            body["permissions"] = permissions
+        url = f"{API}/app/installations/{installation_id}/access_tokens"
+        async with _http() as client:
+            resp = await client.post(url, headers=self._app_headers(), json=body or None)
+        if resp.status_code != 201:
+            raise GitHubAppError(f"GitHub refused an installation token (HTTP {resp.status_code})")
+        return resp.json().get("token")
 
     def build_check_run_payload(
         self,
@@ -128,7 +170,42 @@ class GitHubAppProvider:
             "X-GitHub-Api-Version": "2022-11-28",
         }
         url = f"https://api.github.com/repos/{full_name}/check-runs"
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with _http() as client:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             return resp.json()
+
+
+async def link_installation(full_name: str, org: str) -> dict[str, Any]:
+    """Connect the App's installation on owner/repo to a QuantumPatch organization (id or slug), so that
+    organization's scans of repositories in that installation may open pull requests."""
+    from sqlalchemy import or_, select
+
+    from app import db
+    from app.db.session import _get_sessionmaker
+    from app.models import Organization
+
+    owner, _, repo = full_name.partition("/")
+    if not owner or not repo:
+        raise ValueError("give the repository as owner/repo")
+    app = GitHubAppProvider()
+    if not app.configured:
+        raise GitHubAppError("GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY are not set")
+    await db.init_db()
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        row = (await session.execute(select(Organization).where(or_(Organization.id == org, Organization.slug == org))))\
+            .scalar_one_or_none()
+    if row is None:
+        raise ValueError(f"no organization with id or slug {org!r}")
+    inst = await app.installation_for_repo(owner, repo)
+    if inst is None:
+        raise GitHubAppError(f"the App isn't installed on {full_name}")
+    account = inst.get("account") or {}
+    existing = await db.get_installation_by_github_id(int(inst["id"]))
+    if existing and existing["org_id"] != row.id:
+        raise GitHubAppError(f"installation {inst['id']} is already connected to another organization")
+    return await db.upsert_vcs_installation(installation_id=int(inst["id"]),
+                                            account_login=str(account.get("login") or owner),
+                                            account_type=str(account.get("type") or "User"), org_id=row.id)
+

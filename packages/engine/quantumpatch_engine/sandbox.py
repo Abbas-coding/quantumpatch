@@ -10,15 +10,23 @@ have nothing to do with the patch. Each failing check is therefore run again on 
 (`git archive HEAD`): failing there too makes it *inconclusive*; passing there means the patch broke
 it (*failed*). Only a regression fails a patch.
 
-Checks (offline-capable toolchains): Python `compileall`, Go `build` / `vet` / `test` (useful with
-vendored or standard-library-only modules) and `node --check` on changed JavaScript files. Maven,
-Gradle, .NET and npm need the network for dependencies and are not run.
+Checks (offline-capable toolchains): Python `compileall`, Go `build` / `vet` / `test` (tests of the changed
+packages) and `node --check` on changed JavaScript files. Maven, Gradle, .NET and npm need the network for
+dependencies and are not run.
+
+Go modules: before the offline checks, one `go mod download` step fetches the module's dependencies into a
+volume made for this run. It is the only step with network, and it runs only the Go toolchain (no project code):
+same lock-down otherwise, the code read-only, `GOPROXY` pinned to the public module proxy (QP_SANDBOX_GOPROXY to
+change it) and `GOVCS=*:off`, so a hostile go.mod can't make it fetch from arbitrary hosts. The checks then mount
+that volume read-only with `GOPROXY=off`; a second per-run volume shares the build cache between them. Both
+volumes are removed afterwards. The Go image follows go.mod (`go` / `toolchain`), unless QP_SANDBOX_GO_IMAGE is set.
 """
 
 from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -26,11 +34,15 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 PYTHON_IMAGE = os.environ.get("QP_SANDBOX_PYTHON_IMAGE", "python:3.12-slim")
-GO_IMAGE = os.environ.get("QP_SANDBOX_GO_IMAGE", "golang:1.23")
+GO_IMAGE = os.environ.get("QP_SANDBOX_GO_IMAGE", "golang:1.23")    # when go.mod names no version
+GO_IMAGE_PINNED = bool(os.environ.get("QP_SANDBOX_GO_IMAGE"))
+GOPROXY = os.environ.get("QP_SANDBOX_GOPROXY", "https://proxy.golang.org")
+GOMODCACHE = "/gomod"
+GOCACHE = "/gocache"
 NODE_IMAGE = os.environ.get("QP_SANDBOX_NODE_IMAGE", "node:22-slim")
 DEFAULT_TIMEOUT_S = 300
 OUTPUT_CAP = 20_000          # characters of output kept per run (the tail, where errors are)
@@ -45,6 +57,11 @@ class SandboxCheck:
     command: tuple[str, ...]
     workdir: str = "."              # relative to the repository root (a Go module may live in a subfolder)
     env: tuple[tuple[str, str], ...] = ()
+    network: bool = False           # only the dependency download step ("prefetch") has network
+    volumes: tuple[tuple[str, str, bool], ...] = ()   # (docker volume, mount point, read-only), set per run
+    memory: str = "1g"
+    tmpfs: str = "1g"
+    cpus: str = "1"
 
 
 @dataclass
@@ -97,13 +114,14 @@ def docker_command(check: SandboxCheck, root: Path, name: str) -> list[str]:
     env = [("HOME", "/tmp"), *check.env]
     return [
         "docker", "run", "--rm", "--name", name,
-        "--network", "none",                              # never any network
+        "--network", "bridge" if check.network and check.kind == "prefetch" else "none",   # checks: never
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=1g",
+        "--read-only", "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={check.tmpfs}",
         "--user", "65534:65534",                          # nobody
-        "--memory", "1g", "--memory-swap", "1g", "--cpus", "1",
+        "--memory", check.memory, "--memory-swap", check.memory, "--cpus", check.cpus,
         "--pids-limit", "256", "--ulimit", "nofile=1024:1024",
         "--volume", f"{root}:/src:ro",                    # the copy, read-only
+        *[a for vol, path, ro in check.volumes for a in ("--volume", f"{vol}:{path}{':ro' if ro else ''}")],
         "--workdir", "/src" if check.workdir in {"", "."} else f"/src/{check.workdir}",
         *[a for k, v in env for a in ("--env", f"{k}={v}")],
         "--pull", "missing",
@@ -134,21 +152,60 @@ def plan_checks(root: Path, changed: list[str]) -> list[SandboxCheck]:
             ("python", "-m", "compileall", "-q", "-x", r"(^|/)\.[^/.]", "."),  # skip .git, .venv, not ./
             env=(("PYTHONPYCACHEPREFIX", "/tmp/pycache"),)))
     if ".go" in exts:
-        go_env = (("GOFLAGS", "-buildvcs=false"), ("GOPROXY", "off"), ("GOTOOLCHAIN", "local"),
-                  ("GOCACHE", "/tmp/go-cache"), ("GOPATH", "/tmp/go"), ("CGO_ENABLED", "0"))
-        modules = sorted({_go_module(root, f) for f in changed if f.endswith(".go")} - {None})
+        go_env = (("GOFLAGS", "-buildvcs=false -mod=mod"), ("GOPROXY", "off"), ("GOTOOLCHAIN", "local"),
+                  ("GOMODCACHE", GOMODCACHE), ("GOCACHE", GOCACHE), ("GOPATH", "/tmp/go"), ("CGO_ENABLED", "0"))
+        fetch_env = (("GOFLAGS", "-mod=mod"), ("GOPROXY", GOPROXY), ("GOVCS", "*:off"), ("GOTOOLCHAIN", "local"),
+                     ("GOMODCACHE", GOMODCACHE), ("GOCACHE", "/tmp/go-cache"), ("GOPATH", "/tmp/go"),
+                     ("CGO_ENABLED", "0"), ("GONOSUMDB", ""), ("GOPRIVATE", ""), ("GOINSECURE", ""))
+        go_files = [f for f in changed if f.endswith(".go")]
+        modules = sorted({_go_module(root, f) for f in go_files} - {None})
         for mod in modules:
             suffix = "" if mod == "." else f" ({mod})"
+            image = go_image(root / mod)
+            pkgs = sorted({_go_package(mod, f) for f in go_files if _go_module(root, f) == mod})
+            big = {"memory": "3g", "tmpfs": "2g", "cpus": "2"}
+            if _needs_download(root / mod):
+                checks.append(SandboxCheck(f"go-mod-download{suffix}", "prefetch", image, ("go", "mod", "download"),
+                                           mod, fetch_env, network=True, **big))
             checks += [
-                SandboxCheck(f"go-build{suffix}", "build", GO_IMAGE, ("go", "build", "./..."), mod, go_env),
-                SandboxCheck(f"go-vet{suffix}", "typecheck", GO_IMAGE, ("go", "vet", "./..."), mod, go_env),
-                SandboxCheck(f"go-test{suffix}", "test", GO_IMAGE, ("go", "test", "-count=1", "./..."), mod, go_env),
+                SandboxCheck(f"go-build{suffix}", "build", image, ("go", "build", "./..."), mod, go_env, **big),
+                SandboxCheck(f"go-vet{suffix}", "typecheck", image, ("go", "vet", *pkgs), mod, go_env, **big),
+                SandboxCheck(f"go-test{suffix}", "test", image, ("go", "test", "-count=1", *pkgs), mod, go_env, **big),
             ]
     js = [f for f in changed if Path(f).suffix.lower() in {".js", ".cjs", ".mjs"}]
     if js:
         script = 'for f in "$@"; do node --check "$f" || exit 1; done'
         checks.append(SandboxCheck("node-check", "build", NODE_IMAGE, ("sh", "-c", script, "node-check", *js)))
     return checks
+
+
+def go_image(module_dir: Path) -> str:
+    """golang:<major.minor> for the module's go.mod (`go` / `toolchain`, the higher), else GO_IMAGE."""
+    if GO_IMAGE_PINNED:
+        return GO_IMAGE
+    try:
+        text = (module_dir / "go.mod").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return GO_IMAGE
+    found = [tuple(int(x) for x in m.groups()) for m in
+             re.finditer(r"(?m)^\s*(?:go|toolchain\s+go)\s*(\d+)\.(\d+)", text)]
+    return f"golang:{max(found)[0]}.{max(found)[1]}" if found else GO_IMAGE
+
+
+def _needs_download(module_dir: Path) -> bool:
+    """Dependencies to fetch: a go.sum with entries and no vendor/ folder."""
+    try:
+        has_sums = (module_dir / "go.sum").stat().st_size > 0
+    except OSError:
+        return False
+    return has_sums and not (module_dir / "vendor").is_dir()
+
+
+def _go_package(mod: str, rel: str) -> str:
+    """`./pkg/web` for pkg/web/auth.go in module ".", relative to the module folder."""
+    parent = Path(rel).parent.as_posix()
+    inner = parent if mod == "." else (parent[len(mod) + 1:] if parent.startswith(mod + "/") else "")
+    return "./" + inner if inner and inner != "." else "."
 
 
 def _go_module(root: Path, rel: str) -> str | None:
@@ -220,6 +277,41 @@ def run_sandbox(repo_root: str | Path, changed: list[str] | None = None, *, runn
     if not checks:
         return SandboxReport("inconclusive", "no sandbox checks for the changed files' languages")
 
+    volumes: list[str] = []
+    if any(c.name.startswith("go-") for c in checks):
+        checks, volumes = _with_go_volumes(checks, managed=runner is docker_runner)
+    try:
+        return _run_checks(root, checks, changed, runner, timeout_s, baseline_ref)
+    finally:
+        for vol in volumes:
+            subprocess.run(["docker", "volume", "rm", "-f", vol], capture_output=True, timeout=60, check=False)
+
+
+def _with_go_volumes(checks: list[SandboxCheck], managed: bool) -> tuple[list[SandboxCheck], list[str]]:
+    """Per-run volumes: the module cache (written by the download step, read-only for the checks) and the build
+    cache (shared by the checks). With a test runner, names only."""
+    run_id = uuid.uuid4().hex[:12]
+    mods, cache = f"qp-gomod-{run_id}", f"qp-gocache-{run_id}"
+    if managed:
+        image = next(c.image for c in checks if c.name.startswith("go-"))
+        for vol in (mods, cache):
+            subprocess.run(["docker", "volume", "create", vol], capture_output=True, timeout=60, check=False)
+            subprocess.run(["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN",
+                            "--volume", f"{vol}:/v", "--pull", "missing", image, "chown", "65534:65534", "/v"],
+                           capture_output=True, timeout=600, check=False)
+    out = []
+    for c in checks:
+        if not c.name.startswith("go-"):
+            out.append(c)
+        elif c.kind == "prefetch":
+            out.append(replace(c, volumes=((mods, GOMODCACHE, False),)))
+        else:
+            out.append(replace(c, volumes=((mods, GOMODCACHE, True), (cache, GOCACHE, False))))
+    return out, ([mods, cache] if managed else [])
+
+
+def _run_checks(root: Path, checks: list[SandboxCheck], changed: list[str], runner: Runner, timeout_s: int,
+                baseline_ref: str) -> SandboxReport:
     with tempfile.TemporaryDirectory(prefix="qp-sandbox-") as tmp:
         patched, baseline = Path(tmp) / "patched", Path(tmp) / "baseline"
         _patched_copy(root, patched)
@@ -230,6 +322,10 @@ def run_sandbox(repo_root: str | Path, changed: list[str] | None = None, *, runn
         for check in checks:
             start = time.monotonic()
             code, out = runner(check, patched, timeout_s)
+            if check.kind == "prefetch":     # not a verdict on the patch: offline checks may still decide
+                runs.append(CheckRun(check.name, check.kind, "passed" if code == 0 else "inconclusive", code,
+                                     out[-OUTPUT_CAP:], duration_s=round(time.monotonic() - start, 2)))
+                continue
             run = CheckRun(check.name, check.kind, "passed" if code == 0 else "inconclusive", code, out[-OUTPUT_CAP:])
             if code != 0:
                 if has_baseline:
@@ -243,17 +339,18 @@ def run_sandbox(repo_root: str | Path, changed: list[str] | None = None, *, runn
             runs.append(run)
 
     failed = [r for r in runs if r.status == "failed"]
-    passed = [r for r in runs if r.status == "passed"]
+    passed = [r for r in runs if r.status == "passed" and r.kind != "prefetch"]
+    runs_checked = [r for r in runs if r.kind != "prefetch"]
     if failed:
         names = ", ".join(r.check for r in failed)
         return SandboxReport("failed", f"the patch breaks {names}", runs)
     if passed:
-        unsure = [r.check for r in runs if r.status != "passed"]
+        unsure = [r.check for r in runs_checked if r.status != "passed"]
         note = f" ({', '.join(unsure)} inconclusive: they fail on the original code too)" if unsure else ""
-        return SandboxReport("passed", f"{len(passed)} of {len(runs)} checks passed{note}", runs)
+        return SandboxReport("passed", f"{len(passed)} of {len(runs_checked)} checks passed{note}", runs)
     return SandboxReport("inconclusive", "every check also fails on the original code (dependencies "
                                           "unavailable offline?)", runs)
 
 
-__all__ = ["CheckRun", "SandboxCheck", "SandboxReport", "docker_available", "docker_command", "plan_checks",
-           "run_sandbox"]
+__all__ = ["CheckRun", "SandboxCheck", "SandboxReport", "docker_available", "docker_command", "go_image",
+           "plan_checks", "run_sandbox"]
