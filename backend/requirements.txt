@@ -1,7 +1,7 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 langgraph>=0.2.50
-langchain-openai>=0.2.10
+langchain-openai>=1.8.10
 aiosqlite>=0.20.0
 sqlalchemy[asyncio]>=2.0.35
 alembic>=1.14.0
