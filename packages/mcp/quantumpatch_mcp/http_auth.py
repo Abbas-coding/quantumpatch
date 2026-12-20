@@ -22,7 +22,6 @@ Security model:
 
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import json
 import math
@@ -535,11 +534,12 @@ class APIKeyAuthMiddleware:
             return
 
         if self._rate_limiter is not None and self._rate_limiter.enabled:
-            # Never store raw API keys in memory; use principal ID or a truncated SHA-256 digest.
-            if principal.actor_id:
-                bucket_key = f"{principal.org_id}:{principal.actor_id}"
-            else:
-                bucket_key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
+            # Never store or hash raw API keys in memory; key buckets strictly by verified principal ID.
+            bucket_key = (
+                f"{principal.org_id}:{principal.actor_id}"
+                if principal.actor_id
+                else f"org:{principal.org_id}"
+            )
             allowed, retry_after = self._rate_limiter.check(bucket_key)
             if not allowed:
                 await _send_json_response(
