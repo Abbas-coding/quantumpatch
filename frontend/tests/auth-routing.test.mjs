@@ -59,3 +59,13 @@ test("only personal settings can be accessed without an active organization", ()
     assert.equal(isPersonalSettings(path), false);
   }
 });
+
+test("only the two new workspace pages are valid return destinations", () => {
+  for (const path of ["/app/repos", "/app/findings?severity=high&wave=2&wave=3"]) {
+    assert.equal(safeNext(path), path);
+    assert.equal(new URL(authDestination(false, path), "https://local.invalid").searchParams.get("next"), path);
+  }
+  for (const bad of ["/app/other", "/app/repos/x", "/app/findings#token", "/app/findings//example.org", "/demo"]) {
+    assert.equal(safeNext(bad), "/app");
+  }
+});

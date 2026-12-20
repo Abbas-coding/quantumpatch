@@ -38,6 +38,7 @@ export function PatchRefiner({ scanId, finding }: { scanId: string; finding: Fin
   const refine = useMutation({
     mutationFn: (text: string) => api.refineFinding(scanId, finding.id, { instruction: text }),
     onSuccess: (updatedFinding) => {
+      void qc.invalidateQueries({ queryKey: ["org-findings"] });
       qc.setQueryData<ScanDetail>(["scan", scanId], (old) => {
         if (!old) return old;
         return {
