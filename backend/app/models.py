@@ -404,3 +404,59 @@ class AuthEvent(Base):
     user_agent: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class LLMProvider(Base):
+    """An organization's own AI provider (bring your own key): an OpenAI-compatible endpoint.
+
+    The API key is stored encrypted (app/security/secretbox.py, bound to org and provider id) and never
+    returned by the API: only its last 4 characters.
+    """
+
+    __tablename__ = "llm_providers"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)          # "primary" | "fallback"
+    preset: Mapped[str] = mapped_column(String(32), nullable=False, default="custom")
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    base_url: Mapped[str] = mapped_column(Text, nullable=False)
+    encrypted_key: Mapped[str] = mapped_column(Text, nullable=False)       # "" for keyless local servers
+    key_last4: Mapped[str] = mapped_column(String(8), nullable=False, default="")
+    fast_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    strong_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    # USD per 1M tokens, used to estimate spend against the monthly budget
+    fast_input_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    fast_output_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    strong_input_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    strong_output_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    last_tested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_test_ok: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    last_test_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("uq_llm_providers_org_role", "org_id", "role", unique=True),)
+
+
+class LLMUsage(Base):
+    """What AI calls cost, per organization: the monthly budget is the sum of this month's rows."""
+
+    __tablename__ = "llm_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    scan_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)         # "org" | "platform"
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)        # "triage" | "fix" | "ask" | ...
+    cost_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_llm_usage_org_created", "org_id", "created_at"),)

@@ -68,6 +68,19 @@ from app.db.jobs import (
     get_job,
     reap_expired_jobs,
 )
+from app.db.llm import (
+    ProviderSecret,
+    create_provider,
+    delete_provider,
+    get_provider_secret,
+    list_providers,
+    load_provider_secrets,
+    month_llm_spend,
+    record_llm_usage,
+    record_provider_test,
+    set_org_llm_budget,
+    update_provider,
+)
 from app.db.orgs import (
     DEFAULT_ORG_ID,
     create_org,
@@ -134,6 +147,17 @@ from app.db.vcs import (
 )
 
 __all__ = [
+    "ProviderSecret",
+    "create_provider",
+    "delete_provider",
+    "get_provider_secret",
+    "list_providers",
+    "load_provider_secrets",
+    "month_llm_spend",
+    "record_llm_usage",
+    "record_provider_test",
+    "set_org_llm_budget",
+    "update_provider",
     "IdentityRecord",
     "get_identity_owner",
     "NewIdentity",

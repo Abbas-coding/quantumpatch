@@ -47,7 +47,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
             {allowed ? children : (
               <p role="alert" className="text-mist">
                 {org && !isPersonalSettings(pathname)
-                  ? "Only organization owners and admins can manage invitations and API keys."
+                  ? "Only organization owners and admins can manage invitations, API keys and AI providers."
                   : "Sign in to an account with access to these settings."}
               </p>
             )}

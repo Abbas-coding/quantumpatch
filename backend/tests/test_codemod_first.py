@@ -6,7 +6,6 @@ from __future__ import annotations
 import importlib
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from quantumpatch_engine import scan_text
@@ -93,9 +92,11 @@ TLS_SOURCE = (
 )
 
 
-class ConfiguredRouter:
-    is_configured = True
-    config = SimpleNamespace(strong_model="fake-strong", fast_model="fake-fast")
+def platform_ai(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server's own AI key (the "platform" key): what an organization without its own provider uses."""
+    monkeypatch.setenv("LLM_API_KEYS", "test-key")
+    monkeypatch.setenv("LLM_STRONG_MODEL", "fake-strong")
+    monkeypatch.setenv("LLM_FAST_MODEL", "fake-fast")
 
 
 async def test_ai_is_only_asked_when_no_codemod_applies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,7 +108,7 @@ async def test_ai_is_only_asked_when_no_codemod_applies(tmp_path: Path, monkeypa
         asked.append(finding.line_start)
         return original_content.replace("ssl.PROTOCOL_TLSv1", "ssl.PROTOCOL_TLS_CLIENT")
 
-    monkeypatch.setattr(fix_graph, "LLMRouter", ConfiguredRouter)
+    platform_ai(monkeypatch)
     monkeypatch.setattr(fix_graph, "_generate_remediated_content", fake_ai)
     await fix_graph.run_fix_pipeline(scan_id)
     after = by_line((await db.get_scan(scan_id)).findings)
@@ -129,7 +130,7 @@ async def test_a_tier_2c_finding_gets_a_review_diff_but_is_never_applied(tmp_pat
     async def fake_ai(*, finding, original_content, **_):
         return original_content.replace("hashlib.md5(password.encode())", "argon2_hash(password)")
 
-    monkeypatch.setattr(fix_graph, "LLMRouter", ConfiguredRouter)
+    platform_ai(monkeypatch)
     monkeypatch.setattr(fix_graph, "_generate_remediated_content", fake_ai)
     await fix_graph.run_fix_pipeline(scan_id)
     after = by_line((await db.get_scan(scan_id)).findings)
@@ -148,11 +149,7 @@ async def test_a_patch_that_leaves_the_finding_in_place_is_not_verified(tmp_path
     async def wrong_ai(*, finding, original_content, **_):
         return original_content.replace("b = hashlib.md5(y)", "b = hashlib.sha256(y)")
 
-    class ConfiguredRouter:
-        is_configured = True
-        config = SimpleNamespace(strong_model="fake-strong", fast_model="fake-fast")
-
-    monkeypatch.setattr(fix_graph, "LLMRouter", ConfiguredRouter)
+    platform_ai(monkeypatch)
     monkeypatch.setattr(fix_graph, "_generate_remediated_content", wrong_ai)
     await fix_graph.run_fix_pipeline(scan_id)
     after = by_line((await db.get_scan(scan_id)).findings)

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -99,11 +98,8 @@ async def test_ai_calls_are_limited_and_shared_by_identical_code(tmp_path: Path,
         calls.append(candidate["id"])
         return scan_graph._heuristic_analyze_candidate(scan_id, repo_local_path, candidate)
 
-    class ConfiguredRouter:
-        is_configured = True
-        config = SimpleNamespace(fast_model="fake-model")
-
-    monkeypatch.setattr(scan_graph, "LLMRouter", ConfiguredRouter)
+    monkeypatch.setenv("LLM_API_KEYS", "test-key")   # the server's AI key
+    monkeypatch.setenv("LLM_FAST_MODEL", "fake-fast")
     monkeypatch.setattr(scan_graph, "_run_llm_analyst_loop", fake_llm)
     monkeypatch.setenv("QP_AI_TRIAGE_LIMIT", "5")
     candidates, findings = await run_nodes(tmp_path)

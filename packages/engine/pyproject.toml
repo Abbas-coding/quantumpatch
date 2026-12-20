@@ -21,7 +21,6 @@ dependencies = [
 ai = [
     "langchain-openai>=0.2.10",
     "langgraph>=0.2.50",
-    "litellm>=1.52.0",
     "httpx>=0.27.2",
     "python-dotenv>=1.0.1",
 ]
