@@ -31,6 +31,7 @@ All non-2xx responses ALWAYS return:
 | `GET /api/scans/{id}/report` *(stretch)* | `200` | Executive PQC + Mosca HNDL report (`?format=json` or `?format=markdown` download) |
 | `GET /api/scans/compare?a={id1}&b={id2}` *(stretch)* | `200` | Side-by-side scan comparison (scores, finding deltas, FP %, cost, latency) |
 | `POST /api/scans/{id}/ask` *(stretch)* | `200` | Scan-grounded AI PQC Q&A (`{ question }` → `{ answer, citations, cost_usd }`) |
+| `GET /api/findings` | `200` | Findings across the org's repos (each repo's latest finished scan). Filters, repeatable (OR within, AND across): `repo` (repo key), `wave` 1-3, `severity`, `tier` (`tier_1_auto` / `tier_2_review` / `tier_2c`), `status` (`open` / `fixed` / `suppressed` / `dismissed`), `algorithm`; `q` (path or algorithm substring); `sort` (`risk` default, `severity`, `wave`, `file`, `algorithm`, `repo`); `limit` ≤ 200, `offset`. → `{ items: (Finding & { status, tier, repo_key, repo_id, repo_url, repo_name, scanned_at })[], total, limit, offset, facets: { repo, wave, severity, tier, status, algorithm: { value: count } }, repositories: { key, repo_id, name, repo_url, scan_id, scanned_at }[] }`. `400 INVALID_FILTER` |
 
 ---
 

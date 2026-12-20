@@ -3,6 +3,7 @@
 from app.api.routers import (
     account,
     auth,
+    findings,
     github_auth,
     health,
     members,
@@ -31,6 +32,7 @@ ALL_ROUTERS = [
     scan_events.router,
     remediation.router,
     scan_reports.router,
+    findings.router,
     tls.router,
     orgs.router,
     repos.router,
