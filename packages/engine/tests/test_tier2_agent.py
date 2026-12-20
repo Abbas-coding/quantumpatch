@@ -19,7 +19,7 @@ from quantumpatch_engine.tier2_agent import (
     still_accepts_both,
     user_prompt,
 )
-from tests.test_tier2_in_repo import JWK, SIGN, VERIFY, VERIFY_TEST, soft_serve_like
+from test_tier2_in_repo import JWK, SIGN, VERIFY, VERIFY_TEST, soft_serve_like
 
 GOOD_CODE = VERIFY.replace('import (\n\t"errors"\n', 'import (\n\t"crypto/mldsa"\n\t"errors"\n') + \
     "\nfunc verifyPQ(pk *mldsa.PublicKey, m, s []byte) error { return mldsa.Verify(pk, m, s, nil) }\n"
