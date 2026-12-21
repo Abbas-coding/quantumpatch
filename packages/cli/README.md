@@ -13,3 +13,19 @@ quantumpatch cbom . --out cbom.json --validate
 quantumpatch deps .
 quantumpatch tls-probe cloudflare.com --require-pqc --no-legacy
 ```
+
+## Docker image
+
+Build the multi-stage, non-root CLI image from the repository root:
+
+```bash
+docker build -f packages/cli/Dockerfile -t quantumpatch-cli:local .
+```
+
+Run an offline scan against any local repository mounted read-only:
+
+```bash
+docker run --rm --network none -v "$PWD:/workspace:ro" quantumpatch-cli:local scan /workspace
+```
+
+The container runs as unprivileged user `quantumpatch` (UID `10001`), uses a digest-pinned Python base image, bundles the Tree-sitter parsers offline, and has no network-dependent entrypoint.

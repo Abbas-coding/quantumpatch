@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -312,8 +313,15 @@ def _validate_cbom_dict(cbom: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _cli_version() -> str:
+    try:
+        return importlib.metadata.version("quantumpatch-cli")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.1.0"
+
+
 @click.group()
-@click.version_option(version="0.1.0", prog_name="quantumpatch")
+@click.version_option(version=_cli_version(), prog_name="quantumpatch")
 def cli() -> None:
     """QuantumPatch: Post-Quantum Cryptography scanner, auto-fix verifier, CBOM & TLS probe."""
 
