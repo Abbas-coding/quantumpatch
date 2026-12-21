@@ -220,6 +220,8 @@ REGEX_RULES: list[RegexRule] = [
     # ---------------- JWT
     _r("jwt.rs256", "JWT-RS256", r"""['"](?:RS|PS)(?:256|384|512)['"]""", CODE | {"json", "yaml", "env", "properties"}, 0.85),
     _r("jwt.es256", "JWT-ES256", r"""['"]ES(?:256|384|512)['"]""", CODE | {"json", "yaml", "env", "properties"}, 0.85),
+    _r("jwt.yaml_rs256", "JWT-RS256", r"""^[ \t]*(?i:[\w.-]*alg(?:orithm)?)[ \t]*:[ \t]*(?:RS|PS)(?:256|384|512)(?:[ \t]+#.*)?[ \t]*$""", {"yaml"}, 0.85, re.MULTILINE),
+    _r("jwt.yaml_es256", "JWT-ES256", r"""^[ \t]*(?i:[\w.-]*alg(?:orithm)?)[ \t]*:[ \t]*ES(?:256|384|512)(?:[ \t]+#.*)?[ \t]*$""", {"yaml"}, 0.85, re.MULTILINE),
     # ---------------- WebAuthn / passkeys: COSE algorithm identifiers (RFC 9053)
     # Named constants (SimpleWebAuthn COSEALG, py_webauthn / java-webauthn COSEAlgorithmIdentifier) or the
     # raw numbers in pubKeyCredParams / supportedAlgorithmIDs: -7/-35/-36 ECDSA, -8 EdDSA, -257.. RSA.
@@ -245,7 +247,7 @@ REGEX_RULES: list[RegexRule] = [
     # ---------------- TLS / configs
     _r("tls.legacy_proto", "TLS-Legacy", r"""(?:PROTOCOL_TLSv1(?:_1)?\b|PROTOCOL_SSLv[23]|TLSv1(?:\.1)?_method|ssl_protocols[^;\n]*\b(?:SSLv3|TLSv1(?:\.1)?)(?![.\d])|minVersion\s*[:=]\s*['"]TLSv1(?:\.1)?['"]|secureProtocol\s*[:=]\s*['"](?:TLSv1|SSLv3)|tls\.Version(?:SSL30|TLS1[01])\b|\bSSLv3\b|"TLSv1(?:\.1)?"|\b(?:SSLv[23]_(?:client|server)?_?method|TLSv1(?:_1)?_(?:client|server)_method|SSL3_VERSION|TLS1_VERSION|TLS1_1_VERSION)\b)""", None, 0.85),
     _r("tls.12_max", "TLS-1.2", r"""(?:maxVersion\s*[:=]\s*['"]TLSv1\.2['"]|MaxVersion:\s*tls\.VersionTLS12|ssl_protocols\s+TLSv1\.2\s*;|PROTOCOL_TLSv1_2\b|\bSSL(?:_CTX)?_set_max_proto_version\([^,\n]+,\s*TLS1_2_VERSION\b)""", None, 0.7),
-    _r("tls.weak_cipher", "RC4", r"""ssl_ciphers[^;\n]*(?:RC4|DES|3DES|MD5|NULL|EXPORT)""", CONFIG, 0.8),
+    _r("tls.weak_cipher", "RC4", r"""ssl_ciphers[^;\n]*(?:RC4|DES|3DES|MD5|NULL|EXPORT)""", {"nginx"}, 0.8),
 ]
 
 # Low-confidence "mention" rules (comments, docs strings, variable names). Deliberately noisy:
