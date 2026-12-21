@@ -2,109 +2,64 @@
 
 **Find and fix quantum-vulnerable cryptography in your code — before "harvest now, decrypt later" makes it a breach.**
 
-QuantumPatch scans a codebase for cryptography that quantum computers will break (RSA, ECDH/ECDSA, DH) and
-classical cryptography that is already weak (MD5, SHA-1, DES/3DES, RC4, AES-ECB, legacy TLS, non-cryptographic
-randomness). It scores each finding by harvest-now-decrypt-later risk, groups them into migration waves,
-produces a CycloneDX 1.6 cryptographic bill of materials (CBOM), and generates fixes:
+QuantumPatch scans a codebase for cryptography that quantum computers will break (RSA, ECDH/ECDSA, DH, Ed25519)
+and classical cryptography that is already weak (MD5, SHA-1, DES/3DES, RC4, AES-ECB, legacy TLS,
+non-cryptographic randomness). It combines AST analysis (Python `ast`; optional Tree-sitter for JS/TS,
+Java/Kotlin, Go, C#, and C/C++), regex rules (PHP, Ruby, and other languages), structured config parsers
+(nginx, Terraform/HCL, Kubernetes/Helm YAML), PEM/SSH key and certificate inspection, and manifest/dependency
+auditing.
 
-- **Tier-1** — safe drop-in upgrades (e.g. MD5 → SHA-256, TLS floor → 1.3) that are applied, syntax-checked and
-  re-scanned automatically.
-- **Tier-2** — post-quantum migrations to NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA) proposed as reviewable
-  diffs with a migration plan.
+Each finding is scored by harvest-now-decrypt-later risk, grouped into migration waves, exported to a
+full-inventory CycloneDX 1.6 cryptographic bill of materials (CBOM) and SARIF, and mapped to a fix tier. It
+also includes a live TLS 1.3 and hybrid key-exchange (`X25519MLKEM768`) endpoint probe.
+
+- **Tier 1 (auto-fix)** — safe drop-in upgrades (e.g. MD5 → SHA-256, legacy TLS floor → 1.3) applied
+  codemod-first (with optional AI fallback), verified by syntax checks, re-scan, and an optional
+  network-less Docker sandbox before opening a PR.
+- **Tier 2a (hybrid config)** — explicit TLS key-exchange group upgrades (`X25519MLKEM768` ahead of
+  classical groups in nginx, Go `CurvePreferences`, and OpenSSL configs), gated by runtime and policy
+  preconditions (`tier2.auto_pr: true`, off by default) and opened in a separate PR.
+- **Tier 2b (in-repo migration)** — accept-both post-quantum migrations (starting with Go stdlib
+  `crypto/mldsa`) behind an off-by-default signing switch, verified in a sandbox and opened in a separate PR.
+- **Tier 2c (data & cross-boundary)** — findings where stored data, keys/certificates, or external verifiers
+  depend on the algorithm. Never auto-applied; surfaced with a migration plan and review diff.
 
 > **Status: early alpha (0.x).** APIs, rules and output formats may change between releases.
-> Packages are not yet published to PyPI or the GitHub Marketplace — install from source as shown below.
-
-## Ways to use it
-
-| Surface | Best for |
-|---|---|
-| **CLI** (`quantumpatch`) | Local scans, CBOM/SARIF export, scripting |
-| **GitHub Action / GitLab CI** | PR gates, SARIF in GitHub code scanning, sticky PR summary |
-| **MCP server** (`quantumpatch-mcp`) | Catching weak crypto inside Claude Code, Cursor, Windsurf, VS Code |
-| **Self-hosted app** (`backend` + `frontend`) | Teams: repos, live scan trace, fix PRs, TLS endpoint monitoring |
-
-The deterministic scanner, CBOM and SARIF output need **no LLM and no API key**. AI triage and fix generation use
-**your own LLM provider key** (any OpenAI-compatible endpoint, e.g. Gemini, OpenAI, Groq, OpenRouter, or a local model).
+> The **self-hosted web app** is the primary way to run QuantumPatch today (including a built-in read-only
+> `/demo` view with sample data). The CLI, MCP server, CI integrations, and agent plugins live in this
+> repository in pre-release form and are **not yet published** to PyPI, the GitHub Marketplace, or MCP
+> registries.
 
 ## Quickstart
 
-### CLI
+Run the self-hosted web app with Docker Compose:
 
 ```bash
 git clone https://github.com/Abbas-coding/quantumpatch.git && cd quantumpatch
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
-pip install "./packages/engine[parsers]" ./packages/cli
-
-quantumpatch scan .                                   # table of findings + readiness score
-quantumpatch scan . --format sarif --out results.sarif --cbom-out cbom.json
-quantumpatch scan . --diff origin/main...HEAD --fail-on-tier1   # PR gate: only changed lines
-quantumpatch tls-probe example.com                    # TLS 1.3 + X25519MLKEM768 support
-quantumpatch init                                     # write a quantumpatch.yaml policy
+echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env      # required: signs sessions and CSRF tokens
+echo "QP_MASTER_KEY=$(openssl rand -base64 32)" >> .env  # recommended: encrypts org BYOK AI keys
+cp backend/.env.example backend/.env                     # optional: fallback LLM keys, GitHub OAuth/App, SMTP
+docker compose up --build                                # http://localhost
 ```
 
-Other commands: `quantumpatch fix`, `quantumpatch cbom`, `quantumpatch deps`. Run `quantumpatch --help` for details.
+Deterministic scanning, CBOM, SARIF, TLS probing, and `/demo` need **no LLM and no API key**. AI triage and
+fix generation use **your own OpenAI-compatible provider key** (Gemini, OpenAI, Anthropic, Groq, OpenRouter,
+Mistral, or Ollama), configured per organization in **Settings → AI providers** (encrypted at rest with
+`QP_MASTER_KEY`) or via `backend/.env`.
 
-To install the CLI as a standalone tool without cloning (requires [uv](https://docs.astral.sh/uv/)):
+Authentication is always on in this setup: browsers sign in with session cookies, and API clients use API
+keys. On first start, open the app and complete `/setup` to create the admin account (or set
+`QP_ADMIN_EMAIL` and `QP_ADMIN_PASSWORD` in `backend/.env` to create it automatically). New users join by
+invitation unless you set `QP_SIGNUP_MODE=open`. Email (SMTP settings in `backend/.env.example`) is
+optional: without it, admins share invite links themselves, and a forgotten password is reset on the server
+with `docker compose exec app python -m app.cli reset-password EMAIL`. "Continue with GitHub" appears once
+you set `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` (see `backend/.env.example`). For local
+development outside Docker, `QP_DEV_MODE=true` skips sign-in — never enable it on a server others can reach.
 
-```bash
-uv tool install --with "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
-  "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
-```
-
-### MCP server
-
-```bash
-pip install ./packages/engine ./packages/mcp
-```
-
-```json
-{
-  "mcpServers": {
-    "quantumpatch": { "command": "quantumpatch-mcp", "args": [] }
-  }
-}
-```
-
-Tools: `scan_workspace`, `scan_file`, `scan_git_diff`, `suggest_and_verify_fix`, `generate_cbom`,
-`audit_crypto_dependencies`, `probe_tls_endpoint`. See [`packages/mcp/README.md`](packages/mcp/README.md).
-
-### GitHub Action
-
-```yaml
-- uses: actions/checkout@v6
-  with:
-    fetch-depth: 0
-- uses: Abbas-coding/quantumpatch/integrations/github-action@main
-  with:
-    diff: origin/${{ github.base_ref }}...HEAD
-    fail-on-tier1: "true"
-```
-
-All inputs are documented in [`integrations/github-action/README.md`](integrations/github-action/README.md).
-A GitLab CI template lives in [`integrations/gitlab-ci/`](integrations/gitlab-ci/).
-
-### Self-hosted app
-
-```bash
-echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env   # required: signs sessions and CSRF tokens
-cp backend/.env.example backend/.env                 # optional: LLM provider key(s), GitHub settings
-docker compose up --build                            # http://localhost
-```
-
-Authentication is always on in this setup: browsers sign in, and the CLI, CI and MCP server use API keys.
-On first start, open the app and create the admin account (or set `QP_ADMIN_EMAIL` and `QP_ADMIN_PASSWORD`
-in `backend/.env` to create it automatically). New people join by invitation unless you set
-`QP_SIGNUP_MODE=open`. Email (SMTP settings in `backend/.env.example`) is optional: without it, admins
-share invite links themselves, and a forgotten password is reset on the server with
-`docker compose exec app python -m app.cli reset-password EMAIL`. "Continue with GitHub" appears once you set
-`GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` (see `backend/.env.example`). For local development, `QP_DEV_MODE=true` (in `backend/.env`, outside Docker) skips
-sign-in. Never enable it on a server others can reach.
-
-That starts four containers: Caddy (the only one published), the web app, the API and PostgreSQL.
-Caddy sends `/api/*` to the API and everything else to the web app, so the browser, the CLI and the
-MCP server all use one address (the API is at `http://localhost/api/...`). PostgreSQL stores
-everything and is also the job queue and live-event channel. Database migrations run automatically.
+That starts four containers: Caddy (the only one published), the web app, the API (+ background worker), and
+PostgreSQL. Caddy sends `/api/*` to the API and everything else to the web app, so everything shares one
+origin (`http://localhost/api/...`). PostgreSQL stores data and also serves as the job queue and live-event
+channel. Database migrations run automatically on startup.
 
 On a server with a domain, add `QP_SITE_ADDRESS=qp.example.com` and `QP_PUBLIC_URL=https://qp.example.com`
 to `.env`: Caddy then gets and renews an HTTPS certificate automatically. If port 80 is taken, set
@@ -117,24 +72,41 @@ QP_MODE=api docker compose --profile workers up --build --scale worker=3
 ```
 
 For local development without Docker (the web app's dev server forwards `/api` to a local API),
-see [`frontend/`](frontend/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+see [`frontend/README.md`](frontend/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Other surfaces (from source — not yet published)
+
+These packages and integrations are developed in this repository and are **not yet published** to PyPI, the
+GitHub Marketplace, or MCP registries. Follow each directory's README if you want to run them from a source
+checkout:
+
+| Surface | Path | Notes |
+|---|---|---|
+| **Engine library** | [`packages/engine/README.md`](packages/engine/README.md) | Python scanning, scoring, CBOM, SARIF, policy, verifier, TLS probe, and Tier-2 analysis API |
+| **CLI** | [`packages/cli/README.md`](packages/cli/README.md) | Local scans, CBOM/SARIF export, diff gates, and TLS probing from source |
+| **MCP server** | [`packages/mcp/README.md`](packages/mcp/README.md) | Editor/agent integration (stdio and streamable HTTP) |
+| **Agent plugins** | [`packages/plugins/README.md`](packages/plugins/README.md) | Skills and hooks for Claude Code, Codex, and Antigravity |
+| **GitHub Action** | [`integrations/github-action/README.md`](integrations/github-action/README.md) | PR gates, SARIF upload, and sticky PR summary |
+| **GitLab CI template** | [`integrations/gitlab-ci/README.md`](integrations/gitlab-ci/README.md) | Reusable GitLab merge-request template |
 
 ## Repository layout
 
 ```text
 packages/engine/     core library: scanner, scoring, CBOM, SARIF, policy, verifier, TLS probe, LLM router
-packages/cli/        quantumpatch CLI
-packages/mcp/        MCP server
-integrations/        GitHub Action, GitLab CI template
+packages/cli/        quantumpatch CLI (source-only, unpublished)
+packages/mcp/        MCP server (source-only, unpublished)
+packages/plugins/    agent plugins for Claude Code, Codex, and Antigravity (source-only, unpublished)
+integrations/        GitHub Action and GitLab CI template (source-only, unpublished)
 backend/             FastAPI server + background worker (scan & fix pipelines, GitHub PRs, multi-tenant API)
-frontend/            Next.js web app
+frontend/            Next.js web app (workspace, findings, BYOK settings, /demo)
+deploy/              Caddyfile for the Docker Compose front door
 ```
 
 ## Policy as code
 
-A `quantumpatch.yaml` at the root of a repository controls compliance profile (`NIST_PQC`, `CNSA_2_0`, `EU_PQC`),
-per-path data shelf life, blocked algorithms, CI fail gates and time-boxed suppressions. Generate a starter file
-with `quantumpatch init`.
+A `quantumpatch.yaml` at the root of a repository controls the compliance profile (`NIST_PQC`, `CNSA_2_0`,
+`EU_PQC`), per-path data shelf life, blocked algorithms, CI fail gates, time-boxed suppressions, and opt-in
+`tier2:` settings (including `tier2.auto_pr`, which is off by default).
 
 ## Contributing
 
