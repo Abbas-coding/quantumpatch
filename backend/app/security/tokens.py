@@ -3,17 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import secrets
 from datetime import datetime, timezone
 
 # 32 random bytes = 256 bits, URL-safe base64 (43 characters)
 _TOKEN_BYTES = 32
-
-# Deliberately simple: one "@", no spaces, a dot in the domain. Real validation is
-# "can we deliver mail to it", which only verification emails can prove.
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
 
 class InvalidEmailError(ValueError):
     pass
@@ -30,10 +24,18 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _looks_like_email(value: str) -> bool:
+    """Deliberately simple: one "@", no spaces, a dot inside the domain. Real validation is
+    "can we deliver mail to it", which only verification emails can prove. Plain string checks
+    rather than a regex, whose backtracking gets slow on crafted input."""
+    local, _, domain = value.partition("@")
+    return bool(local) and "@" not in domain and "." in domain[1:-1] and not any(c.isspace() for c in value)
+
+
 def normalize_email(email: str) -> str:
     """Trim and lower-case, so 'Alice@Example.com' and 'alice@example.com' are one account."""
     cleaned = (email or "").strip().lower()
-    if len(cleaned) > 320 or not _EMAIL_RE.match(cleaned):
+    if len(cleaned) > 320 or not _looks_like_email(cleaned):
         raise InvalidEmailError("Enter a valid email address.")
     return cleaned
 

@@ -85,6 +85,19 @@ def test_normalize_email() -> None:
             normalize_email(bad)
 
 
+@pytest.mark.parametrize("good", ["a@b.co", "a+tag@mail.example.com", "a@b..c", "x" * 314 + "@b.com"])
+def test_email_shape_accepted(good: str) -> None:
+    assert normalize_email(good) == good
+
+
+@pytest.mark.parametrize(
+    "bad", ["@b.co", "a@", "a@b", "a@.co", "a@b.", "a@@b.co", "a@b.co@c.de", "a b@c.de", "a@b\t.co", "x" * 315 + "@b.com"]
+)
+def test_email_shape_refused(bad: str) -> None:
+    with pytest.raises(InvalidEmailError):
+        normalize_email(bad)
+
+
 # --------------------------------------------------------------------------- users & memberships
 
 
