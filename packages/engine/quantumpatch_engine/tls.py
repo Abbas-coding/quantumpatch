@@ -170,6 +170,40 @@ def _cert_details(der: bytes | None) -> dict[str, Any]:
     return out
 
 
+def _resolve_public(domain: str, port: int) -> list[tuple[Any, ...]]:
+    """Resolve `domain` once and return its addresses, refusing if any of them isn't public."""
+    try:
+        infos = socket.getaddrinfo(domain, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise TLSProbeError(f"Could not resolve {domain}", "DNS_ERROR") from exc
+    for *_, sockaddr in infos:
+        ip = ipaddress.ip_address(str(sockaddr[0]).split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            raise TLSProbeError(f"{domain} resolves to a non-public address", "FORBIDDEN_TARGET")
+    return infos
+
+
+def _connect(addrs: list[tuple[Any, ...]], timeout: float) -> socket.socket:
+    """Connect to the first reachable address from `_resolve_public`.
+
+    Takes addresses, never a host name: a second DNS lookup could return a different, internal address
+    than the one that was checked (DNS rebinding).
+    """
+    error: OSError | None = None
+    for family, kind, proto, _, sockaddr in addrs:
+        sock = None
+        try:
+            sock = socket.socket(family, kind, proto)
+            sock.settimeout(timeout)
+            sock.connect(sockaddr)
+            return sock
+        except OSError as exc:
+            error = exc
+            if sock is not None:
+                sock.close()
+    raise error or OSError("no address to connect to")
+
+
 def _permissive_context() -> ssl.SSLContext:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
@@ -181,22 +215,24 @@ def _permissive_context() -> ssl.SSLContext:
     return ctx
 
 
-def _classic_probe(domain: str, port: int) -> dict[str, Any]:
+def _classic_probe(domain: str, addrs: list[tuple[Any, ...]]) -> dict[str, Any]:
     try:
-        return _classic_handshake(domain, port, None)
+        return _classic_handshake(domain, addrs, None)
     except ssl.SSLError:
-        out = _classic_handshake(domain, port, _permissive_context())
+        out = _classic_handshake(domain, addrs, _permissive_context())
         out["classic_fallback"] = "permissive (TLS1.0+, SECLEVEL=0)"
         return out
 
 
-def _classic_handshake(domain: str, port: int, ctx: ssl.SSLContext | None) -> dict[str, Any]:
+def _classic_handshake(
+    domain: str, addrs: list[tuple[Any, ...]], ctx: ssl.SSLContext | None
+) -> dict[str, Any]:
     if ctx is None:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     t0 = time.perf_counter()
-    with socket.create_connection((domain, port), timeout=TIMEOUT_S) as raw:
+    with _connect(addrs, TIMEOUT_S) as raw:
         with ctx.wrap_socket(raw, server_hostname=domain) as tls:
             cipher = tls.cipher()
             der = tls.getpeercert(binary_form=True)
@@ -252,8 +288,8 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
     return buf
 
 
-def _pqc_probe(domain: str, port: int) -> dict[str, Any]:
-    with socket.create_connection((domain, port), timeout=TIMEOUT_S) as sock:
+def _pqc_probe(domain: str, addrs: list[tuple[Any, ...]]) -> dict[str, Any]:
+    with _connect(addrs, TIMEOUT_S) as sock:
         sock.sendall(_client_hello(domain))
         header = _recv_exact(sock, 5)
         rtype, _ver, length = header[0], header[1:3], struct.unpack(">H", header[3:5])[0]
@@ -318,9 +354,11 @@ def _legacy_client_hello(domain: str, version: int) -> bytes:
     return b"\x16\x03\x01" + struct.pack(">H", len(handshake)) + handshake
 
 
-def _legacy_probe_one(domain: str, port: int, version: int) -> tuple[bool | None, str]:
+def _legacy_probe_one(
+    domain: str, addrs: list[tuple[Any, ...]], version: int
+) -> tuple[bool | None, str]:
     try:
-        with socket.create_connection((domain, port), timeout=LEGACY_TIMEOUT_S) as sock:
+        with _connect(addrs, LEGACY_TIMEOUT_S) as sock:
             sock.sendall(_legacy_client_hello(domain, version))
             header = _recv_exact(sock, 5)
             rtype, length = header[0], struct.unpack(">H", header[3:5])[0]
@@ -340,9 +378,9 @@ def _legacy_probe_one(domain: str, port: int, version: int) -> tuple[bool | None
     return False, f"unexpected record type {rtype}"
 
 
-def _legacy_probe(domain: str, port: int) -> dict[str, Any]:
+def _legacy_probe(domain: str, addrs: list[tuple[Any, ...]]) -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=len(LEGACY_VERSIONS)) as ex:
-        futs = {name: ex.submit(_legacy_probe_one, domain, port, v) for name, v in LEGACY_VERSIONS.items()}
+        futs = {name: ex.submit(_legacy_probe_one, domain, addrs, v) for name, v in LEGACY_VERSIONS.items()}
         res = {name: f.result() for name, f in futs.items()}
     return {
         "legacy_versions": {name: r[0] for name, r in res.items()},
@@ -392,20 +430,13 @@ def probe_tls_sync(domain: str, port: int = 443) -> dict[str, Any]:
     domain = re.sub(r"^https?://", "", domain).split("/")[0].split(":")[0]
     if not _DOMAIN_RE.match(domain):
         raise TLSProbeError(f"Invalid domain: {domain!r}", "INVALID_DOMAIN")
-    try:
-        infos = socket.getaddrinfo(domain, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise TLSProbeError(f"Could not resolve {domain}", "DNS_ERROR") from exc
-    for *_, sockaddr in infos:
-        ip = ipaddress.ip_address(str(sockaddr[0]).split("%")[0])
-        if not ip.is_global or ip.is_multicast:
-            raise TLSProbeError(f"{domain} resolves to a non-public address", "FORBIDDEN_TARGET")
+    addrs = _resolve_public(domain, port)
     raw: dict[str, Any] = {}
     t0 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=3) as ex:
-        f_classic = ex.submit(_classic_probe, domain, port)
-        f_pqc = ex.submit(_pqc_probe, domain, port)
-        f_legacy = ex.submit(_legacy_probe, domain, port)
+        f_classic = ex.submit(_classic_probe, domain, addrs)
+        f_pqc = ex.submit(_pqc_probe, domain, addrs)
+        f_legacy = ex.submit(_legacy_probe, domain, addrs)
         try:
             raw.update(f_classic.result())
         except (OSError, ssl.SSLError) as exc:
