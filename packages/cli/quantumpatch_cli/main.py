@@ -31,6 +31,7 @@ from quantumpatch_engine import (
     render_starter_policy_yaml,
     rescore_findings,
     run_sandbox,
+    safe_resolve_path,
     scan_git_diff,
     scan_repo_detailed,
     verify_patch,
@@ -499,6 +500,43 @@ def scan_cmd(
         raise click.exceptions.Exit(1)
 
 
+def _resolve_writable_repo_file(root: Path, rel_path: str) -> Path | None:
+    """Resolve ``rel_path`` strictly inside ``root`` and refuse any symlink or path escape."""
+    if not rel_path or "\x00" in rel_path:
+        return None
+    normalized = rel_path.replace("\\", "/")
+    if Path(rel_path).is_absolute() or normalized.startswith("/"):
+        return None
+    parts = [p for p in normalized.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        return None
+
+    cursor = root
+    for part in parts:
+        cursor = cursor / part
+        try:
+            if cursor.is_symlink():
+                return None
+        except OSError:
+            return None
+
+    try:
+        resolved = safe_resolve_path(root, "/".join(parts))
+        if resolved.is_symlink() or not resolved.is_file():
+            return None
+        return resolved
+    except (OSError, ValueError):
+        return None
+
+
+def _verif_to_dict(verif: Any) -> dict[str, Any]:
+    if isinstance(verif, dict):
+        return dict(verif)
+    if hasattr(verif, "model_dump"):
+        return verif.model_dump()
+    return {}
+
+
 @cli.command("fix")
 @click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--tier1/--no-tier1", default=True, help="Apply deterministic Tier-1 upgrades (Tier-2 is never auto-applied).")
@@ -557,9 +595,18 @@ def fix_cmd(
             updated_findings.append(f)
             continue
 
-        target_file = (root / f.file_path).resolve()
-        if not target_file.is_file():
+        target_file = _resolve_writable_repo_file(root, f.file_path)
+        if target_file is None:
             updated_findings.append(f)
+            results_summary.append(
+                {
+                    "file_path": f.file_path,
+                    "line_start": f.line_start,
+                    "algorithm": f.algorithm,
+                    "status": "skipped_unsafe_path",
+                    "reason": "Refused to modify symlink, missing file, or path outside workspace root.",
+                }
+            )
             continue
 
         cur_text = staged_texts.get(f.file_path)
@@ -675,20 +722,33 @@ def _sandbox_fixed_files(root: Path, dry_run: bool, originals: dict[str, bytes],
         return {"status": "skipped", "reason": "--dry-run writes nothing to build", "checks": []}, findings
     if not applied:
         return {"status": "skipped", "reason": "no fixes were applied", "checks": []}, findings
-    report = run_sandbox(root, applied)
+    try:
+        report = run_sandbox(root, applied)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "unavailable", "reason": f"sandbox failed to run: {exc}", "checks": []}, findings
     if report.status == "failed":
         named = {f for f in applied if any(f in r.output for r in report.regressions)} or set(applied)
         for rel in named:
-            (root / rel).write_bytes(originals[rel])
+            rollback_target = _resolve_writable_repo_file(root, rel)
+            if rollback_target is not None and rel in originals:
+                rollback_target.write_bytes(originals[rel])
         for item in results:
             if item["file_path"] in named and item["status"] in {"applied", "applied_unverified"}:
                 item["status"] = "reverted_by_sandbox"
                 item["reason"] = report.reason
         findings = [
-            f.model_copy(update={"verification_json": {
-                **(f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()),
-                "reverted": True, "sandbox": "failed", "sandbox_ok": False}})
-            if f.file_path in named and f.patch_diff else f
+            f.model_copy(
+                update={
+                    "verification_json": {
+                        **_verif_to_dict(f.verification_json),
+                        "reverted": True,
+                        "sandbox": "failed",
+                        "sandbox_ok": False,
+                    }
+                }
+            )
+            if f.file_path in named and (f.patch_diff or f.verification_json is not None)
+            else f
             for f in findings
         ]
     return report.to_dict(), findings
