@@ -249,3 +249,43 @@ def test_analyzer_failures_fall_back_to_the_regex_rules(monkeypatch) -> None:
     nginx = "ssl_protocols TLSv1 TLSv1.1;\n"
     assert {(c.line_start, c.algorithm, c.detector) for c in scan_text("etc/nginx/nginx.conf", nginx)} == {
         (1, "TLS-Legacy", "regex")}
+
+
+def test_tls_weak_cipher_regex_scoped_to_nginx() -> None:
+    # Positive: nginx config still catches weak ssl_ciphers / proxy_ssl_ciphers via regex
+    assert found("proxy_ssl_ciphers RC4-MD5;\n", "etc/nginx/nginx.conf") == {(1, "RC4")}
+    # Negative: non-nginx config files must not trigger the nginx ssl_ciphers RC4 regex
+    assert found('ssl_ciphers: "HIGH:!RC4:!MD5"\n', "config.yaml") == set()
+    assert found('{"ssl_ciphers": "HIGH:!RC4:!MD5"}\n', "settings.json") == set()
+    assert found('ssl_ciphers = "HIGH:!RC4:!MD5"\n', "app.toml") == set()
+    assert found('ssl_ciphers = HIGH:!RC4:!MD5\n', "server.ini") == set()
+    assert found('ssl_ciphers = "HIGH:!RC4:!MD5"\n', "infra/main.tf") == set()
+    assert found('ssl_ciphers = "RC4-SHA"\n', "openssl.cnf") == set()
+
+
+def test_yaml_unquoted_jwt_algorithms() -> None:
+    cfg = """jwt:
+  algorithm: RS256
+  signing_algorithm: PS384 # legacy
+  alg: ES256
+  # algorithm: RS512
+  jws-alg: ES512
+  safe_alg: EdDSA
+  description: supports RS256 and ES256 tokens
+  model: PS2560
+  code: rs256
+"""
+    assert found(cfg, "config/auth.yaml") == {
+        (2, "JWT-RS256"),
+        (3, "JWT-RS256"),
+        (4, "JWT-ES256"),
+        (6, "JWT-ES256"),
+    }
+    # OpenAPI specs remain marked likely_noise
+    openapi = """openapi: 3.0.3
+info:
+  title: test
+x-jwt:
+  algorithm: RS256
+"""
+    assert found(openapi, "openapi.yaml") == set()
