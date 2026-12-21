@@ -1,0 +1,160 @@
+name: Release Packages (Dry Run)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_testpypi:
+        description: "Upload built distributions to TestPyPI via Trusted Publishing (requires 'testpypi' environment)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-test:
+    name: Verify version and run package tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Verify unified version and changelog
+        env:
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: |
+          if [ -n "$TAG_NAME" ]; then
+            python integrations/release/check_release.py --tag "$TAG_NAME"
+          else
+            python integrations/release/check_release.py
+          fi
+      - name: Install engine, CLI, and MCP with test dependencies
+        run: |
+          pip install -e "./packages/engine[dev,parsers]"
+          pip install -e "./packages/cli[dev]"
+          pip install -e "./packages/mcp[dev]"
+      - name: Run engine, CLI, MCP, plugin, and integration tests
+        run: |
+          pytest -c packages/engine/pyproject.toml packages/engine/tests -q
+          QP_PARSERS=off pytest -c packages/engine/pyproject.toml packages/engine/tests -q
+          pytest -c packages/cli/pyproject.toml packages/cli/tests -v
+          pytest -c packages/mcp/pyproject.toml packages/mcp/tests -v
+          python packages/plugins/scripts/sync_shared.py --check
+          pytest packages/plugins/tests -v
+          pytest integrations/tests -v
+
+  build-packages:
+    name: Build wheels, sdists, and provenance attestations
+    needs: verify-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Install build and validation tools
+        run: pip install --quiet build twine
+      - name: Build wheels and sdists for engine, CLI, and MCP
+        run: |
+          mkdir -p dist
+          python -m build --outdir dist packages/engine
+          python -m build --outdir dist packages/cli
+          python -m build --outdir dist packages/mcp
+      - name: Validate package metadata and wheel contents
+        run: |
+          twine check --strict dist/*
+          python integrations/release/check_release.py --dist-dir dist
+      - name: Smoke-test installing built wheels in a clean virtualenv
+        run: |
+          python -m venv /tmp/smoke-venv
+          /tmp/smoke-venv/bin/pip install --quiet dist/quantumpatch_engine-*.whl dist/quantumpatch_cli-*.whl dist/quantumpatch_mcp-*.whl
+          /tmp/smoke-venv/bin/quantumpatch --version
+          /tmp/smoke-venv/bin/quantumpatch-mcp --help > /dev/null
+      - name: Generate GitHub build provenance attestations
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist/*"
+      - name: Upload built distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dists
+          path: dist/
+          retention-days: 14
+
+  build-cli-docker:
+    name: Build and smoke-test CLI Docker image
+    needs: verify-and-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build CLI Docker image
+        run: docker build -f packages/cli/Dockerfile -t quantumpatch-cli:release .
+      - name: Verify non-root user and offline CLI execution
+        run: |
+          UID_OUT="$(docker run --rm --network none --entrypoint id quantumpatch-cli:release -u)"
+          test "$UID_OUT" != "0"
+          docker run --rm --network none quantumpatch-cli:release --version
+          mkdir -p /tmp/cli-docker-smoke
+          printf 'import hashlib\nh = hashlib.md5(b"demo").hexdigest()\n' > /tmp/cli-docker-smoke/app.py
+          docker run --rm --network none -v /tmp/cli-docker-smoke:/workspace:ro quantumpatch-cli:release scan /workspace --format json --min-score 0
+
+  publish-testpypi:
+    name: Publish to TestPyPI (opt-in dry run)
+    needs: [ build-packages, build-cli-docker ]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_testpypi == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-dists
+          path: dist/
+      - name: Publish distributions to TestPyPI via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@ec4db0b4ddc65acdf4bff5fa45ac92d78b56bdf0 # v1.9.0
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+          attestations: true
+
+  publish-pypi:
+    name: Publish to PyPI (disabled until naming is finalized)
+    needs: [ build-packages, build-cli-docker ]
+    # Real PyPI publishing stays OFF until the final project name is decided.
+    # When ready to publish:
+    #   1. Register Trusted Publishers on PyPI for this repo + environment 'release'.
+    #   2. Replace `false` below with: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: release
+      url: https://pypi.org/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-dists
+          path: dist/
+      - name: Publish distributions to PyPI via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@ec4db0b4ddc65acdf4bff5fa45ac92d78b56bdf0 # v1.9.0
+        with:
+          packages-dir: dist/
+          attestations: true

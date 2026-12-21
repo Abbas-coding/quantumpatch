@@ -215,12 +215,79 @@ def test_security_workflow_and_supporting_configs_present() -> None:
 
 
 def test_dockerfiles_pin_base_images_by_digest() -> None:
-    for rel in ("backend/Dockerfile", "frontend/Dockerfile"):
+    for rel in ("backend/Dockerfile", "frontend/Dockerfile", "packages/cli/Dockerfile"):
         path = REPO_ROOT / rel
         from_lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip().upper().startswith("FROM ")]
         assert from_lines, f"No FROM instructions found in {rel}"
         for line in from_lines:
             assert DOCKER_DIGEST_RE.match(line), f"{rel} has unpinned base image: {line}"
+
+    # CLI Dockerfile must be multi-stage, non-root, and have no network-dependent entrypoint
+    cli_docker = (REPO_ROOT / "packages/cli/Dockerfile").read_text(encoding="utf-8")
+    assert cli_docker.upper().count("FROM ") >= 2
+    assert "USER quantumpatch" in cli_docker
+    assert 'ENTRYPOINT ["quantumpatch"]' in cli_docker
+    assert "pip install" not in cli_docker.split("ENTRYPOINT", 1)[1]
+
+
+def test_release_workflow_and_hygiene_script(tmp_path: Path) -> None:
+    import importlib.util
+    import zipfile
+
+    release_yml = REPO_ROOT / ".github" / "workflows" / "release.yml"
+    data = yaml.safe_load(release_yml.read_text(encoding="utf-8"))
+    jobs = data["jobs"]
+    for required_job in ("verify-and-test", "build-packages", "build-cli-docker", "publish-testpypi", "publish-pypi"):
+        assert required_job in jobs
+
+    # Real PyPI publishing MUST remain disabled until final naming is decided, and use Trusted Publishing (no tokens)
+    pypi_job = jobs["publish-pypi"]
+    assert pypi_job["if"] == "${{ false }}"
+    assert pypi_job["environment"]["name"] == "release"
+    assert pypi_job["permissions"]["id-token"] == "write"
+    release_text = release_yml.read_text(encoding="utf-8")
+    assert "PYPI_API_TOKEN" not in release_text
+    assert "secrets." not in release_text
+
+    # Build job must run twine check, wheel hygiene verification, and GitHub build provenance attestations
+    build_steps = jobs["build-packages"]["steps"]
+    build_run = "\n".join(s.get("run", "") for s in build_steps)
+    assert "twine check --strict" in build_run
+    assert "check_release.py --dist-dir" in build_run
+    assert any(str(s.get("uses", "")).startswith("actions/attest-build-provenance@") for s in build_steps)
+
+    # CLI Docker job must verify non-root UID and offline execution
+    docker_run = "\n".join(s.get("run", "") for s in jobs["build-cli-docker"]["steps"])
+    assert "packages/cli/Dockerfile" in docker_run
+    assert "--network none" in docker_run
+
+    # Load and test integrations/release/check_release.py directly
+    script_path = INTEGRATIONS_ROOT / "release" / "check_release.py"
+    spec = importlib.util.spec_from_file_location("check_release", script_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    version = mod.verify_unified_version(REPO_ROOT)
+    assert mod.verify_unified_version(REPO_ROOT, tag=f"v{version}") == version
+
+    import pytest
+
+    with pytest.raises(ValueError, match="does not match"):
+        mod.verify_unified_version(REPO_ROOT, tag="v9.9.9")
+
+    # Verify wheel hygiene check catches tests/ and .env leaks
+    dist_ok = tmp_path / "dist_ok"
+    dist_ok.mkdir()
+    for name in ("quantumpatch_engine", "quantumpatch_cli", "quantumpatch_mcp"):
+        with zipfile.ZipFile(dist_ok / f"{name}-{version}-py3-none-any.whl", "w") as zf:
+            zf.writestr(f"{name}/__init__.py", "")
+    assert len(mod.verify_wheels(dist_ok, version)) == 3
+
+    with zipfile.ZipFile(dist_ok / f"quantumpatch_cli-{version}-py3-none-any.whl", "a") as zf:
+        zf.writestr("tests/test_leak.py", "")
+    with pytest.raises(ValueError, match="Forbidden test/fixture"):
+        mod.verify_wheels(dist_ok, version)
 
 
 def test_base_branch_policy_blocks_pr_tampering_with_gates_and_tier2(tmp_path: Path) -> None:
