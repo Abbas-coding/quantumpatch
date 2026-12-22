@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from .netguard import public_only_async_client
+from .retry import with_retries
 
 load_dotenv()
 
@@ -188,6 +189,10 @@ class LLMRouter:
 
         if tools:
             clients = [c.bind_tools(tools) for c in clients]
+        # Each provider retries passing failures (rate limits, overload, timeouts) on its own first; only when
+        # it gives up does the fallback provider take over.
+        hosts = [self.config.base_url, self.config.fallback_base_url]
+        clients = [with_retries(c, label=_host(hosts[i])) for i, c in enumerate(clients)]
 
         primary = clients[0]
         if len(clients) > 1:
@@ -214,6 +219,12 @@ class LLMRouter:
             out_rate = self.config.fast_output_cost_per_1m
         cost = (prompt_tokens / 1_000_000.0) * in_rate + (completion_tokens / 1_000_000.0) * out_rate
         return round(cost, 6)
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).hostname or "AI provider"
 
 
 def get_fast_llm(temperature: float = 0.0) -> Any:

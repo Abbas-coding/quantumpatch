@@ -125,8 +125,12 @@ async def test_router_uses_the_guarded_client_for_public_only_configs() -> None:
                          fast_input_cost_per_1m=0, fast_output_cost_per_1m=0, strong_input_cost_per_1m=0,
                          strong_output_cost_per_1m=0, timeout_seconds=5, public_only=public_only)
 
-    guarded = LLMRouter(config(True)).fast()
-    plain = LLMRouter(config(False)).fast()
+    def client(public_only: bool):
+        r = LLMRouter(config(public_only))
+        r.fast()  # builds without error
+        return r._make_client(model="m", api_key="k", base_url=r.config.base_url, temperature=0)
+
+    guarded, plain = client(True), client(False)
     assert isinstance(guarded.http_async_client._transport, PublicOnlyTransport)
     assert not isinstance(plain.http_async_client._transport, PublicOnlyTransport)
 

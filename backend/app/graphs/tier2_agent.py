@@ -22,6 +22,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from quantumpatch_engine.llm import CostTelemetry, LLMRouter
+from quantumpatch_engine.llm.retry import is_provider_error
 from quantumpatch_engine.policy import PolicyConfig
 from quantumpatch_engine.sandbox import run_sandbox
 from quantumpatch_engine.scanner.layout import detect_test_layout
@@ -200,7 +201,20 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
     errors, previous, last_problem = "", None, ""
     for attempt in range(1, _retries() + 2):
         # `context` grows with every file the model reads, so a retry still has them
-        reply = await _propose(agent, telemetry, root, protocol, context, errors, previous, listing, budget_ok)
+        try:
+            reply = await _propose(agent, telemetry, root, protocol, context, errors, previous, listing, budget_ok)
+        except Exception as exc:
+            if not is_provider_error(exc):
+                raise
+            # Retries (and the fallback provider, if any) are already used up: skip Tier 2b, keep the rest of
+            # the run. Nothing was applied yet, so the workspace is untouched.
+            await asyncio.to_thread(remove_saved_change, root, change_id)
+            reason = f"{type(exc).__name__}{f' {exc.status_code}' if hasattr(exc, 'status_code') else ''}"
+            await _event(scan_id, f"Tier 2b attempt {attempt}: the AI provider didn't answer ({reason}); "
+                                  "skipping Tier 2b for now", protocol=protocol_id, attempt=attempt)
+            return _skip(group, f"Tier 2b skipped: the AI provider didn't answer ({reason}) after retries. "
+                                "Run the fix again later, or add a fallback provider in Settings > AI providers.",
+                         protocol=protocol_id, provider_error=reason)
         if isinstance(reply, str):
             last_problem = reply
             await _event(scan_id, f"Tier 2b attempt {attempt}: {reply}", protocol=protocol_id, attempt=attempt)
