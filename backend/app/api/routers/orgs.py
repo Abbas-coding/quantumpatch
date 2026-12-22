@@ -14,6 +14,17 @@ from app.security.permissions import can_grant
 router = APIRouter()
 
 
+async def _require_plan_admin(ctx: AuthContext, plan: str) -> None:
+    """Plans set AI budgets paid from the server's key and quotas, so only the server's
+    administrator chooses them (dev mode counts as one). Free is always allowed for a new org."""
+    if ctx.auth_method == "dev":
+        return
+    user = await db.get_user(ctx.user_id) if ctx.auth_method == "session" and ctx.user_id else None
+    if user is None or not user.is_instance_admin:
+        raise api_error(status.HTTP_403_FORBIDDEN,
+                        f"Only the server's administrator can choose the {plan} plan.", "PLAN_CHANGE_FORBIDDEN")
+
+
 class CreateOrgRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
     slug: str = Field(..., min_length=2, max_length=64, pattern="^[a-z0-9-]+$")
@@ -78,10 +89,12 @@ async def create_organization(
     caller instead gets an initial owner API key for it (returned once)."""
     if body.plan not in ("free", "pro", "team", "enterprise"):
         raise api_error(status.HTTP_400_BAD_REQUEST, "Unsupported workspace plan", "INVALID_PLAN")
+    if body.plan != "free":
+        await _require_plan_admin(ctx, body.plan)
     try:
         org = await db.create_org(name=body.name.strip(), slug=body.slug.strip(), plan=body.plan)
     except Exception as exc:
-        raise api_error(status.HTTP_409_CONFLICT, f"Organization slug already exists: {exc}", "ORG_EXISTS") from exc
+        raise api_error(status.HTTP_409_CONFLICT, "An organization with this slug already exists.", "ORG_EXISTS") from exc
     limits = get_plan_limits(str(org["plan"]))
     org = await db.update_org_billing(
         str(org["id"]),
@@ -106,6 +119,7 @@ async def update_current_org_plan(
     ctx: AuthContext = Depends(require_permission("org:manage")),
 ) -> dict[str, object]:
     """Switch the active workspace plan tier and apply matching repository/budget quotas."""
+    await _require_plan_admin(ctx, body.plan)
     limits = get_plan_limits(body.plan)
     updated = await db.update_org_billing(
         ctx.org_id,

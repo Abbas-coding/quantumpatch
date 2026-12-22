@@ -12,14 +12,14 @@ import type { CreateOrgResponse, PlanTier } from "@/types";
 import { SessionControls } from "@/components/auth/SessionGate";
 import { useRefreshWorkspace } from "./useRefreshWorkspace";
 export function WorkspacePlan() {
-  const { owner, manage } = useWorkspaceAccess();
+  const { manage, planAdmin } = useWorkspaceAccess();
   const invalidateAll = useRefreshWorkspace();
   const controls = useContext(SessionControls);
 
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
   const [newOrgName, setNewOrgName] = useState("");
   const [newOrgSlug, setNewOrgSlug] = useState("");
-  const [newOrgPlan, setNewOrgPlan] = useState<PlanTier>("pro");
+  const [newOrgPlan, setNewOrgPlan] = useState<PlanTier>("free");
   const [provisionedOrg, setProvisionedOrg] = useState<CreateOrgResponse | null>(null);
   const orgQ = useQuery({
     queryKey: ["current-org"],
@@ -96,8 +96,9 @@ export function WorkspacePlan() {
             <div className="mt-5">
               <h3 className="text-sm font-medium text-vellum">Workspace Plan Quota</h3>
               <p className="mt-0.5 text-xs text-mist">
-                Switch plan tier immediately to adjust repository caps, private repository access, and monthly AI
-                triage budget.
+                {planAdmin
+                  ? "Switch plan tier immediately to adjust repository caps, private repository access, and monthly AI triage budget."
+                  : "Plans are set by this server's administrator. Ask them to change yours."}
               </p>
               <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {(plansQ.data ?? []).map((planDef) => {
@@ -126,7 +127,7 @@ export function WorkspacePlan() {
                       </div>
                       <button
                         type="button"
-                        disabled={!owner || active || upgradePlanMut.isPending}
+                        disabled={!planAdmin || active || upgradePlanMut.isPending}
                         onClick={() => upgradePlanMut.mutate(planDef.id)}
                         className={`mt-3 w-full rounded py-1.5 text-xs font-medium ${
                           active
@@ -194,17 +195,19 @@ export function WorkspacePlan() {
                     placeholder="slug"
                     className="w-36 rounded-md border border-abyss-3 bg-abyss-2 px-3 py-1.5 font-mono text-xs text-vellum outline-none focus:border-lattice"
                   />
-                  <select
-                    aria-label="Organization plan"
-                    value={newOrgPlan}
-                    onChange={(e) => setNewOrgPlan(e.target.value as PlanTier)}
-                    className="rounded-md border border-abyss-3 bg-abyss-2 px-2.5 py-1.5 text-sm text-vellum outline-none focus:border-lattice"
-                  >
-                    <option value="free">Free</option>
-                    <option value="pro">Pro</option>
-                    <option value="team">Team</option>
-                    <option value="enterprise">Enterprise</option>
-                  </select>
+                  {planAdmin && (
+                    <select
+                      aria-label="Organization plan"
+                      value={newOrgPlan}
+                      onChange={(e) => setNewOrgPlan(e.target.value as PlanTier)}
+                      className="rounded-md border border-abyss-3 bg-abyss-2 px-2.5 py-1.5 text-sm text-vellum outline-none focus:border-lattice"
+                    >
+                      <option value="free">Free</option>
+                      <option value="pro">Pro</option>
+                      <option value="team">Team</option>
+                      <option value="enterprise">Enterprise</option>
+                    </select>
+                  )}
                   <button
                     type="submit"
                     disabled={createOrgMut.isPending || newOrgName.trim().length < 2}

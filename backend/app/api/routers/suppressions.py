@@ -48,6 +48,8 @@ async def create_org_suppression(
     through its fingerprint, which survives code moving. So does an explicit `fingerprint` or
     `line_start`. With none of these it covers every hit of `algorithm` in `file_path`.
     """
+    if body.repo_id and body.repo_id not in {r["id"] for r in await db.list_repositories(ctx.org_id)}:
+        raise api_error(status.HTTP_404_NOT_FOUND, "Repository not found", "REPO_NOT_FOUND")
     scan = await db.get_scan(body.scan_id, include_findings=True, org_id=ctx.org_id) if body.scan_id else None
     finding = next((f for f in scan.findings if f.id == body.finding_id), None) if scan and body.finding_id else None
     if body.fingerprint:

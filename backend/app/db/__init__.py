@@ -97,6 +97,7 @@ from app.db.repos import (
     upsert_repository,
 )
 from app.db.scans import (
+    count_active_scans,
     create_scan,
     get_scan,
     get_scan_tenant_meta,
@@ -221,6 +222,7 @@ __all__ = [
     "count_org_repositories",
     "create_api_key",
     "create_org",
+    "count_active_scans",
     "create_scan",
     "create_suppression",
     "delete_repository",

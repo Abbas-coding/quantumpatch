@@ -12,6 +12,7 @@ from app import db
 from app.api.deps import get_scan_or_404
 from app.api.errors import api_error
 from app.auth import AuthContext, require_permission
+from app.quotas import check_scan_quota
 from app.rate_limit import limit_requests
 from app.schemas import (
     ProfileUpdateRequest,
@@ -42,6 +43,7 @@ async def create_scan(
     except ValueError as exc:
         raise api_error(status.HTTP_400_BAD_REQUEST, str(exc), "INVALID_REPO_URL") from exc
 
+    await check_scan_quota(ctx.org_id)
     scan_id = uuid.uuid4().hex[:12]
     await db.create_scan(
         scan_id=scan_id,

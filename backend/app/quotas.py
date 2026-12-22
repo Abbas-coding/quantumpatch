@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import HTTPException, status
 
 from app.db import (
+    count_active_scans,
     count_org_repositories,
     ensure_default_org,
     get_org,
@@ -91,6 +93,27 @@ async def _resolve_org_and_limits(org_id: str) -> tuple[dict[str, Any], dict[str
             "monthly_llm_budget_usd": default_org.monthly_llm_budget_usd,
         }
     return org, get_plan_limits(str(org["plan"]))
+
+
+def max_active_scans() -> int:
+    try:
+        return max(1, int(os.getenv("QP_MAX_ACTIVE_SCANS_PER_ORG", "5")))
+    except ValueError:
+        return 5
+
+
+async def check_scan_quota(org_id: str) -> None:
+    """Cap the scans an organization can have queued or running at once (each one clones a repository)."""
+    limit = max_active_scans()
+    if await count_active_scans(org_id) >= limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "detail": f"This organization already has {limit} scans queued or running. Wait for one to finish.",
+                "code": "TOO_MANY_ACTIVE_SCANS",
+            },
+            headers={"Retry-After": "30"},
+        )
 
 
 async def check_repo_quota(org_id: str, is_private: bool = False, full_name: str | None = None) -> None:

@@ -13,6 +13,23 @@
 # another proxy or load balancer in front of Caddy, add its addresses with trusted_proxies.
 
 {$QP_SITE_ADDRESS::80} {
+	# Browser protections for every response. HSTS only takes effect over HTTPS (browsers ignore it on
+	# plain http), so it's safe on the default :80 too. The policy forbids framing (clickjacking) without
+	# restricting scripts, which Next.js needs inline.
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Cap request bodies (GitHub webhooks can reach 25 MB); the API also enforces its own, smaller limit.
+	request_body /api/* {
+		max_size 26MB
+	}
+
 	handle /api/* {
 		# No compression here: it would hold back live scan events (server-sent events)
 		reverse_proxy app:8000

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request, status
 
 from app import db
 from app.api.errors import api_error
+from app.quotas import max_active_scans
 from app.services.jobs import dispatch_scan
 from app.vcs.github_app import GitHubAppProvider
 from quantumpatch_engine.scanner import validate_github_repo_url
@@ -96,6 +97,9 @@ async def github_app_webhook(request: Request) -> dict[str, object]:
     commit_sha = str((pr_obj.get("head") or {}).get("sha") or payload.get("after") or "") or None
     base_sha = str((pr_obj.get("base") or {}).get("sha") or payload.get("before") or "") or None
     pr_number = int(pr_obj["number"]) if pr_obj.get("number") is not None else None
+
+    if await db.count_active_scans(org_id) >= max_active_scans():
+        return {"ok": True, "event": event_name, "ignored": True, "reason": "too many active scans"}
 
     scan_id = uuid.uuid4().hex[:12]
     await db.create_scan(

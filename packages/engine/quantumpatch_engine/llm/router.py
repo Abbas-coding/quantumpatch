@@ -14,26 +14,38 @@ import httpx
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
+from .netguard import public_only_async_client
+
 load_dotenv()
 
 _key_lock = threading.Lock()
 _key_cycle_cache: dict[tuple[str, ...], itertools.cycle] = {}
-_loop_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+_loop_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[bool, httpx.AsyncClient]]" = (
+    weakref.WeakKeyDictionary()
+)
 
 
-def _get_shared_async_client(timeout_seconds: float) -> httpx.AsyncClient | None:
-    """Return a warm keep-alive httpx.AsyncClient bound to the current event loop."""
+def _get_shared_async_client(timeout_seconds: float, public_only: bool = False) -> httpx.AsyncClient | None:
+    """Return a warm keep-alive httpx.AsyncClient bound to the current event loop.
+
+    public_only: connect only to public addresses, checked at connect time (see netguard). Used for
+    provider URLs that users typed, so they can't point the server at internal services.
+    """
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return None
-    client = _loop_clients.get(loop)
+    clients = _loop_clients.setdefault(loop, {})
+    client = clients.get(public_only)
     if client is None or client.is_closed:
-        client = httpx.AsyncClient(
-            timeout=timeout_seconds,
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
-        )
-        _loop_clients[loop] = client
+        if public_only:
+            client = public_only_async_client(timeout_seconds)
+        else:
+            client = httpx.AsyncClient(
+                timeout=timeout_seconds,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        clients[public_only] = client
     return client
 
 
@@ -74,6 +86,9 @@ class LLMConfig:
     strong_input_cost_per_1m: float
     strong_output_cost_per_1m: float
     timeout_seconds: float
+    # Connect only to public addresses (user-supplied provider URLs). Without an async event loop there
+    # is no shared client to enforce it, so such configs must be used from async code.
+    public_only: bool = False
 
     @property
     def api_key(self) -> str:
@@ -134,7 +149,9 @@ class LLMRouter:
         return self.config.is_configured
 
     def _make_client(self, model: str, api_key: str, base_url: str, temperature: float) -> ChatOpenAI:
-        shared_http = _get_shared_async_client(self.config.timeout_seconds)
+        shared_http = _get_shared_async_client(self.config.timeout_seconds, self.config.public_only)
+        if shared_http is None and self.config.public_only:
+            raise RuntimeError("A public-only LLM config needs a running event loop (use the async API).")
         kwargs: dict[str, Any] = {
             "model": model,
             "api_key": api_key or "missing-key",
