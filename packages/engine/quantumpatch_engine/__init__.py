@@ -10,7 +10,7 @@ from quantumpatch_engine.codemod import CodemodResult, apply_deterministic_tier1
 from quantumpatch_engine.sandbox import SandboxReport, docker_available, run_sandbox
 from quantumpatch_engine.stateful import DataImpact, classify_data_impact
 from quantumpatch_engine.scanner.protocols import Protocol, ProtocolMap, analyze_protocols
-from quantumpatch_engine.tier2 import Precondition, Tier2Assessment, assess_tier2, hybrid_kex_fix
+from quantumpatch_engine.tier2 import TIER2_FEEDBACK_URL, TIER2_STAGES, Precondition, Tier2Assessment, assess_tier2, hybrid_kex_fix
 from quantumpatch_engine.diff_scan import get_git_diff_changed_lines, scan_git_diff
 from quantumpatch_engine.policy import (
     PolicyConfig,
@@ -81,6 +81,8 @@ __all__ = [
     "build_executive_report",
     "build_sarif",
     "assess_tier2",
+    "TIER2_FEEDBACK_URL",
+    "TIER2_STAGES",
     "analyze_protocols",
     "Protocol",
     "ProtocolMap",

@@ -1,6 +1,7 @@
 /** Fixes and pull requests across the organization (backend app/api/routers/fixes.py). */
 
 import { request } from "@/lib/http";
+import { TIER2A_LABEL, TIER2B_LABEL } from "@/lib/tier2-stage";
 
 export type FixKind = "tier1" | "tier2a" | "tier2b" | "blocked";
 export type FixStatus = "ready" | "pr_open" | "blocked" | "done";
@@ -68,8 +69,8 @@ export const STATUS_LABELS: Record<FixStatus, string> = {
 
 export const KIND_LABELS: Record<FixKind, string> = {
   tier1: "Tier 1",
-  tier2a: "Tier 2a · config",
-  tier2b: "Tier 2b · in-repo",
+  tier2a: TIER2A_LABEL,
+  tier2b: TIER2B_LABEL,
   blocked: "Tier 2",
 };
 

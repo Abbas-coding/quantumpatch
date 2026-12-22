@@ -33,7 +33,7 @@ test("items group by repository and keep their order", () => {
 
 test("labels and the note under a change", () => {
   assert.equal(STATUS_LABELS.ready, "Ready for a pull request");
-  assert.equal(KIND_LABELS.tier2b, "Tier 2b · in-repo");
+  assert.equal(KIND_LABELS.tier2b, "Tier 2b · in-repo (beta)");
   assert.equal(changeNote({ kind: "tier2b", sandbox: "3 of 3 checks passed", switch: { name: "PQJWT" } }),
     "Sandbox: 3 of 3 checks passed · New signing stays off until PQJWT is turned on");
   assert.equal(changeNote({ kind: "tier2a", sandbox: "", switch: {} }), "");

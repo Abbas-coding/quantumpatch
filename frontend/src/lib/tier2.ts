@@ -1,5 +1,6 @@
 import type { Finding, Tier2Precondition } from "@/types";
 import { isTier2c } from "@/lib/data-impact";
+import { TIER2A_LABEL, TIER2B_LABEL } from "@/lib/tier2-stage";
 
 export function normalizeTier2(raw: Record<string, unknown>) {
   const kind = raw.tier2_class;
@@ -29,8 +30,8 @@ export function normalizeTier2(raw: Record<string, unknown>) {
 export function tierLabel(f: Finding) {
   if (isTier2c(f)) return "Tier 2c · migrate";
   if (f.fix_tier === "tier_1_auto") return "Tier 1 · auto";
-  if (f.tier2_class === "config") return "Tier 2a · config";
-  if (f.tier2_class === "in_repo") return "Tier 2b · in-repo";
+  if (f.tier2_class === "config") return TIER2A_LABEL;
+  if (f.tier2_class === "in_repo") return TIER2B_LABEL;
   return "Tier 2 · review";
 }
 

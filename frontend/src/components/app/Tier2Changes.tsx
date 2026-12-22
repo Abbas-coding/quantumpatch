@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { groupChanges, recordPullRequest, savedChangeId, tier2Error, tierLabel } from "@/lib/tier2";
 import type { FindingsPage } from "@/lib/findings";
 import type { Finding, ScanDetail } from "@/types";
+import { StageNote } from "./StageNote";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
 
 function PullRequest({
@@ -113,6 +114,7 @@ export function Tier2Change({
         <h4 className="break-all font-medium">{config ? f.file_path : v.protocol || id}</h4>
         <span className="text-xs text-seaglass">{tierLabel(f)} · Verified</span>
       </div>
+      <StageNote kind={config ? "tier2a" : "tier2b"} />
       {v.summary && <p className="whitespace-pre-wrap break-words">{v.summary}</p>}
       <p className="leading-relaxed">
         {config ? (

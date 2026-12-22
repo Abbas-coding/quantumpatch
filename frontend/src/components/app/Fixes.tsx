@@ -15,6 +15,7 @@ import {
   type FixStatus,
 } from "@/lib/fixes";
 import { ApiError } from "@/lib/http";
+import { StageNote } from "./StageNote";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
 
 const queryKey = ["org-fixes"];
@@ -51,6 +52,9 @@ function FixCard({ item }: { item: FixItem }) {
           {item.summary && <p className="mt-1.5 text-sm text-vellum/85">{item.summary}</p>}
           {item.detail && <p className="mt-1.5 text-sm text-mist">{item.detail}</p>}
           {note && <p className="mt-1.5 text-xs text-mist">{note}</p>}
+          {(item.kind === "tier2a" || item.kind === "tier2b") && (
+            <div className="mt-1.5"><StageNote kind={item.kind} /></div>
+          )}
           {item.files.length > 0 && (
             <p className="mt-2 break-all font-mono text-xs text-mist">
               {item.files.slice(0, 6).join(" · ")}

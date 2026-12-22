@@ -186,11 +186,11 @@ SARIF carries the three fields as result properties. Accuracy is measured by
 
 Tier-2 findings get a class (`tier2_class` on candidates and findings, `assess_tier2()` for one finding):
 
-- **2a, `config`**: a TLS key-exchange group list that pins classical groups: nginx `ssl_ecdh_curve` /
+- **2a, `config`** (preview): a TLS key-exchange group list that pins classical groups: nginx `ssl_ecdh_curve` /
   `ssl_conf_command Groups`, Go `CurvePreferences`, OpenSSL `Groups` / `Curves`. Go 1.24+ and OpenSSL 3.5+
   offer the hybrid post-quantum group `X25519MLKEM768` by default, and an explicit list switches that off.
   `hybrid_kex_fix()` puts `X25519MLKEM768` first and keeps every existing group for older peers.
-- **2b, `in_repo`**: a signature protocol this repository both signs and verifies (Go: golang-jwt, lestrrat-go/jwx,
+- **2b, `in_repo`** (beta: an AI writes the change): a signature protocol this repository both signs and verifies (Go: golang-jwt, lestrrat-go/jwx,
   `ed25519` / `ecdsa` / `rsa`; `analyze_protocols()`), with no published verification keys (JWKS, `.well-known`,
   public-key routes) and no certificates. Preconditions: both ends found, keys not published, signatures expire,
   Go 1.27+ (`crypto/mldsa`), tests next to the verifying code, policy. The fix is written by an AI agent under a

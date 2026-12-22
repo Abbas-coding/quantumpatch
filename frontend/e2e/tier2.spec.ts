@@ -82,8 +82,9 @@ test("verified changes group by id, open separately and share their PR link", as
   await expect(card.getByText("2 findings")).toBeVisible();
   await expect(card.getByText("Accept <strong>both</strong> algorithms")).toBeVisible();
   await expect(card.getByText("NEW_SIGNING")).toBeVisible();
+  await expect(card.getByText("Beta: an AI wrote this change.", { exact: false })).toBeVisible();
   await card.getByRole("button", { name: "Open Tier 2 pull request" }).click();
-  await expect(card.getByRole("link")).toHaveAttribute("href", prUrl);
+  await expect(card.getByRole("link", { name: "View Tier 2 pull request" })).toHaveAttribute("href", prUrl);
   await page.getByRole("row").filter({ hasText: "sign.go" }).click();
   await expect(page.getByRole("dialog").getByRole("link", { name: "View Tier 2 pull request" })).toHaveAttribute(
     "href",
@@ -94,7 +95,7 @@ test("verified changes group by id, open separately and share their PR link", as
     .getByRole("article", { name: "Tier 2a · config" })
     .getByRole("button", { name: "Open Tier 2 pull request" })
     .click();
-  await expect(cards.getByRole("link")).toHaveCount(2);
+  await expect(cards.getByRole("link", { name: "View Tier 2 pull request" })).toHaveCount(2);
   expect(requests).toEqual([{ change: "tier2b-jwt-EdDSA" }, { change: "tier2a-0123456789ab" }]);
 });
 

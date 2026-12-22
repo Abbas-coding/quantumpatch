@@ -31,6 +31,9 @@ from quantumpatch_engine.scanner.hybrid import (
 from quantumpatch_engine.scanner.protocols import Protocol, ProtocolMap, Site
 
 CLASS_LABELS = {"config": "2a", "in_repo": "2b", "cross_boundary": "2c"}
+# How proven each automatic class is, shown wherever people meet it (app, CLI, pull requests, README).
+TIER2_STAGES = {"config": "preview", "in_repo": "beta"}
+TIER2_FEEDBACK_URL = "https://github.com/Abbas-coding/quantumpatch/issues/new?template=tier2_feedback.yml"
 MIN_GO = (1, 24)          # crypto/tls: X25519MLKEM768, on by default when CurvePreferences is nil
 MIN_OPENSSL = (3, 5)      # OpenSSL: ML-KEM and the X25519MLKEM768 hybrid group
 MIN_GO_MLDSA = (1, 27)    # crypto/mldsa (FIPS 204 ML-DSA): Tier 2b uses the standard library only
@@ -58,6 +61,11 @@ class Tier2Assessment:
     @property
     def label(self) -> str:
         return CLASS_LABELS.get(self.tier2_class, "")
+
+    @property
+    def stage(self) -> str:
+        """"preview" (2a), "beta" (2b) or "" (nothing automatic to label)."""
+        return TIER2_STAGES.get(self.tier2_class, "")
 
     @property
     def ready(self) -> bool:
@@ -271,4 +279,5 @@ def hybrid_kex_fix(content: str, *, language: str, line_start: int, file_path: s
     return add_hybrid_group(content, setting)
 
 
-__all__ = ["CLASS_LABELS", "Precondition", "Tier2Assessment", "assess_tier2", "hybrid_kex_fix"]
+__all__ = ["CLASS_LABELS", "TIER2_FEEDBACK_URL", "TIER2_STAGES", "Precondition", "Tier2Assessment", "assess_tier2",
+           "hybrid_kex_fix"]

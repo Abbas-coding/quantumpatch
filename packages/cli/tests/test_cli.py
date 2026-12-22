@@ -504,3 +504,37 @@ def test_cli_fix_sandbox_handles_missing_and_broken_docker(tmp_path: Path, monke
     data_noverify = json.loads(res_noverify.output)
     assert data_noverify["fixes"][0]["status"] == "reverted_by_sandbox"
     assert target.read_text(encoding="utf-8") == original
+
+
+def test_cli_labels_tier2_classes_with_their_stage() -> None:
+    from quantumpatch_engine import Finding, FixTier, Severity
+    from quantumpatch_cli.main import _build_pr_markdown_summary, _tier_name
+
+    def finding(tier2_class: str, tier: FixTier = FixTier.TIER_2_REVIEW) -> Finding:
+        return Finding(id=tier2_class or tier.value, scan_id="cli", file_path="a.go", line_start=1, line_end=1,
+                       language="go", algorithm="Ed25519", severity=Severity.HIGH, fix_tier=tier,
+                       recommended_target="ML-DSA", tier2_class=tier2_class)
+
+    names = {c: _tier_name(finding(c)) for c in ("config", "in_repo", "cross_boundary", "")}
+    assert names == {"config": "tier_2a (preview)", "in_repo": "tier_2b (beta)", "cross_boundary": "tier_2c",
+                     "": "tier_2_review"}
+    assert _tier_name(finding("", FixTier.TIER_1_AUTO)) == "tier_1_auto"
+
+    def summary(*findings: Finding) -> str:
+        return _build_pr_markdown_summary(list(findings), 50.0, 0, [], "NIST_PQC", False)
+
+    beta = summary(finding("in_repo"))
+    assert "`tier_2b (beta)`" in beta and "an AI writes the change" in beta and "tier2_feedback.yml" in beta
+    assert "Tier 2a is a preview" not in beta                       # only the labels that appear are explained
+    assert "tier2_feedback.yml" not in summary(finding(""), finding("cross_boundary"))
+
+
+def test_cli_scan_table_explains_a_preview_finding(tmp_path: Path) -> None:
+    (tmp_path / "nginx.conf").write_text(
+        "server {\n  listen 443 ssl;\n  ssl_protocols TLSv1.3;\n  ssl_ecdh_curve X25519:prime256v1;\n}\n")
+    out = CliRunner().invoke(cli, ["scan", str(tmp_path)]).output
+    row = next(line for line in out.splitlines() if "nginx.conf:4" in line)
+    header = next(line for line in out.splitlines() if line.startswith("WAVE"))
+    assert "tier_2a (preview)" in row and row.index("ECDH") == header.index("ALGORITHM")   # columns still line up
+    assert "Tier 2a is a preview" in out and "Tier 2b is in beta" not in out
+
