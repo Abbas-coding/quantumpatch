@@ -36,47 +36,47 @@ also includes a live TLS 1.3 and hybrid key-exchange (`X25519MLKEM768`) endpoint
 
 ## Quickstart
 
-Run the self-hosted web app with Docker Compose:
+Run the self-hosted web app from ready-made images (Intel/AMD and ARM). You need Docker with Compose 2.23.1 or
+newer, and nothing to build:
+
+```bash
+mkdir quantumpatch && cd quantumpatch
+curl -fsSLO https://raw.githubusercontent.com/Abbas-coding/quantumpatch/main/deploy/compose.yml
+
+# Your instance's secrets. Run this once, and keep a copy of .env somewhere safe
+(umask 077; printf 'QP_SECRET_KEY=%s\nQP_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
+  "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env)
+echo "QP_VERSION=edge" >> .env    # the test version, until the first release (0.1.0)
+
+docker compose up -d
+```
+
+Open <http://localhost> and create the admin account. New users then join by invitation.
+
+- **Scanning needs no AI and no API key:** scans, CBOM, SARIF, TLS probing and `/demo` all work without one. AI triage
+  and AI-written fixes use **your own provider** (Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral or Ollama), added
+  under **Settings → AI providers** and stored encrypted.
+- **For your own team:** it isn't hardened for hosting strangers' organizations side by side.
+- **Tier 2b doesn't run inside these images.** It needs Docker to test each change, and the containers deliberately have
+  no access to it. Everything else works.
+
+**[The self-hosting guide](deploy/README.md)** covers your own domain with HTTPS, email, the GitHub App, updates, and
+backups.
+
+### From source
+
+To run your own changes, build the same setup from a checkout:
 
 ```bash
 git clone https://github.com/Abbas-coding/quantumpatch.git && cd quantumpatch
 echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env      # required: signs sessions and CSRF tokens
-echo "QP_MASTER_KEY=$(openssl rand -base64 32)" >> .env  # recommended: encrypts org BYOK AI keys
+echo "QP_MASTER_KEY=$(openssl rand -base64 32)" >> .env  # recommended: encrypts stored AI keys
 cp backend/.env.example backend/.env                     # optional: fallback LLM keys, GitHub OAuth/App, SMTP
 docker compose up --build                                # http://localhost
 ```
 
-Deterministic scanning, CBOM, SARIF, TLS probing, and `/demo` need **no LLM and no API key**. AI triage and
-fix generation use **your own OpenAI-compatible provider key** (Gemini, OpenAI, Anthropic, Groq, OpenRouter,
-Mistral, or Ollama), configured per organization in **Settings → AI providers** (encrypted at rest with
-`QP_MASTER_KEY`) or via `backend/.env`.
-
-Authentication is always on in this setup: browsers sign in with session cookies, and API clients use API
-keys. On first start, open the app and complete `/setup` to create the admin account (or set
-`QP_ADMIN_EMAIL` and `QP_ADMIN_PASSWORD` in `backend/.env` to create it automatically). New users join by
-invitation unless you set `QP_SIGNUP_MODE=open`. Email (SMTP settings in `backend/.env.example`) is
-optional: without it, admins share invite links themselves, and a forgotten password is reset on the server
-with `docker compose exec app python -m app.cli reset-password EMAIL`. "Continue with GitHub" appears once
-you set `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` (see `backend/.env.example`). For local
-development outside Docker, `QP_DEV_MODE=true` skips sign-in — never enable it on a server others can reach.
-
-That starts four containers: Caddy (the only one published), the web app, the API (+ background worker), and
-PostgreSQL. Caddy sends `/api/*` to the API and everything else to the web app, so everything shares one
-origin (`http://localhost/api/...`). PostgreSQL stores data and also serves as the job queue and live-event
-channel. Database migrations run automatically on startup.
-
-On a server with a domain, add `QP_SITE_ADDRESS=qp.example.com` and `QP_PUBLIC_URL=https://qp.example.com`
-to `.env`: Caddy then gets and renews an HTTPS certificate automatically. If port 80 is taken, set
-`QP_HTTP_PORT=8080` and `QP_PUBLIC_URL=http://localhost:8080`.
-
-To run background jobs in separate containers (e.g. on a busy instance):
-
-```bash
-QP_MODE=api docker compose --profile workers up --build --scale worker=3
-```
-
-For local development without Docker (the web app's dev server forwards `/api` to a local API),
-see [`frontend/README.md`](frontend/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+For local development without Docker (the web app's dev server forwards `/api` to a local API), see
+[`frontend/README.md`](frontend/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Other surfaces (from source — not yet published)
 

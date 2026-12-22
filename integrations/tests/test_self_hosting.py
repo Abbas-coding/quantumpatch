@@ -86,5 +86,41 @@ def test_a_dropped_upload_is_retried_but_not_forever(tmp_path: Path, failures: i
 
 
 def test_one_failing_architecture_does_not_cancel_the_other() -> None:
-    assert WORKFLOW["jobs"]["build"]["strategy"]["fail-fast"] is False
+    assert all(WORKFLOW["jobs"][j]["strategy"]["fail-fast"] is False for j in ("build", "publish"))
     assert set(WORKFLOW["jobs"]["publish"]["needs"]) == {"plan", "build"}      # and nothing is published unless both pass
+
+
+INDEX, OTHER = '{"manifests": ["a", "b"]}', '{"manifests": ["c", "d"]}'
+
+
+@pytest.mark.parametrize(("version", "published", "slow", "code", "created"), [
+    ("edge", OTHER, 0, 0, True),          # the test version moves freely
+    ("1.2.3", "", 0, 0, True),            # a new release
+    ("1.2.3", INDEX, 0, 0, True),         # finishing a run that stopped halfway: same contents
+    ("1.2.3", OTHER, 0, 1, False),        # a release never changes
+    ("1.2.3", "", 3, 0, True),            # the registry shows the new image only after a while
+    ("1.2.3", "", 99, 1, True),           # and if it never does, say so instead of passing on nothing
+])
+def test_publishing_an_image(tmp_path: Path, version: str, published: str, slow: int, code: int, created: bool) -> None:
+    """Runs the workflow's own publish step with a fake docker."""
+    step = next(s for s in WORKFLOW["jobs"]["publish"]["steps"] if s.get("id") == "push")
+    (tmp_path / "docker").write_text(f"""#!/bin/bash
+case "$*" in
+  *--dry-run*) echo '{INDEX}' ;;
+  *"imagetools create"*) echo "$*" >> "$LOG" ;;
+  *--raw*) [ -n "$PUBLISHED" ] && echo "$PUBLISHED" ;;
+  *--format*) echo x >> "$LOG.asked"; [ "$(wc -l < "$LOG.asked")" -gt {slow} ] && echo sha256:abc ;;
+esac
+""")
+    (tmp_path / "sleep").write_text("#!/bin/bash\n")
+    for name in ("docker", "sleep"):
+        (tmp_path / name).chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/local/bin:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "PUBLISHED": published, "TOKEN": "t",
+           "ACTOR": "a", "SOURCE": "s", "NAME": "ghcr.io/o/quantumpatch-backend", "VERSION": version, "LATEST": "true",
+           "GITHUB_OUTPUT": str(tmp_path / "out")}
+    ran = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=False, capture_output=True, text=True)
+    assert ran.returncode == code, ran.stdout + ran.stderr
+    assert (tmp_path / "log").exists() == created
+    assert (tmp_path / "out").exists() == (code == 0)
+    if code == 0:
+        assert (tmp_path / "out").read_text() == "digest=sha256:abc\n"

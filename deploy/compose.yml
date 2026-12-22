@@ -4,6 +4,7 @@
 #   curl -fsSLO https://raw.githubusercontent.com/Abbas-coding/quantumpatch/main/deploy/compose.yml
 #   (umask 077; printf 'QP_SECRET_KEY=%s\nQP_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
 #     "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env)
+#   echo "QP_VERSION=edge" >> .env                 # until the first release (0.1.0)
 #   docker compose up -d                           # http://localhost
 #
 # Settings, updates, backups and limits: https://github.com/Abbas-coding/quantumpatch/blob/main/deploy/README.md
