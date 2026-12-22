@@ -80,6 +80,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false      # one architecture failing must not cut the other's upload off halfway
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-latest }
@@ -111,10 +112,20 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
+          # The registry sometimes drops an upload (most of all the first one of a new package): try again,
+          # continuing with the layers that already arrived.
+          push() {
+            for pause in 10 30 60; do
+              docker push "$1" && return
+              echo "::warning::Pushing $1 failed; trying again in ${pause}s"
+              sleep "$pause"
+            done
+            docker push "$1"
+          }
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           for image in backend frontend; do
             docker tag "quantumpatch-$image:$VERSION" "$PREFIX-$image:$VERSION-$ARCH"
-            docker push "$PREFIX-$image:$VERSION-$ARCH"
+            push "$PREFIX-$image:$VERSION-$ARCH"
           done
 
   publish:

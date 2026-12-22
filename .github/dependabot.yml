@@ -40,6 +40,13 @@ updates:
     groups:
       docker-base-images:
         patterns: ["*"]
+    # Security rebuilds of the current versions still arrive. New Python and Node versions are moved by hand,
+    # together with the versions CI tests on.
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directories:
@@ -50,3 +57,7 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    # A new major PostgreSQL can't read the old one's data: everyone's database would need a migration.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

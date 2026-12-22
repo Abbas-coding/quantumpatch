@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,3 +66,25 @@ def test_images_are_tested_before_they_are_pushed_and_never_from_a_pull_request(
     for job in WORKFLOW["jobs"].values():
         for step in job["steps"]:
             assert "uses" not in step or re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+
+
+@pytest.mark.parametrize(("failures", "code"), [(0, 0), (2, 0), (4, 1)])
+def test_a_dropped_upload_is_retried_but_not_forever(tmp_path: Path, failures: int, code: int) -> None:
+    """Runs the workflow's own push step with a fake docker whose first `failures` pushes break."""
+    step = next(s for s in WORKFLOW["jobs"]["build"]["steps"] if "docker push" in s.get("run", ""))
+    fakes = {"docker": 'echo "$@" >> "$LOG"; [ "$1" != push ] || [ "$(grep -c ^push "$LOG")" -gt "$FAILURES" ]', "sleep": ":"}
+    for name, body in fakes.items():
+        (tmp_path / name).write_text(f"#!/bin/bash\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "FAILURES": str(failures), "TOKEN": "t",
+           "ACTOR": "a", "PREFIX": "ghcr.io/o/quantumpatch", "VERSION": "1.2.3", "ARCH": "arm64"}
+    # GitHub runs `shell: bash`-less steps with -e
+    assert subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=False, capture_output=True).returncode == code
+    pushes = [ln.split()[1] for ln in (tmp_path / "log").read_text().splitlines() if ln.startswith("push")]
+    wanted = ["ghcr.io/o/quantumpatch-backend:1.2.3-arm64", "ghcr.io/o/quantumpatch-frontend:1.2.3-arm64"]
+    assert pushes == ([wanted[0]] * 4 if code else [wanted[0]] * (failures + 1) + [wanted[1]])
+
+
+def test_one_failing_architecture_does_not_cancel_the_other() -> None:
+    assert WORKFLOW["jobs"]["build"]["strategy"]["fail-fast"] is False
+    assert set(WORKFLOW["jobs"]["publish"]["needs"]) == {"plan", "build"}      # and nothing is published unless both pass
