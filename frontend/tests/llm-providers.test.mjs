@@ -10,7 +10,7 @@ const hooks = registerHooks({   // the "@/lib/..." alias, as in organization.tes
     return next(specifier, context);
   },
 });
-const { budgetText, inUseText, providerInput, testStatus, usd } = await import("../src/lib/llm-providers.ts");
+const { budgetText, inUseText, limitsText, providerInput, testStatus, usd } = await import("../src/lib/llm-providers.ts");
 hooks.deregister();
 
 const settings = (in_use, budget = {}) => ({
@@ -54,4 +54,16 @@ test("connection test status", () => {
   assert.equal(testStatus({ last_test_ok: true, last_tested_at: "x" }).tone, "ok");
   assert.equal(testStatus({ last_test_ok: false, last_tested_at: "x" }).tone, "bad");
   assert.equal(testStatus({ last_test_ok: null, last_tested_at: null }).text, "Not tested");
+});
+
+test("rate limits are sent as whole non-negative numbers and described in words", () => {
+  const input = providerInput(form({ preset: "gemini", label: "g", base_url: "https://x", fast_model: "m",
+    requests_per_minute: "10", tokens_per_minute: "250000.7", max_concurrency: "-3" }), true);
+  assert.equal(input.requests_per_minute, 10);
+  assert.equal(input.tokens_per_minute, 250000);
+  assert.equal(input.max_concurrency, 0);
+  assert.equal(providerInput(form({ fast_model: "m" }), true).requests_per_minute, undefined);  // untouched on edit
+  assert.equal(limitsText({ requests_per_minute: 10, tokens_per_minute: 250000, max_concurrency: 1 }),
+    "Paced: 10 requests/min, 250,000 tokens/min, one call at a time");
+  assert.equal(limitsText({}), "");
 });

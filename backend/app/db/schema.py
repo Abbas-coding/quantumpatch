@@ -48,6 +48,11 @@ def _sqlite_additive_migrations(sync_conn) -> None:  # noqa: ANN001
             "is_instance_admin": "BOOLEAN NOT NULL DEFAULT 0",
             "last_login_at": "DATETIME",
         },
+        "llm_providers": {
+            "requests_per_minute": "INTEGER NOT NULL DEFAULT 0",
+            "tokens_per_minute": "INTEGER NOT NULL DEFAULT 0",
+            "max_concurrency": "INTEGER NOT NULL DEFAULT 0",
+        },
         "api_keys": {
             "created_by_user_id": "VARCHAR(64) REFERENCES users(id) ON DELETE SET NULL",
             "expires_at": "DATETIME",

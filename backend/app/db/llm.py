@@ -16,7 +16,8 @@ from app.security import as_utc, secretbox, utcnow
 ROLES = ("primary", "fallback")
 COST_FIELDS = ("fast_input_cost_per_1m", "fast_output_cost_per_1m", "strong_input_cost_per_1m",
                "strong_output_cost_per_1m")
-EDITABLE = ("preset", "label", "base_url", "fast_model", "strong_model", *COST_FIELDS)
+LIMIT_FIELDS = ("requests_per_minute", "tokens_per_minute", "max_concurrency")
+EDITABLE = ("preset", "label", "base_url", "fast_model", "strong_model", *COST_FIELDS, *LIMIT_FIELDS)
 
 
 def _context(org_id: str, provider_id: str) -> str:
@@ -36,6 +37,7 @@ def _public(row: LLMProvider) -> dict[str, Any]:
         "fast_model": row.fast_model,
         "strong_model": row.strong_model,
         **{f: getattr(row, f) for f in COST_FIELDS},
+        **{f: int(getattr(row, f) or 0) for f in LIMIT_FIELDS},
         "last_tested_at": as_utc(row.last_tested_at).isoformat() if row.last_tested_at else None,
         "last_test_ok": row.last_test_ok,
         "last_test_message": row.last_test_message,
@@ -59,6 +61,7 @@ class ProviderSecret:
     fast_model: str
     strong_model: str
     costs: tuple[float, float, float, float]
+    limits: tuple[int, int, int] = (0, 0, 0)  # requests/min, tokens/min, calls at once
 
     def __repr__(self) -> str:  # keep the key out of logs and tracebacks
         return f"ProviderSecret(id={self.id!r}, role={self.role!r}, base_url={self.base_url!r}, api_key='***')"
@@ -80,7 +83,8 @@ async def load_provider_secrets(org_id: str) -> dict[str, ProviderSecret]:
     for r in rows:
         key = secretbox.decrypt(r.encrypted_key, _context(org_id, r.id)) if r.encrypted_key else ""
         out[r.role] = ProviderSecret(r.id, r.role, r.base_url, key, r.fast_model, r.strong_model,
-                                     tuple(float(getattr(r, f)) for f in COST_FIELDS))  # type: ignore[arg-type]
+                                     tuple(float(getattr(r, f)) for f in COST_FIELDS),  # type: ignore[arg-type]
+                                     tuple(int(getattr(r, f) or 0) for f in LIMIT_FIELDS))  # type: ignore[arg-type]
     return out
 
 
