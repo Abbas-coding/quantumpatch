@@ -251,3 +251,21 @@ async def test_an_answer_with_edits_is_resolved_checked_and_saved_whole(tmp_path
     assert saved["files"]["pkg/web/auth.go"] == patched and "pkg/web/pq_test.go" in saved["files"]
     for f in await findings_of(scan_id):
         assert ver(f)["attempts"] == 2 and "+func verifyPQ" in f.patch_diff
+
+
+async def test_every_failed_attempt_is_explained_and_kept_for_review(tmp_path: Path, setup) -> None:
+    script, _ = setup
+    rejected = {"pkg/web/auth.go": VERIFY}  # no ML-DSA: rejected by the guardrails
+    script.answers = ["Sorry, I need more time to think about " + "this " * 50, answer(rejected), answer(rejected)]
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    events = [e for e in await db.list_trace_events(scan_id) if e.stage == "tier2_agent"]
+    first = next(e for e in events if "attempt 1:" in e.message)
+    assert "characters" in first.message and "starts 'Sorry, I need more time" in first.message
+    attempts = repo / ".git" / "quantumpatch" / "attempts"
+    one = json.loads((attempts / "tier2b-jwt-EdDSA-1.json").read_text())
+    assert one["answer"].startswith("Sorry, I need more time") and "wasn't the JSON" in one["outcome"]
+    two = json.loads((attempts / "tier2b-jwt-EdDSA-2.json").read_text())
+    assert two["outcome"] == "rejected" and "no ML-DSA verification" in two["problems"][0]
+    assert '"pkg/web/auth.go"' in two["reply"]
+    assert untouched(repo)  # kept inside .git: the working tree is still clean

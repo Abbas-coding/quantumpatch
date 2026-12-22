@@ -212,3 +212,29 @@ def test_large_files_are_excerpts_around_the_sites_and_tests_are_outlines(root: 
     assert ctx["pkg/jwk/jwk.go"] == JWK                                    # small files stay whole
     # ...and the model can still read an excerpted file in full
     assert read_files(root, ["pkg/web/auth.go"], ctx)["pkg/web/auth.go"].count("filler line") == 800
+
+
+def test_answers_with_reasoning_or_extra_text_are_still_read() -> None:
+    final = {"summary": "s", "files": [{"path": "a.go", "content": "package a\nfunc f() {}\n"}]}
+    thought = "<thought>Plan: keep {old} and add {new}; maybe {\"files\": []}?</thought>\n"
+    assert parse_reply(thought + json.dumps(final)).files == {"a.go": "package a\nfunc f() {}\n"}
+    trailing = json.dumps(final) + "\n\nNote: the map {a: b} keeps both {keys}."
+    assert parse_reply(trailing).files == {"a.go": "package a\nfunc f() {}\n"}
+    leading = "I looked at {the config}. Here it is:\n```json\n" + json.dumps(final) + "\n```"
+    assert parse_reply(leading).summary == "s"
+    assert parse_reply("<think>{\"read\": [\"x.go\"]}</think> no answer yet") is None
+    example_first = 'The config looks like {"enabled": false}. My answer: ' + json.dumps(final)
+    assert parse_reply(example_first).files == {"a.go": "package a\nfunc f() {}\n"}
+
+
+def test_unusable_answers_are_described() -> None:
+    text = '{"summary": "s", "files": [{"path": "a.go", "content": "package a' + "x" * 500
+    why = tier2_agent.describe_answer(text, "length")
+    assert "cut off" in why and f"{len(text)} characters" in why and "finish=length" in why
+    assert why.count("x") < 300  # only the start and the end are quoted
+    assert "cut off" not in tier2_agent.describe_answer("Sorry, I can't.", "stop")
+
+
+def test_the_prompt_asks_for_tests_that_pass_on_every_os() -> None:
+    """Found on soft-serve#1: a 0600 file-mode check failed on Windows, which the Linux-only sandbox can't see."""
+    assert "Windows" in tier2_agent.SYSTEM_PROMPT and "runtime.GOOS" in tier2_agent.SYSTEM_PROMPT

@@ -13,6 +13,7 @@ restored.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import hashlib
 import json
@@ -35,6 +36,7 @@ from quantumpatch_engine.tier2_agent import (
     AgentReply,
     apply_files,
     check_patch,
+    describe_answer,
     gather_context,
     list_go_files,
     parse_reply,
@@ -113,10 +115,27 @@ def _skip(findings: list[Finding], reason: str, **extra: object) -> list[Finding
                                                        **extra}}) for f in findings]
 
 
+# The last answer in this task and why the model stopped, to explain an unusable answer and keep it for review.
+_last_answer: contextvars.ContextVar[dict[str, str | None]] = contextvars.ContextVar("qp_tier2b_last_answer")
+
+
 async def _ask(router: LLMRouter, telemetry: CostTelemetry, messages: list, label: str) -> str:
     response = await router.strong(temperature=0.0).ainvoke(messages)
     telemetry.record_response(response, tier="strong", router=router, label=label)
-    return _content_to_text(response.content)
+    text = _content_to_text(response.content)
+    meta = getattr(response, "response_metadata", None) or {}
+    _last_answer.set({"text": text, "finish_reason": meta.get("finish_reason")})
+    return text
+
+
+def _save_attempt(root: Path, change_id: str, attempt: int, record: dict) -> str:
+    """Keep each attempt (answer, problems) inside the clone's .git folder, for a person to read. Never in a PR,
+    removed with the clone. Returns the path relative to the repository."""
+    rel = f".git/quantumpatch/attempts/{change_id}-{attempt}.json"
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"attempt": attempt, **record}, indent=1), encoding="utf-8")
+    return rel
 
 
 async def _propose(router: LLMRouter, telemetry: CostTelemetry, root: Path, protocol, context: dict[str, str],
@@ -130,7 +149,9 @@ async def _propose(router: LLMRouter, telemetry: CostTelemetry, root: Path, prot
         text = await _ask(router, telemetry, messages, f"tier2b:{protocol.id}")
         reply = parse_reply(text)
         if reply is None:
-            return "the AI's answer wasn't the JSON it was asked for"
+            finish = (_last_answer.get(None) or {}).get("finish_reason")
+            _last_answer.set({"text": text, "finish_reason": finish})
+            return describe_answer(text, finish)
         if not reply.read:
             return reply
         if turn == MAX_READ_TURNS:
@@ -218,7 +239,11 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
                          protocol=protocol_id, provider_error=reason)
         if isinstance(reply, str):
             last_problem = reply
-            await _event(scan_id, f"Tier 2b attempt {attempt}: {reply}", protocol=protocol_id, attempt=attempt)
+            answer = (_last_answer.get(None) or {}).get("text") or ""
+            kept = await asyncio.to_thread(_save_attempt, root, change_id, attempt,
+                                           {"outcome": reply, "answer": answer[:50_000]})
+            await _event(scan_id, f"Tier 2b attempt {attempt}: {reply[:600]}", protocol=protocol_id, attempt=attempt,
+                         saved=kept)
             if "budget" in reply:
                 break
             errors, previous = reply, None
@@ -246,8 +271,10 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
             if before:
                 await asyncio.to_thread(restore_files, root, before)
             last_problem = problems[0]
+            kept = await asyncio.to_thread(_save_attempt, root, change_id, attempt,
+                                           {"outcome": "rejected", "problems": problems, "reply": reply.compact()})
             await _event(scan_id, f"Tier 2b attempt {attempt} rejected: {problems[0][:300]}", protocol=protocol_id,
-                         attempt=attempt, problems=[p[:500] for p in problems[:5]])
+                         attempt=attempt, problems=[p[:500] for p in problems[:5]], saved=kept)
             errors, previous = "\n".join(problems), reply.compact()  # the attempt as edits, not whole files
             continue
         # Passed: keep the change for its own pull request, and give the workspace back untouched.
@@ -259,8 +286,11 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
                  "finding_ids": [f.id for f in group]}
         await asyncio.to_thread(save_change, root, change_id, saved)
         await asyncio.to_thread(restore_files, root, before)
-        await _event(scan_id, f"Tier 2b: change for {protocol_id} builds and passes its tests "
-                              f"({len(files)} file(s), attempt {attempt}); ready for its own pull request",
+        # Say exactly what the sandbox showed: "inconclusive" tests (they fail on the original code too, often
+        # for lack of network) mean the change built and vetted, not that its tests passed.
+        checked = report.reason if report else "no sandbox report"
+        await _event(scan_id, f"Tier 2b: change for {protocol_id} passed the sandbox ({checked}; {len(files)} file(s), "
+                              f"attempt {attempt}); ready for its own pull request",
                      protocol=protocol_id, change_id=change_id, attempt=attempt, files=sorted(files),
                      sandbox=report.reason)
         verification = {"method": f"agent (Tier 2b, {agent.config.strong_model})", "tier2_agent": True,
