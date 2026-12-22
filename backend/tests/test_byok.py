@@ -308,6 +308,7 @@ async def test_a_scan_uses_the_orgs_provider_and_stops_ai_when_the_budget_runs_o
         return scan_graph._heuristic_analyze_candidate(scan_id, repo_local_path, candidate)
 
     monkeypatch.setattr(scan_graph, "_run_llm_analyst_loop", fake_llm)
+    monkeypatch.setenv("QP_AI_TRIAGE_BATCH", "1")  # one pattern per call (batches: test_batch_triage.py)
     await db.init_db()
     (tmp_path / "app.py").write_text(MANY)
     scan_id = await db.create_scan("https://github.com/o/r")

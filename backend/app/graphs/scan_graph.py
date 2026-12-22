@@ -366,6 +366,7 @@ async def _investigate_single_candidate(
     semaphore: asyncio.Semaphore,
     use_ai: bool = True,
     budget_ok: Callable[[], bool] | None = None,
+    verdict_sink: dict[str, dict[str, Any]] | None = None,
 ) -> Finding:
     """Investigate one scanner candidate using LLM tool calls under Semaphore(4)."""
     async with semaphore:
@@ -411,6 +412,7 @@ async def _investigate_single_candidate(
                 data_shelf_life_years=data_shelf_life_years,
                 router=router,
                 telemetry=telemetry,
+                verdict_sink=verdict_sink,
             )
 
         elapsed_ms = int((time.perf_counter() - t_cand0) * 1000)
@@ -434,6 +436,75 @@ async def _investigate_single_candidate(
         return finding.model_copy(update={"fingerprint": candidate.get("fingerprint", "")})
 
 
+def _finding_from_verdict(scan_id: str, candidate: CandidateFinding, parsed: dict[str, Any]) -> Finding:
+    """An analyst verdict (fresh, batched, or remembered) as a Finding, through the same guardrails."""
+    file_path = candidate["file_path"]
+    line_start = int(candidate.get("line_start", 1))
+    line_end = int(candidate.get("line_end", line_start))
+    algo = candidate.get("algorithm", "Unknown")
+    # Preserve canonical scanner algorithm name whenever the deterministic scanner detected a known primitive
+    # so verifier.rescan_sync (c.algorithm == algorithm) and CBOM ALGOS lookup match 100% reliably.
+    llm_algo = str(parsed.get("algorithm") or "").strip()
+    canonical_known = {
+        "RSA", "RSA-Signature", "ECDSA", "DSA", "Ed25519", "ECDH", "DH",
+        "JWT-RS256", "JWT-ES256", "DES", "3DES", "RC4", "Blowfish",
+        "AES-128", "AES-ECB", "MD5", "SHA-1", "SHA-224", "Weak-PRNG",
+        "Weak-KDF", "TLS-Legacy", "TLS-1.2",
+    }
+    if algo in canonical_known:
+        norm_algo = algo
+    elif algo and (not llm_algo or algo.lower() in llm_algo.lower() or llm_algo.lower() in algo.lower()):
+        norm_algo = algo
+    else:
+        norm_algo = llm_algo or algo
+
+    default_tier, default_std, default_target = _default_matrix_metadata(
+        norm_algo,
+        str(parsed.get("fix_tier") or candidate.get("fix_tier") or ""),
+    )
+    # Hard guardrail: asymmetric Shor-broken primitives are ALWAYS tier_2_review
+    raw_tier = str(parsed.get("fix_tier") or default_tier.value)
+    if default_tier == FixTier.TIER_2_REVIEW:
+        fix_tier = FixTier.TIER_2_REVIEW
+    elif raw_tier == FixTier.TIER_1_AUTO.value:
+        fix_tier = FixTier.TIER_1_AUTO
+    else:
+        fix_tier = default_tier
+    fix_tier = _guard_data_impact(candidate, fix_tier)
+
+    is_fp = bool(parsed.get("is_false_positive", False))
+    raw_sev = str(parsed.get("severity") or ("info" if is_fp else "high")).lower()
+    sev = Severity(raw_sev) if raw_sev in {s.value for s in Severity} else Severity.HIGH
+    parsed_urgency = float(parsed.get("urgency_score", 0.0 if is_fp else 7.0))
+
+    return Finding(
+        id=candidate.get("id") or str(uuid.uuid4())[:12],
+        scan_id=scan_id,
+        file_path=file_path,
+        line_start=line_start,
+        line_end=line_end,
+        language=candidate.get("language", "unknown"),
+        algorithm=norm_algo,
+        standard_ref=str(parsed.get("standard_ref") or default_std),
+        is_false_positive=is_fp,
+        severity=Severity.INFO if is_fp else sev,
+        migration_wave=3 if is_fp else (1 if fix_tier == FixTier.TIER_1_AUTO else 2),
+        vulnerability_score=float(parsed.get("vulnerability_score", 0.0 if is_fp else 8.0)),
+        base_urgency_score=parsed_urgency,
+        urgency_score=parsed_urgency,
+        exposure_score=float(parsed.get("exposure_score", 0.0 if is_fp else 7.0)),
+        risk_score=0.0,
+        data_context=str(parsed.get("data_context") or ""),
+        ai_reasoning=str(parsed.get("ai_reasoning") or ""),
+        code_snippet=candidate.get("code_snippet", ""),
+        fix_tier=fix_tier,
+        recommended_target=str(parsed.get("recommended_target") or default_target),
+        patch_diff="",
+        verification_json={},
+        **_data_impact(candidate),
+    )
+
+
 async def _run_llm_analyst_loop(
     scan_id: str,
     repo_local_path: str,
@@ -442,8 +513,10 @@ async def _run_llm_analyst_loop(
     data_shelf_life_years: int,
     router: LLMRouter,
     telemetry: CostTelemetry,
+    verdict_sink: dict[str, dict[str, Any]] | None = None,
 ) -> Finding:
-    """Execute bounded multi-turn tool-calling triage on LLM_FAST_MODEL."""
+    """Execute bounded multi-turn tool-calling triage on LLM_FAST_MODEL. A usable verdict is also put in
+    `verdict_sink` (by candidate id), so it can be remembered."""
     file_path = candidate["file_path"]
     line_start = int(candidate.get("line_start", 1))
     line_end = int(candidate.get("line_end", line_start))
@@ -538,67 +611,10 @@ async def _run_llm_analyst_loop(
         if not parsed:
             return _heuristic_analyze_candidate(scan_id, repo_local_path, candidate)
 
-        # Preserve canonical scanner algorithm name whenever the deterministic scanner detected a known primitive
-        # so verifier.rescan_sync (c.algorithm == algorithm) and CBOM ALGOS lookup match 100% reliably.
-        llm_algo = str(parsed.get("algorithm") or "").strip()
-        canonical_known = {
-            "RSA", "RSA-Signature", "ECDSA", "DSA", "Ed25519", "ECDH", "DH",
-            "JWT-RS256", "JWT-ES256", "DES", "3DES", "RC4", "Blowfish",
-            "AES-128", "AES-ECB", "MD5", "SHA-1", "SHA-224", "Weak-PRNG",
-            "Weak-KDF", "TLS-Legacy", "TLS-1.2",
-        }
-        if algo in canonical_known:
-            norm_algo = algo
-        elif algo and (not llm_algo or algo.lower() in llm_algo.lower() or llm_algo.lower() in algo.lower()):
-            norm_algo = algo
-        else:
-            norm_algo = llm_algo or algo
-
-        default_tier, default_std, default_target = _default_matrix_metadata(
-            norm_algo,
-            str(parsed.get("fix_tier") or candidate.get("fix_tier") or ""),
-        )
-        # Hard guardrail: asymmetric Shor-broken primitives are ALWAYS tier_2_review
-        raw_tier = str(parsed.get("fix_tier") or default_tier.value)
-        if default_tier == FixTier.TIER_2_REVIEW:
-            fix_tier = FixTier.TIER_2_REVIEW
-        elif raw_tier == FixTier.TIER_1_AUTO.value:
-            fix_tier = FixTier.TIER_1_AUTO
-        else:
-            fix_tier = default_tier
-        fix_tier = _guard_data_impact(candidate, fix_tier)
-
-        is_fp = bool(parsed.get("is_false_positive", False))
-        raw_sev = str(parsed.get("severity") or ("info" if is_fp else "high")).lower()
-        sev = Severity(raw_sev) if raw_sev in {s.value for s in Severity} else Severity.HIGH
-        parsed_urgency = float(parsed.get("urgency_score", 0.0 if is_fp else 7.0))
-
-        return Finding(
-            id=candidate.get("id") or str(uuid.uuid4())[:12],
-            scan_id=scan_id,
-            file_path=file_path,
-            line_start=line_start,
-            line_end=line_end,
-            language=candidate.get("language", "unknown"),
-            algorithm=norm_algo,
-            standard_ref=str(parsed.get("standard_ref") or default_std),
-            is_false_positive=is_fp,
-            severity=Severity.INFO if is_fp else sev,
-            migration_wave=3 if is_fp else (1 if fix_tier == FixTier.TIER_1_AUTO else 2),
-            vulnerability_score=float(parsed.get("vulnerability_score", 0.0 if is_fp else 8.0)),
-            base_urgency_score=parsed_urgency,
-            urgency_score=parsed_urgency,
-            exposure_score=float(parsed.get("exposure_score", 0.0 if is_fp else 7.0)),
-            risk_score=0.0,
-            data_context=str(parsed.get("data_context") or ""),
-            ai_reasoning=str(parsed.get("ai_reasoning") or ""),
-            code_snippet=candidate.get("code_snippet", ""),
-            fix_tier=fix_tier,
-            recommended_target=str(parsed.get("recommended_target") or default_target),
-            patch_diff="",
-            verification_json={},
-            **_data_impact(candidate),
-        )
+        finding = _finding_from_verdict(scan_id, candidate, parsed)
+        if verdict_sink is not None:
+            verdict_sink[str(candidate.get("id"))] = parsed
+        return finding
     except Exception as exc:
         await emit_event(
             scan_id=scan_id,
@@ -727,23 +743,24 @@ async def analyst_node(state: ScanGraphState) -> ScanGraphState:
         for c in plan.noise
     ]
 
-    sem = asyncio.Semaphore(4)
-    tasks = [
-        _investigate_single_candidate(
-            scan_id=scan_id,
-            repo_local_path=repo_local_path,
-            candidate=c,
-            compliance_profile=compliance_profile,
-            data_shelf_life_years=data_shelf_life_years,
-            router=router,
-            telemetry=telemetry,
-            semaphore=sem,
-            use_ai=i < len(plan.ai),  # over the AI limit: local heuristic
-            budget_ok=lambda: access.usable(telemetry),
-        )
-        for i, c in enumerate(investigate)
-    ]
-    verdicts: list[Finding] = await asyncio.gather(*tasks) if tasks else []
+    from app.graphs.batch_triage import triage_patterns  # imports this module
+
+    meta = await get_scan_tenant_meta(scan_id)
+    by_id = await triage_patterns(
+        scan_id=scan_id,
+        org_id=(meta or {}).get("org_id"),
+        repo_url=str(state.get("repo_url") or (meta or {}).get("repo_url") or ""),
+        repo_local_path=repo_local_path,
+        patterns=investigate,
+        ai_limit=len(plan.ai),
+        compliance_profile=compliance_profile,
+        data_shelf_life_years=data_shelf_life_years,
+        router=router,
+        telemetry=telemetry,
+        budget_ok=lambda: access.usable(telemetry),
+        copies=plan.copies,
+    )
+    verdicts: list[Finding] = [by_id[str(c["id"])] for c in investigate]
     await access.record(telemetry, "triage", scan_id)
     if access.is_configured and access.over_budget():
         await emit_event(scan_id=scan_id, event_type=TraceEventType.STAGE, stage="analyst",
