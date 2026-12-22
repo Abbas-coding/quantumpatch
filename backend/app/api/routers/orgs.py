@@ -9,7 +9,13 @@ from app import db
 from app.api.errors import api_error
 from app.auth import AuthContext, require_permission, require_session
 from app.quotas import get_plan_limits, list_plans
-from app.security.permissions import can_grant
+from app.security.permissions import (
+    DEFAULT_KEY_SCOPES,
+    SCOPES,
+    can_grant,
+    normalize_scopes,
+    scopes_allow,
+)
 
 router = APIRouter()
 
@@ -42,7 +48,7 @@ class UpdateOrgPlanRequest(BaseModel):
 class CreateAPIKeyRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=80)
     role: str = Field(default="developer", pattern="^(owner|admin|developer|viewer)$")
-    scopes: list[str] = Field(default_factory=lambda: ["read", "scan", "fix"])
+    scopes: list[str] = Field(default_factory=lambda: list(DEFAULT_KEY_SCOPES), max_length=8)
 
 
 @router.get("/api/plans")
@@ -148,6 +154,14 @@ async def create_org_api_key(
     if not can_grant(ctx.role, body.role):
         raise api_error(status.HTTP_403_FORBIDDEN, f"You can't create a key with more access than your own role "
                         f"({ctx.role}).", "ROLE_TOO_HIGH")
+    try:
+        scopes = normalize_scopes(body.scopes)
+    except ValueError as exc:
+        raise api_error(status.HTTP_400_BAD_REQUEST, str(exc), "INVALID_SCOPES") from exc
+    if ctx.auth_method == "api_key" and not all(scopes_allow(ctx.scopes, s) for s in
+                                                 (SCOPES if scopes == ["*"] else scopes)):
+        raise api_error(status.HTTP_403_FORBIDDEN, "A key can't create another key with scopes it doesn't have.",
+                        "SCOPE_TOO_HIGH")
     limits = get_plan_limits(ctx.plan)
     existing_keys = [k for k in await db.list_api_keys(ctx.org_id) if not k.get("revoked_at")]
     if len(existing_keys) >= int(limits["api_keys_limit"]):
@@ -160,7 +174,7 @@ async def create_org_api_key(
         org_id=ctx.org_id,
         name=body.name.strip(),
         role=body.role,
-        scopes=body.scopes,
+        scopes=scopes,
         created_by_user_id=ctx.user_id,
     )
 

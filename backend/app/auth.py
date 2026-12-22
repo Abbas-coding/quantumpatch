@@ -28,7 +28,13 @@ from app.security.csrf import (
     csrf_token_for,
     csrf_token_valid,
 )
-from app.security.permissions import ALL_PERMISSIONS, has_permission
+from app.security.permissions import (
+    ALL_PERMISSIONS,
+    SCOPES,
+    has_permission,
+    scope_for,
+    scopes_allow,
+)
 
 SESSION_COOKIE = "qp_session"
 CSRF_COOKIE = "qp_csrf"
@@ -191,10 +197,14 @@ async def require_session(ctx: AuthContext = Depends(get_identity)) -> AuthConte
     return ctx
 
 
-def require_permission(permission: str):
-    """Route dependency: the caller's role must grant `permission`."""
+def require_permission(permission: str, scope: str | None = None):
+    """Route dependency: the caller's role must grant `permission`, and an API key must also hold
+    the scope for it (`scope`, or the permission's default: see app.security.permissions)."""
     if permission not in ALL_PERMISSIONS:
         raise ValueError(f"Unknown permission: {permission}")
+    needed = scope or scope_for(permission)
+    if needed not in SCOPES:
+        raise ValueError(f"Unknown scope: {needed}")
 
     async def _dependency(ctx: AuthContext = Depends(get_auth_context)) -> AuthContext:
         if not has_permission(ctx.role, permission):
@@ -202,6 +212,12 @@ def require_permission(permission: str):
                 status.HTTP_403_FORBIDDEN,
                 f"Your role ({ctx.role}) does not allow this action ({permission}).",
                 "FORBIDDEN",
+            )
+        if ctx.auth_method == "api_key" and not scopes_allow(ctx.scopes, needed):
+            raise _auth_error(
+                status.HTTP_403_FORBIDDEN,
+                f"This API key doesn't have the \"{needed}\" scope needed for this action.",
+                "SCOPE_MISSING",
             )
         return ctx
 

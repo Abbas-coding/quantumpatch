@@ -5,7 +5,8 @@
 
 Credentials: with the GitHub App configured (GITHUB_APP_ID + GITHUB_APP_PRIVATE_KEY), only a one-hour App token
 narrowed to the one repository and to contents + pull requests, from an installation connected to the scan's
-organization (`python -m app.vcs link owner/repo --org <org>`). Without the App: GITHUB_BOT_TOKEN.
+organization (Settings > GitHub, or `python -m app.vcs link owner/repo --org <org>`). Without the App:
+GITHUB_BOT_TOKEN.
 
 Flow (GitHub REST API via httpx):
   1. resolve target repo; with the bot token only, if it cannot push there, fork it into the bot account first
@@ -71,9 +72,9 @@ async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, st
         linked = await db.get_installation_by_github_id(int(inst["id"]))
         meta = await db.get_scan_tenant_meta(scan.id)
         if not linked or not meta or linked["org_id"] != meta["org_id"]:
-            raise GitHubPRError(f"The GitHub App installation on {owner} isn't connected to this organization. A "
-                                "server admin can connect it: python -m app.vcs link "
-                                f"{owner}/{repo} --org <your organization>", "GITHUB_APP_NOT_LINKED", 403)
+            raise GitHubPRError(f"The GitHub App installation on {owner} isn't connected to this organization. "
+                                "Connect it in Settings > GitHub (an owner of that GitHub account does this).",
+                                "GITHUB_APP_NOT_LINKED", 403)
         token = await app.get_installation_token(int(inst["id"]), repositories=[repo], permissions=PR_PERMISSIONS)
     except GitHubAppError as exc:
         raise GitHubPRError(str(exc), "GITHUB_APP_AUTH_FAILED", 502) from exc
