@@ -61,7 +61,7 @@ test("only personal settings can be accessed without an active organization", ()
 });
 
 test("only the two new workspace pages are valid return destinations", () => {
-  for (const path of ["/app/repos", "/app/findings?severity=high&wave=2&wave=3"]) {
+  for (const path of ["/app/repos", "/app/fixes", "/app/findings?severity=high&wave=2&wave=3"]) {
     assert.equal(safeNext(path), path);
     assert.equal(new URL(authDestination(false, path), "https://local.invalid").searchParams.get("next"), path);
   }
