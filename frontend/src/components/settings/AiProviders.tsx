@@ -8,7 +8,7 @@ import { RecoveryForm } from "@/components/auth/RecoveryForm";
 import { field } from "@/components/auth/AuthFields";
 import { ApiError } from "@/lib/http";
 import {
-  addProvider, budgetText, getLlmSettings, inUseText, listPresets, providerInput, removeProvider, setBudget,
+  addProvider, budgetText, getLlmSettings, inUseText, limitsText, listPresets, providerInput, removeProvider, setBudget,
   testProvider, testStatus, updateProvider, usd, type LlmSettings, type Preset, type Provider, type ProviderRole,
 } from "@/lib/llm-providers";
 import { ConfirmAction } from "./ConfirmAction";
@@ -79,6 +79,7 @@ export function AiProviders() {
                   Fast: <code>{p.fast_model}</code> · Strong: <code>{p.strong_model}</code> ·{" "}
                   {p.has_key ? <>Key <code>{p.key_last4 ? `••••${p.key_last4}` : "••••"}</code></> : "No key"}
                 </p>
+                {limitsText(p) && <p className={secondary}>{limitsText(p)}</p>}
                 <p className={`mt-1 text-sm ${tones[status.tone]}`} title={p.last_test_message ?? undefined}>
                   {status.text}{p.last_test_ok === false && p.last_test_message ? `: ${p.last_test_message}` : ""}
                 </p>
@@ -197,6 +198,24 @@ function ProviderForm({ presets, provider, role, privateAllowed, done }: {
                   {text}
                   <input className={field} name={name} type="number" min={0} max={1000} step="0.001"
                     defaultValue={provider ? provider[name] : 0} />
+                </label>
+              ))}
+          </div>
+        </details>
+        <details className="text-sm font-normal" open={Boolean(provider && limitsText(provider))}>
+          <summary className="cursor-pointer font-medium">Rate limits (free tiers)</summary>
+          <p className={secondary}>
+            Copy them from your provider’s limits page. QuantumPatch then waits for room instead of running into
+            “too many requests”: slower, but it keeps working. Leave at 0 for no limit.
+          </p>
+          <div className="mt-3 grid grid-cols-3 gap-3">
+            {([["requests_per_minute", "Requests per minute", 100000], ["tokens_per_minute", "Tokens per minute", 100000000],
+              ["max_concurrency", "Calls at once", 64]] as const)
+              .map(([name, text, max]) => (
+                <label key={name} className="block font-medium">
+                  {text}
+                  <input className={field} name={name} type="number" min={0} max={max} step="1"
+                    defaultValue={provider?.[name] ?? 0} />
                 </label>
               ))}
           </div>

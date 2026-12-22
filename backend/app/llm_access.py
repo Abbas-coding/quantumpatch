@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 from quantumpatch_engine.llm import CostTelemetry, LLMRouter
 from quantumpatch_engine.llm.netguard import public_only_async_client
+from quantumpatch_engine.llm.pacing import RateLimits
 from quantumpatch_engine.llm.router import LLMConfig
 
 from app import db
@@ -127,6 +128,8 @@ def config_from(primary: ProviderSecret, fallback: ProviderSecret | None = None)
         timeout_seconds=_timeout(),
         # Re-checked at every connection, not just here: DNS can answer differently later.
         public_only=not private_urls_allowed(),
+        limits=RateLimits(*primary.limits),
+        fallback_limits=RateLimits(*fb.limits) if fb else RateLimits(),
     )
 
 

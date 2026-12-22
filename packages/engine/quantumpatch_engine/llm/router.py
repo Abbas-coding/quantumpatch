@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
 from .netguard import public_only_async_client
+from .pacing import RateLimits, paced
 from .retry import with_retries
 
 load_dotenv()
@@ -90,6 +91,9 @@ class LLMConfig:
     # Connect only to public addresses (user-supplied provider URLs). Without an async event loop there
     # is no shared client to enforce it, so such configs must be used from async code.
     public_only: bool = False
+    # Provider limits to stay inside (free tiers): requests/tokens per minute, calls at once. 0 = none.
+    limits: RateLimits = RateLimits()
+    fallback_limits: RateLimits = RateLimits()
 
     @property
     def api_key(self) -> str:
@@ -128,6 +132,8 @@ class LLMConfig:
             strong_input_cost_per_1m=float(os.getenv("LLM_STRONG_INPUT_COST_PER_1M", "1.25")),
             strong_output_cost_per_1m=float(os.getenv("LLM_STRONG_OUTPUT_COST_PER_1M", "5.00")),
             timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "18")),
+            limits=_limits_from_env("LLM_"),
+            fallback_limits=_limits_from_env("LLM_FALLBACK_"),
         )
 
     @property
@@ -189,10 +195,13 @@ class LLMRouter:
 
         if tools:
             clients = [c.bind_tools(tools) for c in clients]
-        # Each provider retries passing failures (rate limits, overload, timeouts) on its own first; only when
-        # it gives up does the fallback provider take over.
-        hosts = [self.config.base_url, self.config.fallback_base_url]
-        clients = [with_retries(c, label=_host(hosts[i])) for i, c in enumerate(clients)]
+        # Each provider paces itself to its limits and retries passing failures (rate limits, overload,
+        # timeouts) on its own first; only when it gives up does the fallback provider take over.
+        endpoints = [(self.config.base_url, primary_key, self.config.limits)]
+        if len(clients) > 1:
+            endpoints.append((self.config.fallback_base_url, fb_key, self.config.fallback_limits))
+        clients = [with_retries(paced(c, base_url=url, api_key=key, limits=lim, label=_host(url)), label=_host(url))
+                   for c, (url, key, lim) in zip(clients, endpoints)]
 
         primary = clients[0]
         if len(clients) > 1:
@@ -219,6 +228,16 @@ class LLMRouter:
             out_rate = self.config.fast_output_cost_per_1m
         cost = (prompt_tokens / 1_000_000.0) * in_rate + (completion_tokens / 1_000_000.0) * out_rate
         return round(cost, 6)
+
+
+def _limits_from_env(prefix: str) -> RateLimits:
+    def num(name: str) -> int:
+        try:
+            return max(0, int(os.getenv(prefix + name, "0") or 0))
+        except ValueError:
+            return 0
+
+    return RateLimits(num("REQUESTS_PER_MINUTE"), num("TOKENS_PER_MINUTE"), num("MAX_CONCURRENCY"))
 
 
 def _host(url: str) -> str:

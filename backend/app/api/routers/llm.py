@@ -40,6 +40,10 @@ class _ProviderFields(BaseModel):
     fast_output_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
     strong_input_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
     strong_output_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
+    # The provider's limits (free tiers), 0 = none: calls wait for room instead of getting 429s.
+    requests_per_minute: int | None = Field(default=None, ge=0, le=100_000)
+    tokens_per_minute: int | None = Field(default=None, ge=0, le=100_000_000)
+    max_concurrency: int | None = Field(default=None, ge=0, le=64)
     # Write-only. On update: omitted keeps the stored key, "" removes it.
     api_key: str | None = Field(default=None, max_length=500)
 

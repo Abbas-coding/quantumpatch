@@ -24,6 +24,9 @@ export interface Provider {
   fast_output_cost_per_1m: number;
   strong_input_cost_per_1m: number;
   strong_output_cost_per_1m: number;
+  requests_per_minute?: number;   // the provider's limits (0 = none); older API responses omit them
+  tokens_per_minute?: number;
+  max_concurrency?: number;
   last_tested_at: string | null;
   last_test_ok: boolean | null;
   last_test_message: string | null;
@@ -49,6 +52,9 @@ export interface ProviderInput {
   fast_output_cost_per_1m?: number;
   strong_input_cost_per_1m?: number;
   strong_output_cost_per_1m?: number;
+  requests_per_minute?: number;
+  tokens_per_minute?: number;
+  max_concurrency?: number;
 }
 
 const base = "/api/orgs/current/llm";
@@ -69,6 +75,8 @@ export const setBudget = (monthly_budget_usd: number) =>
 const COSTS = ["fast_input_cost_per_1m", "fast_output_cost_per_1m", "strong_input_cost_per_1m",
   "strong_output_cost_per_1m"] as const;
 
+export const LIMITS = ["requests_per_minute", "tokens_per_minute", "max_concurrency"] as const;
+
 /** The form's fields as the API wants them. Editing: an empty key field keeps the stored key. */
 export function providerInput(form: FormData, editing: boolean): ProviderInput {
   const text = (name: string) => String(form.get(name) ?? "").trim();
@@ -85,7 +93,20 @@ export function providerInput(form: FormData, editing: boolean): ProviderInput {
     const raw = text(name);
     if (raw !== "") input[name] = Number(raw);
   }
+  for (const name of LIMITS) {
+    const raw = text(name);
+    if (raw !== "") input[name] = Math.max(0, Math.trunc(Number(raw)) || 0);
+  }
   return input;
+}
+
+/** The provider's limits in words, or "" when it has none. */
+export function limitsText(p: Pick<Provider, (typeof LIMITS)[number]>): string {
+  const parts: string[] = [];
+  if (p.requests_per_minute) parts.push(`${p.requests_per_minute} requests/min`);
+  if (p.tokens_per_minute) parts.push(`${p.tokens_per_minute.toLocaleString("en-US")} tokens/min`);
+  if (p.max_concurrency) parts.push(p.max_concurrency === 1 ? "one call at a time" : `${p.max_concurrency} calls at once`);
+  return parts.length ? `Paced: ${parts.join(", ")}` : "";
 }
 
 export function usd(value: number) {

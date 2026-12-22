@@ -436,6 +436,10 @@ class LLMProvider(Base):
     fast_output_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     strong_input_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     strong_output_cost_per_1m: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    # The provider's limits to stay inside (free tiers); 0 = no limit. See quantumpatch_engine.llm.pacing.
+    requests_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    tokens_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    max_concurrency: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_tested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_test_ok: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     last_test_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

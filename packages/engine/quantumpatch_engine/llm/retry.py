@@ -90,8 +90,11 @@ def is_transient(exc: BaseException) -> bool:
 
 def is_provider_error(exc: BaseException) -> bool:
     """An error from talking to the AI provider (as opposed to a bug in our code)."""
+    from .pacing import RequestTooLarge
+
     oa = _openai()
-    return is_transient(exc) or isinstance(exc, httpx.HTTPError) or bool(oa and isinstance(exc, oa.OpenAIError))
+    return (is_transient(exc) or isinstance(exc, (httpx.HTTPError, RequestTooLarge))
+            or bool(oa and isinstance(exc, oa.OpenAIError)))
 
 
 def hinted_delay(exc: BaseException) -> float | None:
