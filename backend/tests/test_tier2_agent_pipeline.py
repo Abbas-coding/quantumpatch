@@ -218,3 +218,36 @@ async def test_bugs_in_our_code_are_not_hidden_as_provider_errors(tmp_path: Path
     with pytest.raises(KeyError):
         await fix_graph.run_fix_pipeline(scan_id)
     assert (await db.get_scan(scan_id)).status == "error"
+
+
+def answer_edits(edits: list[dict], new_files: dict[str, str]) -> str:
+    return json.dumps({"summary": "accept both", "switch": {"name": "PQJWT", "default": "off"},
+                       "files": [{"path": "pkg/web/auth.go", "edits": edits},
+                                 *({"path": p, "content": c} for p, c in new_files.items())],
+                       "rollout": ["deploy"], "rollback": ["turn off PQJWT"], "review_checklist": ["check"]})
+
+
+EDITS = [{"search": 'import (\n\t"errors"\n', "replace": 'import (\n\t"crypto/mldsa"\n\t"errors"\n'},
+         {"search": "func Parse(", "replace": "func verifyPQ(pk *mldsa.PublicKey, m, s []byte) error { "
+                                              "return mldsa.Verify(pk, m, s, nil) }\n\nfunc Parse("}]
+NEW_TEST = {"pkg/web/pq_test.go": 'package web\n\nimport (\n\t"crypto/mldsa"\n\t"testing"\n)\n\n'
+                                  "func TestPQ(t *testing.T) { _, _ = mldsa.GenerateKey(mldsa.MLDSA65()) }\n"}
+
+
+async def test_an_answer_with_edits_is_resolved_checked_and_saved_whole(tmp_path: Path, setup) -> None:
+    script, sandbox = setup
+    bad = [{"search": "func DoesNotExist(", "replace": "x"}]
+    script.answers = [answer_edits(bad, NEW_TEST), answer_edits(EDITS, NEW_TEST)]
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    # the first answer's edit didn't apply: rejected without touching anything, and shown back as edits
+    retry = script.prompts[1].split("Your previous attempt")[1]
+    assert "search text not found" in script.prompts[1] and '"edits"' in retry and "func DoesNotExist(" in retry
+    assert len(sandbox.calls) == 1
+    patched = sandbox.calls[0][2]["pkg/web/auth.go"]
+    assert "mldsa.Verify(pk" in patched and patched.count("func Parse(") == 1
+    assert untouched(repo)
+    saved = agent.load_saved_change(repo, agent.tier2b_change_id("jwt:EdDSA"))
+    assert saved["files"]["pkg/web/auth.go"] == patched and "pkg/web/pq_test.go" in saved["files"]
+    for f in await findings_of(scan_id):
+        assert ver(f)["attempts"] == 2 and "+func verifyPQ" in f.patch_diff

@@ -8,13 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from quantumpatch_engine import analyze_protocols
+from quantumpatch_engine import analyze_protocols, tier2_agent
 from quantumpatch_engine.tier2_agent import (
+    EXCERPT_MARK,
     apply_files,
     check_patch,
     gather_context,
+    is_excerpt,
     parse_reply,
     read_files,
+    resolve_edits,
     restore_files,
     still_accepts_both,
     user_prompt,
@@ -130,3 +133,82 @@ def test_links_inside_the_repo_and_linked_folders_are_refused(root: Path, tmp_pa
 @pytest.mark.parametrize("path", ["config.yaml", "README.md", "Makefile", "pkg/web/auth.go.orig"])
 def test_only_go_files(root: Path, path: str) -> None:
     assert any("only Go files" in p for p in check_patch(root, {path: "x"}, protocol(root)))
+
+
+# --------------------------------------------------------------------------- smaller requests: edits and excerpts
+
+EDIT_IMPORT = {"search": 'import (\n\t"errors"\n', "replace": 'import (\n\t"crypto/mldsa"\n\t"errors"\n'}
+EDIT_FUNC = {"search": "func Parse(", "replace": "func verifyPQ(pk *mldsa.PublicKey, m, s []byte) error {\n"
+             "\treturn mldsa.Verify(pk, m, s, nil)\n}\n\nfunc Parse("}
+
+
+def reply(*files: dict) -> tier2_agent.AgentReply:
+    r = parse_reply(json.dumps({"summary": "s", "switch": {"name": "PQ"}, "files": list(files)}))
+    assert r is not None
+    return r
+
+
+def test_edits_change_existing_files_and_new_files_come_whole(root: Path) -> None:
+    r = reply({"path": "pkg/web/auth.go", "edits": [EDIT_IMPORT, EDIT_FUNC]},
+              {"path": "pkg/web/pq_test.go", "content": "package web\n"})
+    files, problems = resolve_edits(root, r)
+    assert problems == []
+    assert files["pkg/web/pq_test.go"] == "package web\n"
+    assert '"crypto/mldsa"' in files["pkg/web/auth.go"] and "mldsa.Verify(pk" in files["pkg/web/auth.go"]
+    assert files["pkg/web/auth.go"].replace('\t"crypto/mldsa"\n', "").count("func Parse(") == 1
+    assert (root / "pkg/web/auth.go").read_text() == VERIFY  # nothing written
+
+
+@pytest.mark.parametrize(("files", "problem"), [
+    ([{"path": "pkg/web/auth.go", "edits": [{"search": "no such text", "replace": "x"}]}], "not found"),
+    ([{"path": "pkg/web/auth.go", "edits": [{"search": "\t", "replace": "  "}]}], "found"),          # ambiguous
+    ([{"path": "pkg/web/auth.go", "edits": [{"search": f"{EXCERPT_MARK}: lines 1-2 omitted", "replace": ""}]}],
+     "not from an excerpt marker"),
+    ([{"path": "pkg/web/new.go", "edits": [EDIT_IMPORT]}], "need an existing file"),
+    ([{"path": "../outside.go", "edits": [EDIT_IMPORT]}], "need an existing file"),
+    ([{"path": "pkg/web/auth.go", "edits": [{"search": "", "replace": "x"}]}], "empty search"),
+    ([{"path": "pkg/web/auth.go", "edits": [EDIT_IMPORT]}, {"path": "pkg/web/auth.go", "content": "package web"}],
+     "both edits and complete content"),
+])
+def test_edits_that_dont_apply_cleanly_are_rejected(root: Path, files: list, problem: str) -> None:
+    _, problems = resolve_edits(root, reply(*files))
+    assert problems and problem in problems[0]
+
+
+def test_too_many_edits(root: Path) -> None:
+    edits = [{"search": f"x{i}", "replace": "y"} for i in range(tier2_agent.MAX_EDITS + 1)]
+    _, problems = resolve_edits(root, reply({"path": "pkg/web/auth.go", "edits": edits}))
+    assert "more than" in problems[0]
+
+
+def test_bad_edit_shapes_are_not_a_reply() -> None:
+    assert parse_reply('{"files": [{"path": "a.go", "edits": [{"search": 1}]}]}') is None
+    assert parse_reply('{"files": [{"path": "a.go", "edits": []}]}') is None
+    assert parse_reply('{"files": [{"path": "a.go"}]}') is None
+
+
+def test_a_retry_shows_the_attempt_as_edits_not_whole_files(root: Path) -> None:
+    r = reply({"path": "pkg/web/auth.go", "edits": [EDIT_IMPORT]}, {"path": "pkg/web/pq_test.go", "content": "package web\n"})
+    again = parse_reply(r.compact())
+    assert again.edits == r.edits and again.files == r.files
+    prompt = user_prompt(protocol(root), {}, errors="search text not found", previous=r.compact())
+    assert '"search"' in prompt and "previous attempt" in prompt and VERIFY not in prompt
+
+
+def test_large_files_are_excerpts_around_the_sites_and_tests_are_outlines(root: Path, monkeypatch) -> None:
+    filler = "".join(f"// filler line {i}\n" for i in range(400))
+    (root / "pkg/web/auth.go").write_text(VERIFY.replace("func Parse(", filler + "func Helper() {}\n\nfunc Parse(")
+                                          + filler)
+    (root / "pkg/web/auth_test.go").write_text(VERIFY_TEST + "\nfunc TestMore(t *testing.T) {}\n" + filler)
+    ctx = gather_context(root, protocol(root), analyze_protocols(root))
+    auth = ctx["pkg/web/auth.go"]
+    assert is_excerpt(auth) and "func Parse(" in auth and "jwt.ParseWithClaims" in auth
+    assert '"github.com/golang-jwt/jwt/v5"' in auth                       # imports kept
+    assert "func Helper()" in auth.splitlines()[0]                        # declarations listed in the header
+    assert "filler line 200\n" not in auth and "filler line 300\n" not in auth and "omitted" in auth
+    assert len(auth) < len((root / "pkg/web/auth.go").read_text()) / 3
+    test = ctx["pkg/web/auth_test.go"]
+    assert is_excerpt(test) and "TestParse, TestMore" in test and "filler" not in test
+    assert ctx["pkg/jwk/jwk.go"] == JWK                                    # small files stay whole
+    # ...and the model can still read an excerpted file in full
+    assert read_files(root, ["pkg/web/auth.go"], ctx)["pkg/web/auth.go"].count("filler line") == 800

@@ -39,6 +39,7 @@ from quantumpatch_engine.tier2_agent import (
     list_go_files,
     parse_reply,
     read_files,
+    resolve_edits,
     restore_files,
     still_accepts_both,
     user_prompt,
@@ -119,7 +120,7 @@ async def _ask(router: LLMRouter, telemetry: CostTelemetry, messages: list, labe
 
 
 async def _propose(router: LLMRouter, telemetry: CostTelemetry, root: Path, protocol, context: dict[str, str],
-                   errors: str, previous: dict[str, str] | None, listing: list[str], budget_ok) -> AgentReply | str:
+                   errors: str, previous: dict[str, str] | str | None, listing: list[str], budget_ok) -> AgentReply | str:
     """One proposal, after up to MAX_READ_TURNS rounds of reading files. Returns the reply or why there is none."""
     messages: list = [SystemMessage(content=SYSTEM_PROMPT),
                       HumanMessage(content=user_prompt(protocol, context, errors, previous, listing))]
@@ -222,17 +223,20 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
                 break
             errors, previous = reply, None
             continue
-        problems = await asyncio.to_thread(check_patch, root, reply.files, protocol,
-                                           max_files=policy.tier2.max_files_changed)
+        # Edits to existing files become complete contents here (nothing written yet), then the guardrails
+        files, problems = await asyncio.to_thread(resolve_edits, root, reply)
+        if not problems:
+            problems = await asyncio.to_thread(check_patch, root, files, protocol,
+                                               max_files=policy.tier2.max_files_changed)
         before: dict[str, str | None] = {}
         report = None
         if not problems:
-            before = await asyncio.to_thread(apply_files, root, reply.files)
+            before = await asyncio.to_thread(apply_files, root, files)
             problems = await asyncio.to_thread(still_accepts_both, root, protocol_id, is_test)
         if not problems:
             await _event(scan_id, f"Tier 2b attempt {attempt}: building and testing in the sandbox",
-                         protocol=protocol_id, attempt=attempt, files=sorted(reply.files))
-            report = await asyncio.to_thread(run_sandbox, root, sorted(reply.files),
+                         protocol=protocol_id, attempt=attempt, files=sorted(files))
+            report = await asyncio.to_thread(run_sandbox, root, sorted(files),
                                              timeout_s=int(os.getenv("QP_TIER2_SANDBOX_TIMEOUT", "900")))
             if report.status != "passed":
                 failing = [c for c in report.checks if c.status != "passed" and c.kind != "prefetch"]
@@ -244,11 +248,11 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
             last_problem = problems[0]
             await _event(scan_id, f"Tier 2b attempt {attempt} rejected: {problems[0][:300]}", protocol=protocol_id,
                          attempt=attempt, problems=[p[:500] for p in problems[:5]])
-            errors, previous = "\n".join(problems), reply.files
+            errors, previous = "\n".join(problems), reply.compact()  # the attempt as edits, not whole files
             continue
         # Passed: keep the change for its own pull request, and give the workspace back untouched.
-        diffs = [build_unified_diff(p, b or "", reply.files[p]) for p, b in sorted(before.items())]
-        saved = {"kind": "2b", "change_id": change_id, "protocol": protocol.to_dict(), "files": reply.files,
+        diffs = [build_unified_diff(p, b or "", files[p]) for p, b in sorted(before.items())]
+        saved = {"kind": "2b", "change_id": change_id, "protocol": protocol.to_dict(), "files": files,
                  "summary": reply.summary, "switch": reply.switch, "rollout": reply.rollout,
                  "rollback": reply.rollback, "review_checklist": reply.review_checklist,
                  "sandbox": report.to_dict() if report else {}, "attempts": attempt,
@@ -256,12 +260,12 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
         await asyncio.to_thread(save_change, root, change_id, saved)
         await asyncio.to_thread(restore_files, root, before)
         await _event(scan_id, f"Tier 2b: change for {protocol_id} builds and passes its tests "
-                              f"({len(reply.files)} file(s), attempt {attempt}); ready for its own pull request",
-                     protocol=protocol_id, change_id=change_id, attempt=attempt, files=sorted(reply.files),
+                              f"({len(files)} file(s), attempt {attempt}); ready for its own pull request",
+                     protocol=protocol_id, change_id=change_id, attempt=attempt, files=sorted(files),
                      sandbox=report.reason)
         verification = {"method": f"agent (Tier 2b, {agent.config.strong_model})", "tier2_agent": True,
                         "change_id": change_id, "protocol": protocol_id, "summary": reply.summary,
-                        "switch": reply.switch, "changed_files": sorted(reply.files), "attempts": attempt,
+                        "switch": reply.switch, "changed_files": sorted(files), "attempts": attempt,
                         "sandbox_status": report.status if report else "",
                         "sandbox_reason": report.reason if report else ""}
         return [f.model_copy(update={"patch_diff": "".join(diffs), "verification_json": verification}) for f in group]
