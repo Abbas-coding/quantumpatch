@@ -4,6 +4,35 @@ Official Model Context Protocol (`mcp` SDK) server for Claude Code, OpenAI Codex
 
 Supports both **local `stdio` mode** (default) and **authenticated Streamable HTTP mode** for shared team servers.
 
+## Install
+
+Not on PyPI yet, so install it from GitHub. You need Python 3.11+ and git.
+
+With [uv](https://docs.astral.sh/uv/) (its own isolated environment, `quantumpatch-mcp` on your `PATH`):
+
+```bash
+uv tool install --with "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
+  "quantumpatch-mcp @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/mcp"
+```
+
+Or with pip, inside a virtual environment:
+
+```bash
+pip install "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
+  "quantumpatch-mcp @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/mcp"
+```
+
+Then add it to your editor. For Claude Code:
+
+```bash
+claude mcp add quantumpatch -- quantumpatch-mcp
+```
+
+For others, use the JSON under [Local mode](#local-mode-stdio-default). If your editor can't find the command (apps
+started from a menu often have a shorter `PATH`), put the full path there, as printed by `which quantumpatch-mcp`.
+
+Then ask your agent something like *"Scan this project for quantum-vulnerable cryptography."*
+
 ## Tools & risk profile
 
 Each tool's local filesystem, subprocess, and network capabilities:

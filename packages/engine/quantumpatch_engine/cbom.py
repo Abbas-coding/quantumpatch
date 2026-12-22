@@ -7,6 +7,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from quantumpatch_engine.about import engine_version
 from quantumpatch_engine.scanner.rules import ALGOS
 from quantumpatch_engine.schemas import Finding, ScanDetail
 
@@ -160,12 +161,14 @@ def build_cbom(scan: ScanDetail) -> dict[str, Any]:
         "version": 1,
         "metadata": {
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "tools": {"components": [{"type": "application", "name": "QuantumPatch", "version": "1.0.0"}]},
+            "tools": {"components": [{"type": "application", "name": "QuantumPatch", "version": engine_version()}]},
             "component": {
                 "type": "application",
                 "bom-ref": "repo",
                 "name": repo_name,
-                "externalReferences": [{"type": "vcs", "url": scan.repo_url}],
+                # only a real address: a local folder has none, and a made-up one would mislead whoever gets this file
+                **({"externalReferences": [{"type": "vcs", "url": scan.repo_url}]}
+                   if scan.repo_url.startswith(("https://", "http://")) else {}),
             },
             "properties": [
                 {"name": "quantumpatch:scan_id", "value": scan.id},

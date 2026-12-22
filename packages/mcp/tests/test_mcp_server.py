@@ -307,3 +307,33 @@ async def test_mcp_allowed_roots_and_symlink_path_jail(tmp_path: Path, monkeypat
             assert "hashlib.md5" in outside_file.read_text(encoding="utf-8")
     finally:
         set_allowed_roots(None)
+
+
+async def test_tool_errors_reach_the_agent_but_crashes_stay_hidden(tmp_path: Path, monkeypatch) -> None:
+    """Through the real protocol: calling the functions directly wouldn't show what the SDK hides."""
+    from mcp import Client
+
+    from quantumpatch_mcp import server
+
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    here = str(tmp_path)
+
+    async with Client(mcp) as client:
+        async def failure(tool: str, **args: object) -> str:
+            result = await client.call_tool(tool, args)
+            assert result.is_error
+            return " ".join(c.text for c in result.content)
+
+        assert "Workspace directory not found: /nope" in await failure("scan_workspace", workspace_path="/nope")
+        assert "File not found: b.py" in await failure("scan_file", workspace_path=here, file_path="b.py")
+        assert "escapes workspace root" in await failure("scan_file", workspace_path=here, file_path="../b.py")
+        assert "git diff failed" in await failure("scan_git_diff", workspace_path=here, diff_ref="no-such-branch")
+        assert "Invalid domain" in await failure("probe_tls_endpoint", domain="not a domain")
+
+        def crash(*_args: object, **_kwargs: object) -> None:
+            raise RuntimeError("internal detail")
+
+        monkeypatch.setattr(server, "scan_repo_detailed", crash)
+        assert "internal detail" not in await failure("scan_workspace", workspace_path=here)
+        assert client.server_info.version == server._version()

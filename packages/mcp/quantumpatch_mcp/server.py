@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timezone
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -30,6 +33,7 @@ from quantumpatch_engine import (
     ScanDetail,
     ScanStatus,
     Severity,
+    TLSProbeError,
     apply_deterministic_tier1_fix,
     apply_policy,
     audit_repo_dependencies,
@@ -65,7 +69,34 @@ from quantumpatch_mcp.http_auth import (
     validate_http_config,
 )
 
-mcp = MCPServer("quantumpatch")
+def _version() -> str:
+    try:
+        return metadata.version("quantumpatch-mcp")
+    except metadata.PackageNotFoundError:
+        return "0.0.0"
+
+
+mcp = MCPServer("quantumpatch", version=_version())
+
+
+def _tool(fn: Callable[..., Awaitable[dict[str, Any]]]) -> Callable[..., Awaitable[dict[str, Any]]]:
+    """Register an MCP tool. The SDK hides the text of ordinary exceptions from the client, so the agent would only see
+    "Error executing tool": pass on the ones that explain a wrong argument, and leave real crashes hidden."""
+
+    @functools.wraps(fn)
+    async def reported(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return await fn(*args, **kwargs)
+        except (ValueError, FileNotFoundError, NotADirectoryError, TLSProbeError) as exc:
+            raise ToolError(getattr(exc, "detail", "") or str(exc)) from exc
+        except RuntimeError as exc:
+            if str(exc).startswith("git diff failed"):     # e.g. a branch that doesn't exist
+                raise ToolError(str(exc)) from exc
+            raise
+
+    mcp.tool()(reported)
+    return fn
+
 
 _ALLOWED_ROOTS: tuple[Path, ...] = ()
 
@@ -155,7 +186,7 @@ def _is_tier2_algorithm(algorithm: str) -> bool:
     return any(tok in upper for tok in ("RSA", "ECDSA", "ECDH", "DSA", "DH", "ED25519", "RS256", "ES256", "JWT"))
 
 
-@mcp.tool()
+@_tool
 async def scan_workspace(
     workspace_path: str,
     compliance_profile: str = "",
@@ -211,7 +242,7 @@ async def scan_workspace(
     }
 
 
-@mcp.tool()
+@_tool
 async def scan_file(
     workspace_path: str,
     file_path: str,
@@ -236,7 +267,7 @@ async def scan_file(
     }
 
 
-@mcp.tool()
+@_tool
 async def scan_git_diff(
     workspace_path: str,
     diff_ref: str = "HEAD",
@@ -259,7 +290,7 @@ async def scan_git_diff(
     }
 
 
-@mcp.tool()
+@_tool
 async def suggest_and_verify_fix(
     workspace_path: str,
     file_path: str,
@@ -531,7 +562,7 @@ async def suggest_and_verify_fix(
     return result
 
 
-@mcp.tool()
+@_tool
 async def generate_cbom(
     workspace_path: str,
     repo_url: str = "",
@@ -554,7 +585,7 @@ async def generate_cbom(
     now = datetime.now(timezone.utc).isoformat()
     detail = ScanDetail(
         id="mcp",
-        repo_url=repo_url or f"https://github.com/local/{root.name}",
+        repo_url=repo_url or root.name,
         status=ScanStatus.DONE,
         compliance_profile=compliance_profile,
         data_shelf_life_years=data_shelf_life_years,
@@ -566,14 +597,14 @@ async def generate_cbom(
     return await asyncio.to_thread(build_cbom, detail)
 
 
-@mcp.tool()
+@_tool
 async def audit_crypto_dependencies(workspace_path: str) -> dict[str, Any]:
     """Audit cryptographic manifests and lockfiles in a local workspace for PQC readiness."""
     root = _resolve_workspace_root(workspace_path)
     return await asyncio.to_thread(audit_repo_dependencies, "mcp", str(root))
 
 
-@mcp.tool()
+@_tool
 async def probe_tls_endpoint(domain: str, port: int = 443) -> dict[str, Any]:
     """Probe a live domain for TLS 1.3 + hybrid PQC key exchange (X25519MLKEM768) and legacy protocols."""
     return await probe_tls(domain=domain, port=port)

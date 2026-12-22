@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,14 +8,26 @@ version = "0.1.0"
 description = "Pure Post-Quantum Cryptography scanning, scoring, CBOM, SARIF, TLS probe, and self-verifying remediation engine."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "QuantumPatch contributors" }]
+keywords = ["post-quantum", "cryptography", "pqc", "ml-kem", "ml-dsa", "cbom", "sarif", "security"]
 classifiers = [
-    "License :: OSI Approved :: Apache Software License",
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security :: Cryptography",
 ]
 dependencies = [
     "pydantic>=2.9.0",
     "pyyaml>=6.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Abbas-coding/quantumpatch"
+Documentation = "https://github.com/Abbas-coding/quantumpatch/blob/main/packages/engine/README.md"
+Changelog = "https://github.com/Abbas-coding/quantumpatch/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Abbas-coding/quantumpatch/issues"
 
 [project.optional-dependencies]
 ai = [
