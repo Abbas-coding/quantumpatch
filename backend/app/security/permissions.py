@@ -32,6 +32,40 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 
 ALL_PERMISSIONS = frozenset(_OWNER)
 
+# API-key scopes narrow what a key may do below its role (sessions and dev mode have every scope).
+#   read    view scans, findings, reports          scan    run scans, TLS checks, suppressions, AI Q&A
+#   fix     apply fixes, refine, open PRs          manage  repositories, members, keys, AI providers, settings
+#   *       everything the role allows
+# Every scope includes read: a key that may scan must also see the results.
+SCOPES = ("read", "scan", "fix", "manage")
+ALL_SCOPES = "*"
+DEFAULT_KEY_SCOPES = ["read", "scan", "fix"]
+_PERMISSION_SCOPE = {"org:read": "read", "scans:run": "scan"}  # everything else needs "manage"
+
+
+def scope_for(permission: str) -> str:
+    return _PERMISSION_SCOPE.get(permission, "manage")
+
+
+def scopes_allow(scopes: list[str] | tuple[str, ...], scope: str) -> bool:
+    granted = set(scopes)
+    if ALL_SCOPES in granted:
+        return True
+    return scope in granted or (scope == "read" and bool(granted & set(SCOPES)))
+
+
+def normalize_scopes(scopes: list[str]) -> list[str]:
+    """Validated, de-duplicated scopes in a fixed order. Raises ValueError on unknown names."""
+    cleaned = {s.strip().lower() for s in scopes if s.strip()}
+    unknown = cleaned - set(SCOPES) - {ALL_SCOPES}
+    if unknown:
+        raise ValueError(f"Unknown scope(s): {', '.join(sorted(unknown))}. Use {', '.join(SCOPES)} or *.")
+    if not cleaned:
+        raise ValueError("Give the key at least one scope.")
+    if ALL_SCOPES in cleaned:
+        return [ALL_SCOPES]
+    return ["read", *[s for s in SCOPES[1:] if s in cleaned]]
+
 
 def has_permission(role: str, permission: str) -> bool:
     if permission not in ALL_PERMISSIONS:

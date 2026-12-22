@@ -8,6 +8,12 @@ All non-2xx responses ALWAYS return:
 { "detail": "Human-readable message for sonner toast", "code": "ERROR_CODE" }
 ```
 
+API keys (`X-API-Key`) carry scopes that narrow them below their role: `read` (view), `scan` (scans, TLS checks,
+suppressions, AI questions), `fix` (fixes, refine, PRs), `manage` (repositories, members, keys, AI providers,
+settings), or `*`. Every scope includes `read`. A missing scope is `403 SCOPE_MISSING`. `POST /api/api-keys`
+takes `scopes` (default `["read","scan","fix"]`; unknown names `400 INVALID_SCOPES`; a key can't create a key
+with scopes it lacks, `403 SCOPE_TOO_HIGH`). Signed-in users and dev mode aren't limited by scopes.
+
 Any request whose body is over `QP_MAX_BODY_BYTES` (default 1 MiB; webhooks `QP_MAX_WEBHOOK_BYTES`, 25 MiB)
 gets `413 PAYLOAD_TOO_LARGE`.
 
@@ -24,7 +30,7 @@ gets `413 PAYLOAD_TOO_LARGE`.
 | `GET /api/scans/{id}` | `200` | Full dashboard + drawer payload (`ScanDetail`: scores, `metrics_json`, Waves 1–3, `findings[]` with valid `difflib` `patch_diff`) |
 | `POST /api/scans/{id}/fix` | `202` | Enqueue Graph 2 Auto-Fix & Self-Verify → `{ scan_id, status: "fixing" }` (results via `/stream` or `/events` + `GET /api/scans/{id}`) |
 | `GET /api/scans/{id}/cbom` | `200` | CycloneDX 1.6 JSON (`{ scan_id, cbom }`, includes `nistQuantumSecurityLevel`) |
-| `POST /api/scans/{id}/pr` | `200` | Open live GitHub PR → `{ scan_id, pr_url, branch_name, title }`. With the GitHub App configured: `409 GITHUB_APP_NOT_INSTALLED` (install the App on the repo), `403 GITHUB_APP_NOT_LINKED` (installation not connected to this org: `python -m app.vcs link owner/repo --org <org>`), `502`/`500 GITHUB_APP_AUTH_FAILED` (App credentials rejected or half configured). App mode never forks |
+| `POST /api/scans/{id}/pr` | `200` | Open live GitHub PR → `{ scan_id, pr_url, branch_name, title }`. With the GitHub App configured: `409 GITHUB_APP_NOT_INSTALLED` (install the App on the repo), `403 GITHUB_APP_NOT_LINKED` (installation not connected to this org: Settings > GitHub, or `python -m app.vcs link owner/repo --org <org>`), `502`/`500 GITHUB_APP_AUTH_FAILED` (App credentials rejected or half configured). App mode never forks |
 | `POST /api/scans/{id}/tier2-pr` | `200` | Body `{ change: "tier2a-<12 hex>" \| "tier2b-<jwt\|raw>-<EdDSA\|RSA\|ECDSA>" }`. Opens a separate PR for a verified Tier 2a config change or Tier 2b signature-protocol change (saved in `.git/quantumpatch/` by the fix run; the workspace stays clean) → `{ scan_id, pr_url, branch_name, title }`; every matching finding's `verification_json.pr_url` is set. `409 NOTHING_TO_PR` (no verified change), `409 BASE_CHANGED` (those files changed on the default branch since the scan: rescan), `422 INVALID_CHANGE`, plus the GitHub App errors above |
 | `PATCH /api/scans/{id}/profile` *(stretch)* | `200` | Switch `NIST_PQC` / `CNSA_2_0` / `EU_PQC` + `data_shelf_life_years` slider → rescored `ScanDetail` |
 | `POST /api/scans/{id}/findings/{fid}/refine` *(stretch)* | `200` | AI Patch Refiner (`{ instruction }`) → updated `Finding` |
@@ -44,6 +50,11 @@ gets `413 PAYLOAD_TOO_LARGE`.
 | `PATCH /api/orgs/current/llm/providers/{id}` | `200` | Change settings; `api_key` omitted keeps the key, `""` removes it |
 | `DELETE /api/orgs/current/llm/providers/{id}` | `200` | Remove a provider (the fallback before the primary) |
 | `POST /api/orgs/current/llm/providers/{id}/test` | `200` | One-word request to the fast and strong models → `{ ok, message }` (the key is never echoed) |
+| `GET /api/github/installations` | `200` | `{ app_configured, connect_available, installations: [{ id, installation_id, account_login, account_type }] }` for the current org |
+| `POST /api/github/installations/connect` | `200` | Signed-in owner/admin only (not API keys): `{ url }` to install or configure the App on GitHub. `404 GITHUB_APP_CONNECT_DISABLED` without the App's client ID/secret |
+| `GET /api/github/installations/callback` | `302` | GitHub's Setup and Callback URL. Verifies the flow cookie, signs the person in to GitHub with the App, and connects the installation only if they control its account (their own, or GitHub org owner). Lands on `/settings/github?connected=<login>` or `?error=<code>` (`github_app_not_yours`, `github_app_not_admin`, `github_app_linked_elsewhere`, `github_state_mismatch`, `github_signed_out`, `github_failed`, `github_cancelled`) |
+| `DELETE /api/github/installations/{id}` | `200` | Disconnect (the App stays installed on GitHub); `404 INSTALLATION_NOT_FOUND` for another org's |
+| `POST /api/webhooks/github` | `202` | Signed GitHub webhooks. `installation` events never connect anything (`deleted` disconnects); pushes and PRs from unconnected installations are ignored |
 | `PUT /api/orgs/current/llm/budget` | `200` | Monthly AI cap (`{ monthly_budget_usd }`, 0 = no cap on the org's own key); `org:manage` (owner) |
 
 ---

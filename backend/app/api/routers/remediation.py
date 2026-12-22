@@ -39,7 +39,7 @@ router = APIRouter()
 )
 async def fix_scan(
     scan_id: str,
-    ctx: AuthContext = Depends(require_permission("scans:run")),
+    ctx: AuthContext = Depends(require_permission("scans:run", scope="fix")),
 ) -> FixAcceptedResponse:
     """Enqueue LangGraph Graph 2 (Remediate & Self-Verify) and return 202 {scan_id, status: fixing}."""
     scan = await get_scan_or_404(scan_id, ctx)
@@ -73,7 +73,7 @@ async def fix_scan(
 async def open_scan_pr(
     scan_id: str,
     body: GitHubPRRequest | None = None,
-    ctx: AuthContext = Depends(require_permission("scans:run")),
+    ctx: AuthContext = Depends(require_permission("scans:run", scope="fix")),
 ) -> GitHubPRResponse:
     """Open a real GitHub Pull Request with verified Tier-1 patches + CBOM summary."""
     scan = await get_scan_or_404(scan_id, ctx)
@@ -139,7 +139,7 @@ class Tier2PRRequest(BaseModel):
 async def open_tier2_pr(
     scan_id: str,
     body: Tier2PRRequest,
-    ctx: AuthContext = Depends(require_permission("scans:run")),
+    ctx: AuthContext = Depends(require_permission("scans:run", scope="fix")),
 ) -> GitHubPRResponse:
     """Open the pull request for a verified Tier 2a or Tier 2b change, separate from the Tier-1 PR."""
     scan = await get_scan_or_404(scan_id, ctx)
@@ -172,7 +172,7 @@ async def refine_finding(
     scan_id: str,
     finding_id: str,
     body: RefineFindingRequest,
-    ctx: AuthContext = Depends(require_permission("scans:run")),
+    ctx: AuthContext = Depends(require_permission("scans:run", scope="fix")),
 ) -> Finding:
     """Interactive AI Patch Refiner: updates a single finding's unified diff from user prompt."""
     scan = await get_scan_or_404(scan_id, ctx)

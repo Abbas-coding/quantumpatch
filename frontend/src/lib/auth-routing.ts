@@ -16,6 +16,7 @@ const organizationPages = [
   { href: "/settings/invites", label: "Invitations" },
   { href: "/settings/api-keys", label: "API keys" },
   { href: "/settings/ai-providers", label: "AI providers" },
+  { href: "/settings/github", label: "GitHub" },
 ] as const;
 
 export function organizationSettings(role?: WorkspaceRole) {

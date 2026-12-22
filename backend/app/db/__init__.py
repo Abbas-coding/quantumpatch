@@ -142,8 +142,10 @@ from app.db.users import (
     update_user,
 )
 from app.db.vcs import (
+    forget_installation,
     get_installation_by_github_id,
     list_vcs_installations,
+    remove_vcs_installation,
     upsert_vcs_installation,
 )
 
@@ -248,7 +250,9 @@ __all__ = [
     "list_tls_endpoints",
     "list_tls_probes",
     "list_trace_events",
+    "forget_installation",
     "list_vcs_installations",
+    "remove_vcs_installation",
     "new_id",
     "now_iso",
     "revoke_api_key",

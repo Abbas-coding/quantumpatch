@@ -49,17 +49,15 @@ async def github_app_webhook(request: Request) -> dict[str, object]:
     github_inst_id = inst_data.get("id")
 
     if event_name == "installation":
+        # Never connect an installation to an organization from a webhook: anyone can install the App, and
+        # the payload doesn't say which QuantumPatch organization should get it. The owner connects it from
+        # Settings > GitHub (or the server admin with `python -m app.vcs link`). Uninstalling drops the link.
         if not github_inst_id:
             raise api_error(status.HTTP_400_BAD_REQUEST, "Missing installation.id", "INVALID_WEBHOOK_PAYLOAD")
-        account = inst_data.get("account") or {}
-        saved = await db.upsert_vcs_installation(
-            installation_id=int(github_inst_id),
-            account_login=str(account.get("login") or "unknown"),
-            account_type=str(account.get("type") or "Organization"),
-            org_id=db.DEFAULT_ORG_ID,
-            provider="github",
-        )
-        return {"ok": True, "event": "installation", "installation": saved}
+        if payload.get("action") == "deleted":
+            forgotten = await db.forget_installation(int(github_inst_id))
+            return {"ok": True, "event": "installation", "action": "deleted", "disconnected": forgotten}
+        return {"ok": True, "event": "installation", "action": payload.get("action"), "connected": False}
 
     should_scan = (
         (event_name == "pull_request" and payload.get("action") in ("opened", "synchronize", "reopened"))
@@ -76,13 +74,13 @@ async def github_app_webhook(request: Request) -> dict[str, object]:
     except ValueError as exc:
         raise api_error(status.HTTP_400_BAD_REQUEST, str(exc), "INVALID_REPO_URL") from exc
 
-    org_id = db.DEFAULT_ORG_ID
-    vcs_installation_row_id: str | None = None
-    if github_inst_id:
-        inst = await db.get_installation_by_github_id(int(github_inst_id))
-        if inst:
-            org_id = str(inst["org_id"])
-            vcs_installation_row_id = str(inst["id"])
+    # Only installations someone connected to an organization start scans, and the scan belongs to that
+    # organization. Events from unconnected installations (or without one) are ignored.
+    inst = await db.get_installation_by_github_id(int(github_inst_id)) if github_inst_id else None
+    if inst is None:
+        return {"ok": True, "event": event_name, "ignored": True, "reason": "installation not connected"}
+    org_id = str(inst["org_id"])
+    vcs_installation_row_id: str | None = str(inst["id"])
 
     repo_record = await db.upsert_repository(
         org_id=org_id,
