@@ -1,0 +1,163 @@
+# Self-hosted images: ghcr.io/<owner>/quantumpatch-backend and -frontend, for Intel/AMD and ARM machines.
+#
+# Pull requests build and smoke-test them, never publish. Publishing happens for a version tag (vX.Y.Z: tags X.Y.Z
+# and, unless it's a pre-release like v0.2.0-rc1, latest) or by hand from main (tag "edge").
+# Each image is started from deploy/compose.yml on its own architecture and must pass deploy/smoke_test.py; the
+# images pushed are those same tested ones. The public tags are only moved once both architectures passed.
+name: Images
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - .github/workflows/images.yml
+      - deploy/**
+      - docker-compose.yml
+      - .dockerignore
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - backend/alembic/**
+      - frontend/Dockerfile
+      - frontend/.dockerignore
+      - frontend/package-lock.json
+      - packages/engine/pyproject.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Decide what to publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      latest: ${{ steps.plan.outputs.latest }}
+      prefix: ${{ steps.plan.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Work out the version
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          publish=false; latest=false; version=ci
+          if [ "$EVENT" = push ]; then
+            python integrations/release/check_release.py --tag "$REF_NAME"
+            publish=true; version="${REF_NAME#v}"
+            case "$version" in *-*) ;; *) latest=true ;; esac
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$REF" != refs/heads/main ]; then
+              echo "::error::Run this from main: only merged code is published."; exit 1
+            fi
+            publish=true; version=edge
+          fi
+          {
+            echo "publish=$publish"; echo "latest=$latest"; echo "version=$version"
+            echo "prefix=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/quantumpatch"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and test (${{ matrix.arch }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PREFIX: ${{ needs.plan.outputs.prefix }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build
+        env:
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+        run: |
+          labels() {
+            printf -- '--label\norg.opencontainers.image.%s\n' "title=QuantumPatch $1" "source=$SOURCE" \
+              "revision=$REVISION" "version=$VERSION" "licenses=AGPL-3.0-only"
+          }
+          mapfile -t backend < <(labels "API and worker")
+          mapfile -t frontend < <(labels "web app")
+          docker build "${backend[@]}" -f backend/Dockerfile -t "quantumpatch-backend:$VERSION" .
+          docker build "${frontend[@]}" -t "quantumpatch-frontend:$VERSION" frontend
+      - name: Start it from deploy/compose.yml and use it
+        run: python3 deploy/smoke_test.py --prefix quantumpatch --version "$VERSION"
+      - name: Push the tested images
+        if: ${{ needs.plan.outputs.publish == 'true' }}
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for image in backend frontend; do
+            docker tag "quantumpatch-$image:$VERSION" "$PREFIX-$image:$VERSION-$ARCH"
+            docker push "$PREFIX-$image:$VERSION-$ARCH"
+          done
+
+  publish:
+    name: Publish (${{ matrix.image }})
+    needs: [ plan, build ]
+    if: ${{ needs.plan.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        image: [ backend, frontend ]
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      LATEST: ${{ needs.plan.outputs.latest }}
+      NAME: ${{ needs.plan.outputs.prefix }}-${{ matrix.image }}
+    steps:
+      - name: Combine both architectures under the public tags
+        id: push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          if [ "$VERSION" != edge ] && docker buildx imagetools inspect "$NAME:$VERSION" > /dev/null 2>&1; then
+            echo "::error::$NAME:$VERSION is already published. Released versions never change; tag a new one."; exit 1
+          fi
+          tags=( -t "$NAME:$VERSION" )
+          if [ "$LATEST" = true ]; then tags+=( -t "$NAME:latest" ); fi
+          docker buildx imagetools create "${tags[@]}" \
+            --annotation "index:org.opencontainers.image.source=$SOURCE" \
+            --annotation "index:org.opencontainers.image.version=$VERSION" \
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only" \
+            "$NAME:$VERSION-amd64" "$NAME:$VERSION-arm64"
+          echo "digest=$(docker buildx imagetools inspect "$NAME:$VERSION" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+      - name: Sign a record of how it was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

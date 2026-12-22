@@ -1,3 +1,6 @@
+# Built from this source checkout. To run the published images instead (nothing to build), use deploy/compose.yml;
+# keep the two in step (integrations/tests/test_self_hosting.py checks).
+#
 # QuantumPatch self-hosted: Caddy (the front door), the web app, the API (+ background worker)
 # and PostgreSQL.
 #

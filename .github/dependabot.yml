@@ -42,7 +42,9 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: docker-compose
-    directory: /
+    directories:
+      - /
+      - /deploy
     schedule:
       interval: weekly
     groups:

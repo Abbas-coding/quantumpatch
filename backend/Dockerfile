@@ -14,7 +14,9 @@ WORKDIR /app
 # Install decoupled core engine package first, then backend dependencies
 COPY packages/engine ./packages/engine
 COPY backend/requirements.txt ./backend/requirements.txt
-RUN pip install "./packages/engine[parsers]" -r ./backend/requirements.txt
+# pip goes afterwards: the running app never installs anything, and pip carries its own copies of other packages
+RUN pip install "./packages/engine[parsers]" -r ./backend/requirements.txt \
+    && pip uninstall --yes --root-user-action=ignore pip
 
 COPY backend ./backend
 
