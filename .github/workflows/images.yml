@@ -140,6 +140,7 @@ jobs:
       id-token: write
       attestations: write
     strategy:
+      fail-fast: false
       matrix:
         image: [ backend, frontend ]
     env:
@@ -155,17 +156,33 @@ jobs:
           SOURCE: ${{ github.server_url }}/${{ github.repository }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          if [ "$VERSION" != edge ] && docker buildx imagetools inspect "$NAME:$VERSION" > /dev/null 2>&1; then
-            echo "::error::$NAME:$VERSION is already published. Released versions never change; tag a new one."; exit 1
-          fi
           tags=( -t "$NAME:$VERSION" )
           if [ "$LATEST" = true ]; then tags+=( -t "$NAME:latest" ); fi
-          docker buildx imagetools create "${tags[@]}" \
-            --annotation "index:org.opencontainers.image.source=$SOURCE" \
-            --annotation "index:org.opencontainers.image.version=$VERSION" \
-            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only" \
-            "$NAME:$VERSION-amd64" "$NAME:$VERSION-arm64"
-          echo "digest=$(docker buildx imagetools inspect "$NAME:$VERSION" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+          combine=( docker buildx imagetools create "${tags[@]}"
+            --annotation "index:org.opencontainers.image.source=$SOURCE"
+            --annotation "index:org.opencontainers.image.version=$VERSION"
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only"
+            "$NAME:$VERSION-amd64" "$NAME:$VERSION-arm64" )
+
+          # A released version never changes. Finishing a run that stopped halfway (same contents) is fine.
+          if [ "$VERSION" != edge ] && existing="$(docker buildx imagetools inspect "$NAME:$VERSION" --raw 2> /dev/null)"; then
+            planned="$("${combine[@]}" --dry-run)"
+            if [ "$(jq -S . <<< "$existing")" != "$(jq -S . <<< "$planned")" ]; then
+              echo "::error::$NAME:$VERSION is already published with other contents. Tag a new version."; exit 1
+            fi
+          fi
+          "${combine[@]}"
+
+          # The registry can take a moment to show what was just pushed.
+          digest=""
+          for _ in $(seq 12); do
+            digest="$(docker buildx imagetools inspect "$NAME:$VERSION" --format '{{.Manifest.Digest}}')" || digest=""
+            case "$digest" in sha256:*) break ;; esac
+            sleep 5
+          done
+          case "$digest" in sha256:*) ;; *) echo "::error::The registry never showed $NAME:$VERSION"; exit 1 ;; esac
+          echo "Published $NAME:$VERSION@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Sign a record of how it was built
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
