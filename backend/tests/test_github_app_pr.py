@@ -232,6 +232,8 @@ async def test_tier2b_pr_has_its_own_branch_template_and_only_its_files(tmp_path
     assert sorted(t["path"] for t in tree["tree"]) == ["app.py", "pkg/web/pq.go"]          # no CBOM, no Tier-1
     body = next(c[3] for c in fake.calls if c[1] == "/repos/o/r/pulls")["body"]
     assert "off by default" in body and "`PQJWT`" in body and "- [ ] Check key backup" in body
+    assert "**Beta.** An AI wrote this change" in body and "template=tier2_feedback.yml" in body
+    assert "safe to merge" not in body                                     # a beta must not promise that
     assert "`go-build`: passed" in body and "2 attempt(s)" in body and "1. Deploy everywhere" in body
     assert "@\u200boctocat" in body and "<img" not in body and "@octocat" not in body
     assert {c[2] for c in fake.calls if c[1].startswith("/repos/o/r/git")} == {"ghs_installation"}
@@ -250,6 +252,7 @@ async def test_tier2a_pr_has_its_own_branch_template_and_only_its_file(tmp_path:
     assert [t["path"] for t in tree["tree"]] == ["nginx.conf"]
     body = next(c[3] for c in fake.calls if c[1] == "/repos/o/r/pulls")["body"]
     assert "X25519MLKEM768" in body and "classical group" in body
+    assert "**Preview.** A rule-based change, not written by AI" in body and "template=tier2_feedback.yml" in body
     assert "- [x] OpenSSL 3.5+ (3.5.0)" in body
     assert "ClientHello" in body and "middlebox" in body.lower()
     assert "Rollback" in body and "`nginx-test`: passed" in body

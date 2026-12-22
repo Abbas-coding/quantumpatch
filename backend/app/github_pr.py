@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import httpx
+from quantumpatch_engine.tier2 import TIER2_FEEDBACK_URL
 
 from app.cbom import build_cbom
 from app.scanner.clone import parse_github_url, safe_path
@@ -460,6 +461,9 @@ def build_tier2a_pr_body(scan: ScanDetail, saved: dict, note: str) -> str:
     body = [
         "## 🛡️ QuantumPatch Tier 2a: hybrid post-quantum key exchange (`X25519MLKEM768`)",
         "",
+        (f"> **Preview.** A rule-based change, not written by AI. It covers nginx, Go and OpenSSL settings so far. "
+         f"[Tell us how it went]({TIER2_FEEDBACK_URL})."),
+        "",
         "### What changed",
         f"- Updated `{file_path}` ({line_desc}) to put **`X25519MLKEM768`** first in the TLS key-exchange group list.",
         ("- Every existing classical group is kept in place so clients and peers without ML-KEM support "
@@ -495,7 +499,7 @@ def build_tier2a_pr_body(scan: ScanDetail, saved: dict, note: str) -> str:
 
 
 def build_tier2b_pr_body(scan: ScanDetail, saved: dict, note: str) -> str:
-    """The 2b pull request: what changed, why it is safe to merge, how it was verified, rollout and rollback.
+    """The 2b pull request: what changed, what merging does and doesn't change, how it was verified, rollout and rollback.
     The structure and the fixed checklist are ours; the AI only fills in the summary and project-specific steps."""
     proto = saved.get("protocol") or {}
     switch = saved.get("switch") or {}
@@ -505,9 +509,12 @@ def build_tier2b_pr_body(scan: ScanDetail, saved: dict, note: str) -> str:
     body = [
         f"## 🛡️ QuantumPatch Tier 2b: accept ML-DSA alongside {algo} ({proto.get('kind', '')} signatures)",
         "",
+        ("> **Beta.** An AI wrote this change. It passed the checks below, but review it as carefully as a "
+         f"colleague's code before merging. [Tell us how it went]({TIER2_FEEDBACK_URL})."),
+        "",
         _plain(saved.get("summary")),
         "",
-        "### Why this is safe to merge",
+        "### What merging changes",
         f"- **Verification accepts both** {algo} and ML-DSA-65: everything signed today keeps verifying.",
         (f"- **ML-DSA signing is behind `{sw}`, which is off by default.** Until someone turns it on, signing is "
         "exactly what it was, so merging changes nothing anyone sees."),

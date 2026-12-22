@@ -98,7 +98,10 @@ test("fixes are grouped by repository and each says where it stands", async ({ p
   ]);
 
   const ready = card(page, agent.title);
-  await expect(ready.getByText("Tier 2b · in-repo")).toBeVisible();
+  await expect(ready.getByText("Tier 2b · in-repo (beta)")).toBeVisible();
+  await expect(ready.getByText("Beta: an AI wrote this change.", { exact: false })).toBeVisible();
+  await expect(ready.getByRole("link", { name: "Give feedback" })).toHaveAttribute("href", /template=tier2_feedback\.yml$/);
+  await expect(card(page, config.title).getByText("Preview: a rule-based change", { exact: false })).toBeVisible();
   await expect(ready.getByText(agent.summary!)).toBeVisible(); // AI-written text is shown as text, never as HTML
   await expect(ready.getByText("New signing stays off until JWT_MLDSA_ENABLED is turned on", { exact: false })).toBeVisible();
   await expect(ready.getByRole("link", { name: "View scan" })).toHaveAttribute("href", "/scan/scan_gateway");
@@ -106,9 +109,10 @@ test("fixes are grouped by repository and each says where it stands", async ({ p
 
   await expect(card(page, tier1.title).getByRole("link", { name: "View pull request" })).toHaveAttribute("href", tier1.pr_url);
   await expect(card(page, tier1.title).getByRole("button", openButton)).toHaveCount(0);
+  await expect(card(page, tier1.title).getByRole("link", { name: "Give feedback" })).toHaveCount(0);
   await expect(card(page, blocked.title).getByText(blocked.detail)).toBeVisible();
   await expect(card(page, blocked.title).getByRole("button", openButton)).toHaveCount(0);
-  await info.attach("Fixes & PRs", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  await info.attach("Fixes & PRs", { body: await page.screenshot({ fullPage: true, path: info.outputPath("fixes.png") }), contentType: "image/png" });
 });
 
 test("opening a pull request sends that one change and updates its card", async ({ page, context }) => {

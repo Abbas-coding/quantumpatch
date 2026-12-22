@@ -206,3 +206,15 @@ def test_scan_text_without_a_repository_stays_unknown() -> None:
 
 def test_every_finding_kind_is_found_once() -> None:
     assert [s.kind for s in find_kex_settings(NGINX + OPENSSL, "nginx", "nginx.conf")] == ["nginx"]
+
+
+def test_stages_and_the_feedback_form_they_point_to() -> None:
+    from quantumpatch_engine import TIER2_FEEDBACK_URL, TIER2_STAGES
+    from quantumpatch_engine.tier2 import Tier2Assessment
+
+    assert TIER2_STAGES == {"config": "preview", "in_repo": "beta"}
+    assert [Tier2Assessment(c, "").stage for c in ("config", "in_repo", "cross_boundary", "")] == ["preview", "beta", "", ""]
+    form = TIER2_FEEDBACK_URL.partition("template=")[2]
+    templates = Path(__file__).resolve().parents[3] / ".github/ISSUE_TEMPLATE"
+    if templates.is_dir():                      # not in a source distribution
+        assert (templates / form).is_file()

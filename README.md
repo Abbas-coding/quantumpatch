@@ -16,11 +16,12 @@ also includes a live TLS 1.3 and hybrid key-exchange (`X25519MLKEM768`) endpoint
 - **Tier 1 (auto-fix)** — safe drop-in upgrades (e.g. MD5 → SHA-256, legacy TLS floor → 1.3) applied
   codemod-first (with optional AI fallback), verified by syntax checks, re-scan, and an optional
   network-less Docker sandbox before opening a PR.
-- **Tier 2a (hybrid config)** — explicit TLS key-exchange group upgrades (`X25519MLKEM768` ahead of
+- **Tier 2a (hybrid config, preview)** — explicit TLS key-exchange group upgrades (`X25519MLKEM768` ahead of
   classical groups in nginx, Go `CurvePreferences`, and OpenSSL configs), gated by runtime and policy
   preconditions (`tier2.auto_pr: true`, off by default) and opened in a separate PR.
-- **Tier 2b (in-repo migration)** — accept-both post-quantum migrations (starting with Go stdlib
+- **Tier 2b (in-repo migration, beta)** — accept-both post-quantum migrations (starting with Go stdlib
   `crypto/mldsa`) behind an off-by-default signing switch, verified in a sandbox and opened in a separate PR.
+  **An AI writes these changes:** review them as carefully as a colleague's code before merging.
 - **Tier 2c (data & cross-boundary)** — findings where stored data, keys/certificates, or external verifiers
   depend on the algorithm. Never auto-applied; surfaced with a migration plan and review diff.
 
@@ -29,6 +30,9 @@ also includes a live TLS 1.3 and hybrid key-exchange (`X25519MLKEM768`) endpoint
 > `/demo` view with sample data). The CLI, MCP server, CI integrations, and agent plugins live in this
 > repository in pre-release form and are **not yet published** to PyPI, the GitHub Marketplace, or MCP
 > registries.
+>
+> Tried a Tier 2 change? [Tell us how it went](https://github.com/Abbas-coding/quantumpatch/issues/new?template=tier2_feedback.yml),
+> especially if it didn't work.
 
 ## Quickstart
 

@@ -1,4 +1,5 @@
 import type { Finding } from "@/types";
+import { TIER2A_LABEL } from "@/lib/tier2-stage";
 
 export const dimensions = ["status", "severity", "wave", "tier", "repo", "algorithm"] as const;
 export type Dimension = (typeof dimensions)[number];
@@ -42,7 +43,7 @@ export function labelFor(key: Dimension, value: string) {
       : value === "tier_2c"
         ? "Tier 2c · migrate"
         : value === "tier_2a"
-          ? "Tier 2a · config"
+          ? TIER2A_LABEL
           : "Tier 2 · review";
   if (key === "repo" || key === "algorithm") return value;
   return value.charAt(0).toUpperCase() + value.slice(1);

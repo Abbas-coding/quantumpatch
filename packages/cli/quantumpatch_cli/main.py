@@ -12,6 +12,8 @@ from typing import Any
 import click
 
 from quantumpatch_engine import (
+    TIER2_FEEDBACK_URL,
+    TIER2_STAGES,
     Finding,
     FixTier,
     ScanDetail,
@@ -99,22 +101,48 @@ def _format_table(
     if not active:
         lines.append("No active quantum-vulnerable cryptography detected.")
     else:
-        header = f"{'WAVE':<5} {'TIER':<14} {'ALGORITHM':<15} {'RISK':<6} {'LOCATION':<34} {'TARGET'}"
+        header = f"{'WAVE':<5} {'TIER':<17} {'ALGORITHM':<15} {'RISK':<6} {'LOCATION':<34} {'TARGET'}"
         lines.append(header)
         lines.append("-" * len(header))
         for f in active:
             loc = f"{f.file_path}:{f.line_start}"
-            tier = "tier_1_auto" if f.fix_tier == FixTier.TIER_1_AUTO else "tier_2_review"
             lines.append(
-                f"W{f.migration_wave:<4} {tier:<14} {f.algorithm[:14]:<15} "
+                f"W{f.migration_wave:<4} {_tier_name(f):<17} {f.algorithm[:14]:<15} "
                 f"{f.risk_score:<6.1f} {loc[:33]:<34} {f.recommended_target}"
             )
+        if notes := _stage_notes(active):
+            lines += ["", *notes]
     if violations:
         lines.append("")
         lines.append("Policy Gate Violations:")
         for v in violations:
             lines.append(f"  - {v}")
     return "\n".join(lines)
+
+
+_TIER2_NAMES = {"config": "tier_2a", "in_repo": "tier_2b", "cross_boundary": "tier_2c"}
+
+
+def _tier_name(f: Finding) -> str:
+    """The tier as people see it in the web app: `tier_2b (beta)`, `tier_2a (preview)`, `tier_2c`..."""
+    if f.fix_tier == FixTier.TIER_1_AUTO:
+        return FixTier.TIER_1_AUTO.value
+    name = _TIER2_NAMES.get(f.tier2_class, FixTier.TIER_2_REVIEW.value)
+    stage = TIER2_STAGES.get(f.tier2_class)
+    return f"{name} ({stage})" if stage else name
+
+
+def _stage_notes(findings: list[Finding]) -> list[str]:
+    """What the preview / beta labels in this output mean, only for the ones that appear."""
+    classes = {f.tier2_class for f in findings if f.fix_tier != FixTier.TIER_1_AUTO}
+    notes = []
+    if "config" in classes:
+        notes.append("Tier 2a is a preview: a rule-based TLS change, for nginx, Go and OpenSSL settings so far.")
+    if "in_repo" in classes:
+        notes.append("Tier 2b is in beta: an AI writes the change, so review it like any other code.")
+    if notes:
+        notes.append(f"This command only reports them; the web app opens them as pull requests. Feedback: {TIER2_FEEDBACK_URL}")
+    return notes
 
 
 MAX_PR_SUMMARY_ROWS = 25
@@ -205,7 +233,7 @@ def _build_pr_markdown_summary(
             algo = _sanitize_md_cell(f.algorithm)
             target = _sanitize_md_cell(f.recommended_target)
             lines.append(
-                f"| Wave {f.migration_wave} | `{f.fix_tier.value}` | {algo} | "
+                f"| Wave {f.migration_wave} | `{_tier_name(f)}` | {algo} | "
                 f"`{loc}` | {f.risk_score:.1f} | {target} |"
             )
         if len(active) > MAX_PR_SUMMARY_ROWS:
@@ -215,6 +243,8 @@ def _build_pr_markdown_summary(
                 f"*Showing first {MAX_PR_SUMMARY_ROWS} of {len(active)} findings "
                 f"({omitted} omitted — see SARIF upload or CI artifacts for the full list).*"
             )
+        if notes := _stage_notes(active):
+            lines += ["", f"<sub>{' '.join(notes)}</sub>"]
         lines.append("")
     if violations:
         lines.append("### Policy Gate Violations")

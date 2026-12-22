@@ -25,7 +25,7 @@ CONTRACT = {
     "compute_readiness_score", "rescore_findings", "build_cbom", "generate_cbom", "build_sarif",
     "build_executive_report", "CRYPTO_TARGET_MATRIX",
     # fixes and verification
-    "apply_deterministic_tier1_fix", "codemod_fix", "CodemodResult", "classify_data_impact", "DataImpact", "run_sandbox", "SandboxReport", "docker_available", "assess_tier2", "Tier2Assessment", "Precondition", "hybrid_kex_fix", "analyze_protocols", "Protocol", "ProtocolMap", "verify_file", "verify_patch", "make_unified_diff", "safe_resolve_path",
+    "apply_deterministic_tier1_fix", "codemod_fix", "CodemodResult", "classify_data_impact", "DataImpact", "run_sandbox", "SandboxReport", "docker_available", "assess_tier2", "TIER2_STAGES", "TIER2_FEEDBACK_URL", "Tier2Assessment", "Precondition", "hybrid_kex_fix", "analyze_protocols", "Protocol", "ProtocolMap", "verify_file", "verify_patch", "make_unified_diff", "safe_resolve_path",
     # policy
     "PolicyConfig", "load_policy", "apply_policy", "evaluate_gates", "render_starter_policy_yaml",
     # TLS

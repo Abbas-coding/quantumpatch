@@ -33,8 +33,8 @@ test("older findings preserve review and migration labels without inventing read
   assert.deepEqual(old.tier2_preconditions, []);
   assert.equal(tierLabel(old), "Tier 2 · review");
   assert.equal(tierLabel(normalizeFinding({ fix_tier: "tier_1_auto" })), "Tier 1 · auto");
-  assert.equal(tierLabel(row()), "Tier 2a · config");
-  assert.equal(tierLabel(row(agent)), "Tier 2b · in-repo");
+  assert.equal(tierLabel(row()), "Tier 2a · config (preview)");
+  assert.equal(tierLabel(row(agent)), "Tier 2b · in-repo (beta)");
   for (const fields of [
     { data_impact: "stored" },
     { data_impact: "external" },
