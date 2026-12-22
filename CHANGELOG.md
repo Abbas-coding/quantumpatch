@@ -1,12 +1,13 @@
 # Changelog
 
-All notable changes to the QuantumPatch packages (`quantumpatch-engine`, `quantumpatch-cli`, and `quantumpatch-mcp`) are documented in this file.
+All notable changes to the QuantumPatch packages (`quantumpatch`, the command line; `quantumpatch-engine`; and `quantumpatch-mcp`) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and all three packages share a single [Semantic Versioning](https://semver.org/) version number.
 
 ## [Unreleased]
 
 ### Changed
+- The command line package is called `quantumpatch` (it was `quantumpatch-cli` before anything was published).
 - The CLI and the MCP server install the Tree-sitter parsers by default (the engine keeps them optional).
 
 ### Fixed
@@ -30,5 +31,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.1.0] - 2026-12-20
 
 ### Added
-- Initial open-source release of `quantumpatch-engine`, `quantumpatch-cli`, `quantumpatch-mcp` (stdio + authenticated Streamable HTTP), multi-agent plugins (Claude Code, Codex, Antigravity), GitHub Action, and GitLab CI template (Apache-2.0).
+- Initial open-source release of `quantumpatch-engine`, `quantumpatch`, `quantumpatch-mcp` (stdio + authenticated Streamable HTTP), multi-agent plugins (Claude Code, Codex, Antigravity), GitHub Action, and GitLab CI template (Apache-2.0).
 - Tree-sitter AST + regex PQC scanner (Python, JS/TS, Go, Java, Kotlin, C#, C/C++), Tier-1 deterministic codemods with Docker sandbox verification, Tier-2a/2b/2c migration assessments, CycloneDX 1.6 CBOM, SARIF 2.1.0, and live TLS 1.3 `X25519MLKEM768` probing.

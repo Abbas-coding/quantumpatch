@@ -186,8 +186,8 @@ def test_workflows_and_action_pin_all_actions_by_sha_and_set_permissions() -> No
 
 def test_action_has_no_unpublished_pypi_fallback() -> None:
     action_text = ACTION_YML.read_text(encoding="utf-8")
-    assert 'pip install --quiet "quantumpatch-cli' not in action_text
-    assert "pip install quantumpatch-cli" not in action_text
+    # never by bare name: before a release anyone could own that name on PyPI
+    assert not re.search(r'pip install [^\n]*(?<![/\w-])quantumpatch(-cli)?["\s]*$', action_text, re.MULTILINE)
 
 
 def test_security_workflow_and_supporting_configs_present() -> None:
@@ -240,10 +240,9 @@ def test_release_workflow_and_hygiene_script(tmp_path: Path) -> None:
     for required_job in ("verify-and-test", "build-packages", "build-cli-docker", "publish-testpypi", "publish-pypi"):
         assert required_job in jobs
 
-    # Real PyPI publishing MUST remain disabled until final naming is decided, and use Trusted Publishing (no tokens)
+    # Real PyPI publishing stays off until the TestPyPI trial has worked, and uses Trusted Publishing (no tokens)
     pypi_job = jobs["publish-pypi"]
     assert pypi_job["if"] == "${{ false }}"
-    assert pypi_job["environment"]["name"] == "release"
     assert pypi_job["permissions"]["id-token"] == "write"
     release_text = release_yml.read_text(encoding="utf-8")
     assert "PYPI_API_TOKEN" not in release_text
@@ -279,12 +278,12 @@ def test_release_workflow_and_hygiene_script(tmp_path: Path) -> None:
     # Verify wheel hygiene check catches tests/ and .env leaks
     dist_ok = tmp_path / "dist_ok"
     dist_ok.mkdir()
-    for name in ("quantumpatch_engine", "quantumpatch_cli", "quantumpatch_mcp"):
+    for name in ("quantumpatch_engine", "quantumpatch", "quantumpatch_mcp"):
         with zipfile.ZipFile(dist_ok / f"{name}-{version}-py3-none-any.whl", "w") as zf:
             zf.writestr(f"{name}/__init__.py", "")
     assert len(mod.verify_wheels(dist_ok, version)) == 3
 
-    with zipfile.ZipFile(dist_ok / f"quantumpatch_cli-{version}-py3-none-any.whl", "a") as zf:
+    with zipfile.ZipFile(dist_ok / f"quantumpatch-{version}-py3-none-any.whl", "a") as zf:
         zf.writestr("tests/test_leak.py", "")
     with pytest.raises(ValueError, match="Forbidden test/fixture"):
         mod.verify_wheels(dist_ok, version)

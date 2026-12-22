@@ -19,9 +19,10 @@ import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# (folder in packages/, name in built files)
 PACKAGES: tuple[tuple[str, str], ...] = (
     ("engine", "quantumpatch_engine"),
-    ("cli", "quantumpatch_cli"),
+    ("cli", "quantumpatch"),
     ("mcp", "quantumpatch_mcp"),
 )
 FORBIDDEN_WHEEL_SEGMENTS = ("tests/", "fixtures/keys/")

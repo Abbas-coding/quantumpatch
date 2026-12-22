@@ -346,7 +346,7 @@ def _validate_cbom_dict(cbom: dict[str, Any]) -> list[str]:
 
 def _cli_version() -> str:
     try:
-        return importlib.metadata.version("quantumpatch-cli")
+        return importlib.metadata.version("quantumpatch")
     except importlib.metadata.PackageNotFoundError:
         return "0.1.0"
 

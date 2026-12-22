@@ -131,7 +131,7 @@ The Action treats pull-request contents and fork contributions as **untrusted**:
 
 GitHub Marketplace listings require `action.yml` at the **root** of the published repository. When the final project name is locked and PyPI packages are published, the `v1` release layout will be:
 
-1. **Dedicated action repository** (or release branch synced from `integrations/github-action/`) with `action.yml`, `README.md`, and `LICENSE` at the repository root, installing the pinned PyPI release of `quantumpatch-cli[parsers]`.
+1. **Dedicated action repository** (or release branch synced from `integrations/github-action/`) with `action.yml`, `README.md`, and `LICENSE` at the repository root, installing the pinned PyPI release of `quantumpatch`.
 2. **Semantic tags + floating major tag:**
    - Immutable patch releases: `v1.0.0`, `v1.0.1`, `v1.1.0`
    - Moving major tag: `v1` updated on each backwards-compatible `v1.x.y` release

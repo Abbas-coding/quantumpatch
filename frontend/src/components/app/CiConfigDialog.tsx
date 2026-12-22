@@ -9,7 +9,7 @@ import { CodeBlock } from "./CodeBlock";
 
 const CLI_SNIPPET = `# Install QuantumPatch CLI (from GitHub until it is published on PyPI)
 uv tool install --with "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \\
-  "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
+  "quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
 
 # Create quantumpatch.yaml policy config & scan PR diff
 quantumpatch init .
