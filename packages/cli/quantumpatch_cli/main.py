@@ -80,6 +80,7 @@ def _write_or_echo(text: str, out_path: str | None) -> None:
         dest = Path(out_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
+        click.echo(f"Wrote {out_path}", err=True)
     else:
         click.echo(text)
 
@@ -309,7 +310,7 @@ def _make_scan_detail(
     )
     return ScanDetail(
         id=scan_id,
-        repo_url=repo_url or f"https://github.com/local/{repo_root.name}",
+        repo_url=repo_url or repo_root.name,
         status=ScanStatus.DONE,
         compliance_profile=profile,
         data_shelf_life_years=shelf_life,
@@ -468,11 +469,10 @@ def scan_cmd(
         )
 
     confirmed = [f for f in active_findings if not f.is_false_positive]
-    effective_url = repo_url or f"https://github.com/local/{root.name}"
     detail = _make_scan_detail(
         scan_id="cli",
         repo_root=root,
-        repo_url=effective_url,
+        repo_url=repo_url,
         profile=policy.compliance_profile,
         shelf_life=policy.data_shelf_life_years,
         findings=active_findings,
@@ -535,6 +535,10 @@ def scan_cmd(
 
     _write_or_echo(rendered, out_path)
     if not gate_res.passed:
+        if out_path or out_format != "table":  # the table on screen already lists them
+            click.echo("Policy gate failed:", err=True)
+            for violation in gate_res.violations:
+                click.echo(f"  - {violation}", err=True)
         raise click.exceptions.Exit(1)
 
 
@@ -826,6 +830,7 @@ def cbom_cmd(
         errors = _validate_cbom_dict(cbom)
         if errors:
             raise click.ClickException("CBOM validation failed: " + "; ".join(errors))
+        click.echo("CBOM structure is valid (CycloneDX 1.6)", err=True)
 
     _write_or_echo(json.dumps(cbom, indent=2) + "\n", out_path)
 

@@ -16,7 +16,7 @@ Licensed under **Apache-2.0** (see [`LICENSE`](LICENSE)).
 Install the QuantumPatch engine and MCP server so `quantumpatch-mcp` is on your `PATH`:
 
 ```bash
-pip install ./packages/engine ./packages/mcp
+pip install "./packages/engine[parsers]" ./packages/mcp
 ```
 
 ## Validate and run locally

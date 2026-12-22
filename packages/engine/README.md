@@ -2,7 +2,7 @@
 
 Pure Python Post-Quantum Cryptography (PQC) analysis library powering the QuantumPatch CLI, GitHub Action, MCP server, and SaaS API.
 
-Licensed under **Apache-2.0** (see [LICENSE](LICENSE)).
+Licensed under **Apache-2.0** (see [LICENSE](https://github.com/Abbas-coding/quantumpatch/blob/main/packages/engine/LICENSE)).
 
 ## Public API
 

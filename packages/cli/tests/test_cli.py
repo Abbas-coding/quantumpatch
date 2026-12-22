@@ -245,7 +245,7 @@ def test_cli_policy_gates_severity_wave_and_metrics_out(tmp_path: Path) -> None:
         ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-severity", "critical"],
     )
     assert r_crit.exit_code == 0, r_crit.output
-    assert json.loads(r_crit.output)["gate"]["passed"] is True
+    assert json.loads(r_crit.stdout)["gate"]["passed"] is True
 
     # --fail-on-wave 1 fails on Wave 1 MD5
     r_wave1 = runner.invoke(
@@ -253,7 +253,7 @@ def test_cli_policy_gates_severity_wave_and_metrics_out(tmp_path: Path) -> None:
         ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-wave", "1"],
     )
     assert r_wave1.exit_code == 1
-    wave1_data = json.loads(r_wave1.output)
+    wave1_data = json.loads(r_wave1.stdout)
     assert any("fail_on_wave=1" in v for v in wave1_data["gate"]["violations"])
 
     # With only a Wave 2 finding (RSA), --fail-on-wave 1 passes while --fail-on-wave 2 fails
@@ -274,7 +274,7 @@ def test_cli_policy_gates_severity_wave_and_metrics_out(tmp_path: Path) -> None:
         ["scan", str(tmp_path), "--format", "json", "--min-score", "0", "--fail-on-wave", "2"],
     )
     assert r_w2_rsa.exit_code == 1
-    assert any("fail_on_wave=2" in v for v in json.loads(r_w2_rsa.output)["gate"]["violations"])
+    assert any("fail_on_wave=2" in v for v in json.loads(r_w2_rsa.stdout)["gate"]["violations"])
 
 
 def test_cli_sarif_and_pr_comment_truncation_and_sanitization() -> None:
@@ -538,3 +538,26 @@ def test_cli_scan_table_explains_a_preview_finding(tmp_path: Path) -> None:
     assert "tier_2a (preview)" in row and row.index("ECDH") == header.index("ALGORITHM")   # columns still line up
     assert "Tier 2a is a preview" in out and "Tier 2b is in beta" not in out
 
+
+def test_cli_says_why_it_failed_when_the_report_goes_to_a_file(tmp_path: Path) -> None:
+    _make_sample_repo(tmp_path)
+    out = tmp_path / "r.sarif"
+    res = CliRunner().invoke(cli, ["scan", str(tmp_path), "--format", "sarif", "--out", str(out), "--fail-on-tier1"])
+    assert res.exit_code == 1 and res.stdout == ""
+    assert f"Wrote {out}" in res.stderr and "Policy gate failed:" in res.stderr and "  - " in res.stderr
+    to_screen = CliRunner().invoke(cli, ["scan", str(tmp_path), "--format", "json", "--fail-on-tier1"])
+    assert json.loads(to_screen.stdout)["gate"]["passed"] is False      # stdout stays pure JSON
+    assert "Policy gate failed:" in to_screen.stderr
+    table = CliRunner().invoke(cli, ["scan", str(tmp_path), "--fail-on-tier1"])
+    assert table.exit_code == 1 and "Policy Gate Violations:" in table.stdout and table.stderr == ""   # not said twice
+
+
+def test_cli_cbom_of_a_local_folder_has_no_invented_address(tmp_path: Path) -> None:
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    _make_sample_repo(repo)
+    for args in (["scan", str(repo), "--cbom-out", str(tmp_path / "c.json")], ["cbom", str(repo), "--out", str(tmp_path / "c.json"), "--validate"]):
+        res = CliRunner().invoke(cli, args)
+        component = json.loads((tmp_path / "c.json").read_text())["metadata"]["component"]
+        assert component["name"] == "shop" and "externalReferences" not in component, args
+    assert "CBOM structure is valid" in res.stderr

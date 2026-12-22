@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from quantumpatch_engine.about import PROJECT_URL, engine_version
 from quantumpatch_engine.schemas import Finding, Severity
 
 _SARIF_LEVEL = {
@@ -24,7 +25,7 @@ def _rule_id_for(algorithm: str) -> str:
 def build_sarif(
     findings: list[Finding],
     repo_url: str = "",
-    tool_version: str = "0.1.0",
+    tool_version: str = "",
     include_false_positives: bool = False,
 ) -> dict[str, Any]:
     """Build a schema-compliant SARIF 2.1.0 log from QuantumPatch findings."""
@@ -118,8 +119,8 @@ def build_sarif(
         "tool": {
             "driver": {
                 "name": "QuantumPatch",
-                "semanticVersion": tool_version,
-                "informationUri": repo_url or "https://github.com/quantumpatch",
+                "semanticVersion": tool_version or engine_version(),
+                "informationUri": PROJECT_URL,
                 "rules": list(rules_by_id.values()),
             }
         },

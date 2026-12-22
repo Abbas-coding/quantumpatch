@@ -6,7 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The CLI and the MCP server install the Tree-sitter parsers by default (the engine keeps them optional).
+
+### Fixed
+- SARIF reports linked to an unrelated GitHub account; they now link to this project. CBOMs carry the real QuantumPatch version, and no longer invent a repository address for local folders.
+- CLI: a failed policy gate is explained even when the report goes to a file, and written files are named.
+- MCP: tools say what was wrong with a call instead of only "Error executing tool".
+
 ### Added
+- Install instructions for the CLI and the MCP server.
 - Self-hosted images for Intel/AMD and ARM (`.github/workflows/images.yml`), started from one file (`deploy/compose.yml`, guide in `deploy/README.md`); each image must pass `deploy/smoke_test.py` before it is published.
 - Dry-run release workflow (`.github/workflows/release.yml`) with unified version verification, wheel/sdist builds, `twine check --strict`, GitHub build provenance attestations, and PyPI Trusted Publishing setup (real PyPI publishing remains disabled until final project naming is confirmed).
 - Non-root, multi-stage, digest-pinned CLI container image (`packages/cli/Dockerfile`).
