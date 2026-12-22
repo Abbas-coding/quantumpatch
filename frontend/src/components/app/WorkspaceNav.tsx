@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useContext, type ReactNode } from "react";
-import { LayoutGrid, FolderGit2, ScanSearch, Radio, Settings2 } from "lucide-react";
+import { LayoutGrid, FolderGit2, ScanSearch, GitPullRequest, Radio, Settings2 } from "lucide-react";
 import { CurrentSession } from "@/components/auth/SessionGate";
 import { USE_MOCK } from "@/lib/api";
 
@@ -13,6 +13,7 @@ export function WorkspaceNav({ children }: { children: ReactNode }) {
     ["/app", "Overview", LayoutGrid],
     ["/app/repos", "Repositories", FolderGit2],
     ["/app/findings", "Findings", ScanSearch],
+    ["/app/fixes", "Fixes & PRs", GitPullRequest],
     ["/tls", "TLS endpoints", Radio],
     [
       USE_MOCK ? "/settings/api-keys" : session?.user ? "/settings/account" : "/settings/members",
