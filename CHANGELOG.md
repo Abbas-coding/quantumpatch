@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Self-hosted images for Intel/AMD and ARM (`.github/workflows/images.yml`), started from one file (`deploy/compose.yml`, guide in `deploy/README.md`); each image must pass `deploy/smoke_test.py` before it is published.
 - Dry-run release workflow (`.github/workflows/release.yml`) with unified version verification, wheel/sdist builds, `twine check --strict`, GitHub build provenance attestations, and PyPI Trusted Publishing setup (real PyPI publishing remains disabled until final project naming is confirmed).
 - Non-root, multi-stage, digest-pinned CLI container image (`packages/cli/Dockerfile`).
 - Release hygiene verifier (`integrations/release/check_release.py`) enforcing unified versions across `engine`, `cli`, and `mcp` plus clean wheel contents.

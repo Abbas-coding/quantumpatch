@@ -25,7 +25,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from quantumpatch_engine.llm import CostTelemetry, LLMRouter
 from quantumpatch_engine.llm.retry import is_provider_error
 from quantumpatch_engine.policy import PolicyConfig
-from quantumpatch_engine.sandbox import run_sandbox
+from quantumpatch_engine.sandbox import docker_available, run_sandbox
 from quantumpatch_engine.scanner.layout import detect_test_layout
 from quantumpatch_engine.scanner.protocols import ProtocolMap, analyze_protocols
 from quantumpatch_engine.schemas import Finding, TraceEventType
@@ -245,6 +245,11 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
     if sandbox_mode() == "off":
         return _skip(group, "Tier 2b changes are only proposed after the sandbox builds and tests them; "
                             "QP_SANDBOX is off")
+    # Ask before spending anything on AI: without Docker no answer could ever pass (the case in our own images).
+    docker_ok, why = await asyncio.to_thread(docker_available)
+    if not docker_ok:
+        return _skip(group, f"Tier 2b needs the Docker sandbox to build and test the change, and {why}. The AI wasn't "
+                            "asked. Run the API outside a container, on a machine with Docker, to use Tier 2b.")
     agent = _agent_router(router)
     context = await asyncio.to_thread(gather_context, root, protocol, protocols)
     listing = await asyncio.to_thread(list_go_files, root)

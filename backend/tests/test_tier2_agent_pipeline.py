@@ -74,6 +74,7 @@ def setup(monkeypatch: pytest.MonkeyPatch):
     script, sandbox = Script(), Sandbox()
     monkeypatch.setattr(agent, "_ask", script)
     monkeypatch.setattr(agent, "run_sandbox", sandbox)
+    monkeypatch.setattr(agent, "docker_available", lambda: (True, "docker 29"))
     monkeypatch.setattr(fix_graph, "run_sandbox", lambda *a, **k: SandboxReport("inconclusive", "not used"))
     return script, sandbox
 
@@ -329,3 +330,15 @@ async def test_a_real_answer_or_a_plain_refusal_is_not_retried() -> None:
     assert await agent._ask(router, CostTelemetry(), [], "t") == "" and asked == ["hydrogen"]
     router, _, asked = _router_answering(('{"read": ["x.go"]}', "tool_calls"))  # text came through: use it
     assert await agent._ask(router, CostTelemetry(), [], "t") == '{"read": ["x.go"]}' and asked == ["hydrogen"]
+
+
+async def test_no_docker_means_no_ai_spend(tmp_path: Path, setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The published images have no Docker inside: the agent must say so instead of paying for answers that can't pass."""
+    script, sandbox = setup
+    script.answers = [answer(GOOD)] * 3
+    monkeypatch.setattr(agent, "docker_available", lambda: (False, "docker is not installed"))
+    scan_id, repo = await scan(tmp_path)
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert script.prompts == [] and sandbox.calls == [] and untouched(repo)
+    for f in await findings_of(scan_id):
+        assert "docker is not installed" in ver(f)["skip_reason"] and "The AI wasn't asked" in ver(f)["skip_reason"]
