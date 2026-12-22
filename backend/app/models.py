@@ -468,3 +468,29 @@ class LLMUsage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (Index("ix_llm_usage_org_created", "org_id", "created_at"),)
+
+
+class TriageVerdict(Base):
+    """An AI analyst verdict, remembered by the code's fingerprint so a rescan of unchanged code needn't ask again.
+
+    Per organization and repository (never shared across tenants), and per compliance profile and data shelf
+    life, since both shape the verdict's scores. `verdict_json` is the analyst's raw answer: reusing it goes
+    through the same guards as a fresh one. Entries older than QP_AI_VERDICT_CACHE_DAYS aren't used.
+    """
+
+    __tablename__ = "triage_verdicts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    repo_url: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    compliance_profile: Mapped[str] = mapped_column(String(32), nullable=False)
+    data_shelf_life_years: Mapped[int] = mapped_column(Integer, nullable=False)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)  # prompt/logic version; others are ignored
+    verdict_json: Mapped[str] = mapped_column(Text, nullable=False)
+    scan_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)  # where it was decided
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_triage_verdicts_lookup", "org_id", "fingerprint"),)

@@ -102,6 +102,7 @@ async def test_ai_calls_are_limited_and_shared_by_identical_code(tmp_path: Path,
     monkeypatch.setenv("LLM_FAST_MODEL", "fake-fast")
     monkeypatch.setattr(scan_graph, "_run_llm_analyst_loop", fake_llm)
     monkeypatch.setenv("QP_AI_TRIAGE_LIMIT", "5")
+    monkeypatch.setenv("QP_AI_TRIAGE_BATCH", "1")  # one pattern per conversation (batches: test_batch_triage.py)
     candidates, findings = await run_nodes(tmp_path)
     assert len(calls) == 5 and len(findings) == len(candidates)
     ranked_groups = [c["id"] for c in candidates if not c["likely_noise"] and "copy_b" not in c["file_path"]]
