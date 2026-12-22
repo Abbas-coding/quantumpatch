@@ -119,12 +119,44 @@ def _skip(findings: list[Finding], reason: str, **extra: object) -> list[Finding
 _last_answer: contextvars.ContextVar[dict[str, str | None]] = contextvars.ContextVar("qp_tier2b_last_answer")
 
 
+FILTERED_RETRIES = 2  # extra asks after an empty, filtered answer, before trying the fallback model
+
+
+def _filtered(response, text: str) -> bool:
+    """An empty answer the provider threw away, not one the model chose to give. Gemini 4 Hydrogen, for one, tries
+    tool calls we never offered; Google drops them (finish_reason "function_call_filter: MALFORMED_FUNCTION_CALL")
+    or returns them as tool calls. A provider-side failure: it shouldn't use up one of the agent's attempts."""
+    if text.strip():
+        return False
+    finish = str((getattr(response, "response_metadata", None) or {}).get("finish_reason") or "")
+    return bool(getattr(response, "tool_calls", None)) or any(
+        w in finish.lower() for w in ("filter", "malformed", "tool_calls", "function_call"))
+
+
+def _fallback_router(router: LLMRouter) -> LLMRouter | None:
+    """The fallback provider on its own, to ask when the primary keeps giving filtered answers."""
+    c = router.config
+    if not c.has_fallback:
+        return None
+    model = c.fallback_strong_model or c.fallback_fast_model
+    return LLMRouter(dataclasses.replace(
+        c, base_url=c.fallback_base_url, api_keys=c.fallback_api_keys, fast_model=model, strong_model=model,
+        limits=c.fallback_limits, fallback_base_url="", fallback_api_keys=(), fallback_fast_model="",
+        fallback_strong_model=""))
+
+
 async def _ask(router: LLMRouter, telemetry: CostTelemetry, messages: list, label: str) -> str:
-    response = await router.strong(temperature=0.0).ainvoke(messages)
-    telemetry.record_response(response, tier="strong", router=router, label=label)
-    text = _content_to_text(response.content)
-    meta = getattr(response, "response_metadata", None) or {}
-    _last_answer.set({"text": text, "finish_reason": meta.get("finish_reason")})
+    routers = [router] * (1 + FILTERED_RETRIES)
+    if (fallback := _fallback_router(router)) is not None:
+        routers.append(fallback)
+    for current in routers:
+        response = await current.strong(temperature=0.0).ainvoke(messages)
+        telemetry.record_response(response, tier="strong", router=current, label=label)
+        text = _content_to_text(response.content)
+        meta = getattr(response, "response_metadata", None) or {}
+        _last_answer.set({"text": text, "finish_reason": meta.get("finish_reason")})
+        if not _filtered(response, text):
+            break
     return text
 
 

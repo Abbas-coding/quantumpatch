@@ -10,8 +10,8 @@ have nothing to do with the patch. Each failing check is therefore run again on 
 (`git archive HEAD`): failing there too makes it *inconclusive*; passing there means the patch broke
 it (*failed*). Only a regression fails a patch.
 
-Checks (offline-capable toolchains): Python `compileall`, Go `build` / `vet` / `test` (tests of the changed
-packages) and `node --check` on changed JavaScript files. Maven, Gradle, .NET and npm need the network for
+Checks (offline-capable toolchains): Python `compileall`, Go `build` / `vet` / `test` (tests of each changed
+package, one by one, so a package that can't test offline doesn't hide the others' results) and `node --check` on changed JavaScript files. Maven, Gradle, .NET and npm need the network for
 dependencies and are not run.
 
 Go modules: before the offline checks, one `go mod download` step fetches the module's dependencies into a
@@ -38,6 +38,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 PYTHON_IMAGE = os.environ.get("QP_SANDBOX_PYTHON_IMAGE", "python:3.12-slim")
+MAX_TEST_PACKAGES = 12  # Go packages tested one by one (each with its own before/after comparison)
 GO_IMAGE = os.environ.get("QP_SANDBOX_GO_IMAGE", "golang:1.23")    # when go.mod names no version
 GO_IMAGE_PINNED = bool(os.environ.get("QP_SANDBOX_GO_IMAGE"))
 GOPROXY = os.environ.get("QP_SANDBOX_GOPROXY", "https://proxy.golang.org")
@@ -170,8 +171,15 @@ def plan_checks(root: Path, changed: list[str]) -> list[SandboxCheck]:
             checks += [
                 SandboxCheck(f"go-build{suffix}", "build", image, ("go", "build", "./..."), mod, go_env, **big),
                 SandboxCheck(f"go-vet{suffix}", "typecheck", image, ("go", "vet", *pkgs), mod, go_env, **big),
-                SandboxCheck(f"go-test{suffix}", "test", image, ("go", "test", "-count=1", *pkgs), mod, go_env, **big),
             ]
+            # One test run per package: a package whose tests need the network (and so fail offline, before and
+            # after the patch alike) then can't hide the result of the others. Past the cap, the rest run together.
+            each, rest = pkgs[:MAX_TEST_PACKAGES], pkgs[MAX_TEST_PACKAGES:]
+            checks += [SandboxCheck(f"go-test {pkg}{suffix}", "test", image, ("go", "test", "-count=1", pkg), mod,
+                                    go_env, **big) for pkg in each]
+            if rest:
+                checks.append(SandboxCheck(f"go-test (other packages){suffix}", "test", image,
+                                           ("go", "test", "-count=1", *rest), mod, go_env, **big))
     js = [f for f in changed if Path(f).suffix.lower() in {".js", ".cjs", ".mjs"}]
     if js:
         script = 'for f in "$@"; do node --check "$f" || exit 1; done'
