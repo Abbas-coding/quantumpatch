@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db._util import _JSON_COLUMNS, _dump, _enum_value, _load, new_id, now_iso
 from app.db.findings import list_findings
@@ -73,6 +74,25 @@ async def create_scan(
         session.add(row)
         await session.commit()
     return scan_id
+
+
+ACTIVE_SCAN_STATUSES = ("queued", "scanning", "analyzing", "fixing")
+
+
+async def count_active_scans(org_id: str, *, stale_after: timedelta = timedelta(hours=2)) -> int:
+    """Scans of `org_id` that are queued or running. Ones untouched for `stale_after` don't count, so a
+    scan left behind by a crashed worker can't block the organization forever."""
+    since = (datetime.now(timezone.utc) - stale_after).isoformat()
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        res = await session.execute(
+            select(func.count(ScanRow.id)).where(
+                ScanRow.org_id == org_id,
+                ScanRow.status.in_(ACTIVE_SCAN_STATUSES),
+                ScanRow.updated_at >= since,
+            )
+        )
+        return int(res.scalar() or 0)
 
 
 async def update_scan(scan_id: str, **fields: Any) -> None:

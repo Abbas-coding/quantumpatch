@@ -70,7 +70,7 @@ class AskScanRequest(BaseModel):
 async def ask_scan_assistant(
     scan_id: str,
     body: AskScanRequest,
-    ctx: AuthContext = Depends(require_permission("org:read")),
+    ctx: AuthContext = Depends(require_permission("scans:run")),  # spends the organization's AI budget
 ) -> dict[str, object]:
     """Answer PQC readiness, HNDL, or migration priority questions grounded in the scan data."""
     from langchain_core.messages import HumanMessage, SystemMessage

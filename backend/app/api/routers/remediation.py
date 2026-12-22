@@ -97,7 +97,11 @@ async def open_scan_pr(
     except Exception as exc:
         err_status = int(getattr(exc, "status_code", status.HTTP_502_BAD_GATEWAY))
         err_code = str(getattr(exc, "code", "GITHUB_PR_ERROR"))
-        err_detail = str(getattr(exc, "detail", f"GitHub PR creation failed: {exc}"))
+        if hasattr(exc, "detail"):  # our own errors carry a message meant for the user
+            err_detail = str(exc.detail)
+        else:  # anything else may hold internals (tokens in URLs, stack details): log it, say less
+            logger.exception("GitHub PR creation failed for scan %s", scan_id)
+            err_detail = f"GitHub PR creation failed ({type(exc).__name__}). The server log has the details."
         await db.emit_event(
             scan_id=scan_id,
             event_type=TraceEventType.ERROR,

@@ -10,7 +10,9 @@ organization's own key, 0 means no cap. The platform key is always capped by the
 the budget runs out, work continues without AI (local heuristics and codemods): nothing is refused.
 
 Base URLs must be https and resolve to public addresses, so nobody can point the server at an internal
-service (cloud metadata, databases). Self-hosted setups with a local model server (Ollama, vLLM) can allow
+service (cloud metadata, databases). The address is checked again at every connection
+(quantumpatch_engine.llm.netguard), because DNS can answer differently after the first check.
+Self-hosted setups with a local model server (Ollama, vLLM) can allow
 private and http URLs with QP_ALLOW_PRIVATE_LLM_URLS=true.
 """
 
@@ -26,6 +28,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from quantumpatch_engine.llm import CostTelemetry, LLMRouter
+from quantumpatch_engine.llm.netguard import public_only_async_client
 from quantumpatch_engine.llm.router import LLMConfig
 
 from app import db
@@ -122,6 +125,8 @@ def config_from(primary: ProviderSecret, fallback: ProviderSecret | None = None)
         strong_input_cost_per_1m=primary.costs[2],
         strong_output_cost_per_1m=primary.costs[3],
         timeout_seconds=_timeout(),
+        # Re-checked at every connection, not just here: DNS can answer differently later.
+        public_only=not private_urls_allowed(),
     )
 
 
@@ -228,7 +233,9 @@ def _redact(text: str, secret: str) -> str:
 
 
 def _test_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=TEST_TIMEOUT_S, follow_redirects=False)
+    if private_urls_allowed():
+        return httpx.AsyncClient(timeout=TEST_TIMEOUT_S, follow_redirects=False)
+    return public_only_async_client(TEST_TIMEOUT_S)
 
 
 async def test_provider(p: ProviderSecret) -> tuple[bool, str]:

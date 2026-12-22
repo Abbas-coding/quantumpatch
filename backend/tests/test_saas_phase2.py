@@ -107,11 +107,10 @@ async def test_repo_quotas_plan_upgrade_and_portfolio() -> None:
         assert r3.status_code == 403
         assert r3.json()["code"] == "QUOTA_EXCEEDED"
 
-        # Upgrade workspace plan to pro internally (no Stripe)
+        # An org's own key can't upgrade its plan (that would raise the server-paid AI budget)
         r_up = await client.patch("/api/orgs/current/plan", headers=headers, json={"plan": "pro"})
-        assert r_up.status_code == 200
-        assert r_up.json()["organization"]["plan"] == "pro"
-        assert r_up.json()["limits"]["private_repos"] is True
+        assert r_up.status_code == 403 and r_up.json()["code"] == "PLAN_CHANGE_FORBIDDEN"
+        await db.update_org_billing(org["id"], plan="pro", monthly_llm_budget_usd=50.0)  # the server admin's call
 
         # Now private 3rd repo succeeds
         r3_ok = await client.post(

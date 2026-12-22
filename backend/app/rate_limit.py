@@ -5,18 +5,34 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from typing import Callable
 
 from fastapi import HTTPException, Request, status
+
+from app.auth import client_ip
+
+# Keys tracked before stale ones are swept (and, if that isn't enough, the least recently seen dropped),
+# so a flood of distinct client addresses can't grow memory without bound.
+MAX_TRACKED_KEYS = 50_000
 
 
 class SlidingWindowRateLimiter:
     """Thread-safe sliding-window rate limiter keyed by (bucket, client_ip)."""
 
-    def __init__(self) -> None:
-        self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+    def __init__(self, max_keys: int = MAX_TRACKED_KEYS) -> None:
+        self._hits: dict[tuple[str, str], deque[float]] = {}
         self._lock = threading.Lock()
+        self._max_keys = max_keys
+
+    def _make_room(self, now: float, window_seconds: float) -> None:
+        cutoff = now - window_seconds
+        for key in [k for k, q in self._hits.items() if not q or q[-1] <= cutoff]:
+            del self._hits[key]
+        if len(self._hits) >= self._max_keys:
+            oldest = sorted(self._hits, key=lambda k: self._hits[k][-1])
+            for key in oldest[: len(self._hits) - self._max_keys // 2]:
+                del self._hits[key]
 
     def reset(self) -> None:
         """Clear all recorded request timestamps (useful for test isolation)."""
@@ -29,7 +45,11 @@ class SlidingWindowRateLimiter:
         cutoff = now - window_seconds
         key = (bucket, client_ip)
         with self._lock:
-            q = self._hits[key]
+            q = self._hits.get(key)
+            if q is None:
+                if len(self._hits) >= self._max_keys:
+                    self._make_room(now, window_seconds)
+                q = self._hits[key] = deque()
             while q and q[0] <= cutoff:
                 q.popleft()
             if len(q) >= limit:
@@ -43,14 +63,10 @@ rate_limiter = SlidingWindowRateLimiter()
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "").strip()
-    if forwarded:
-        first = forwarded.split(",", 1)[0].strip()
-        if first:
-            return first
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+    # The connection's address, never a raw X-Forwarded-For header (any client can send one).
+    # Behind Caddy, uvicorn's --proxy-headers already puts the real client address here
+    # (see docker-compose.yml), the same address sign-in throttling uses (app.auth.client_ip).
+    return client_ip(request) or "unknown"
 
 
 def limit_requests(bucket: str, env_var: str, default_limit: int, window_seconds: float = 60.0) -> Callable[[Request], None]:
@@ -73,7 +89,7 @@ def limit_requests(bucket: str, env_var: str, default_limit: int, window_seconds
         )
         if not allowed:
             raise HTTPException(
-                status_code=status.HTTP_429_CONFLICT if False else status.HTTP_429_TOO_MANY_REQUESTS,
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail={
                     "detail": "Rate limit exceeded. Please try again later.",
                     "code": "RATE_LIMIT_EXCEEDED",

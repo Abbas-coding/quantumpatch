@@ -8,6 +8,9 @@ All non-2xx responses ALWAYS return:
 { "detail": "Human-readable message for sonner toast", "code": "ERROR_CODE" }
 ```
 
+Any request whose body is over `QP_MAX_BODY_BYTES` (default 1 MiB; webhooks `QP_MAX_WEBHOOK_BYTES`, 25 MiB)
+gets `413 PAYLOAD_TOO_LARGE`.
+
 ---
 
 ## 1. Endpoints Quick Reference
@@ -15,7 +18,7 @@ All non-2xx responses ALWAYS return:
 | Method & Route | Status | Purpose |
 | :--- | :--- | :--- |
 | `GET /` · `GET /health` · `GET /api/health` | `200` | Backend & LLM readiness check |
-| `POST /api/scans` | `202` | Start Graph 1 scan (`{ repo_url, compliance_profile, data_shelf_life_years }`) → `{ scan_id, status }` |
+| `POST /api/scans` | `202` | Start Graph 1 scan (`{ repo_url, compliance_profile, data_shelf_life_years }`) → `{ scan_id, status }`. `429 TOO_MANY_ACTIVE_SCANS` when the org already has `QP_MAX_ACTIVE_SCANS_PER_ORG` (default 5) scans queued or running |
 | `GET /api/scans` | `200` | Scan history list (`ScanSummary[]`) for launcher + SQLite replay |
 | `GET /api/scans/{id}/stream` | `200` | Native `EventSource` SSE stream (`TraceEvent` JSON); replays SQLite events then streams live until `scan_complete` |
 | `GET /api/scans/{id}` | `200` | Full dashboard + drawer payload (`ScanDetail`: scores, `metrics_json`, Waves 1–3, `findings[]` with valid `difflib` `patch_diff`) |
@@ -31,7 +34,8 @@ All non-2xx responses ALWAYS return:
 | `GET /api/scans/{id}/dependencies` *(stretch)* | `200` | Crypto dependency & lockfile PQC audit (`summary` + per-package PQC status) |
 | `GET /api/scans/{id}/report` *(stretch)* | `200` | Executive PQC + Mosca HNDL report (`?format=json` or `?format=markdown` download) |
 | `GET /api/scans/compare?a={id1}&b={id2}` *(stretch)* | `200` | Side-by-side scan comparison (scores, finding deltas, FP %, cost, latency) |
-| `POST /api/scans/{id}/ask` *(stretch)* | `200` | Scan-grounded AI PQC Q&A (`{ question }` → `{ answer, citations, cost_usd }`) |
+| `POST /api/scans/{id}/ask` *(stretch)* | `200` | Scan-grounded AI PQC Q&A (`{ question }` → `{ answer, citations, cost_usd }`); `scans:run` (spends the AI budget, so not viewers) |
+| `PATCH /api/orgs/current/plan` · `POST /api/orgs` with a `plan` other than `free` | `200` / `201` | Plans set server-paid AI budgets and quotas: only the server's administrator (`is_instance_admin`, or dev mode) may choose them; others get `403 PLAN_CHANGE_FORBIDDEN` |
 | *(Finding fields)* | | Every finding also carries `tier2_class` (`config` = Tier 2a, `in_repo` = 2b, `cross_boundary` = 2c, or `""`), `tier2_reason`, and `tier2_preconditions` (`{ id, label, status: met / unmet / unknown, detail, unlock }[]`, for 2a/2b). A verified Tier 2a fix (isolated: syntax + re-scan + sandbox, saved for its own PR, workspace restored) has `verification_json.tier2_auto: true` and `change_id: "tier2a-<12 hex>"`; one kept for review has `skipped: true` and a `skip_reason` listing what's missing; a failed/reverted one has `reverted: true` and no `change_id`. `GET /api/findings` `tier=tier_2c` includes key and certificate material. A Tier 2b finding (`tier2_class: in_repo`) after a fix run has `verification_json.tier2_agent: true` with `change_id` (`"tier2b-<kind>-<family>"`), `protocol`, `summary`, `switch`, `changed_files`, `attempts`, `sandbox_status`, and the whole change in `patch_diff`; or `skipped` + `skip_reason` (preconditions unmet, no AI provider, sandbox off, or no attempt passed). Once either PR is opened, matching findings carry `verification_json.pr_url`. |
 | `GET /api/findings` | `200` | Findings across the org's repos (each repo's latest finished scan). Filters, repeatable (OR within, AND across): `repo` (repo key), `wave` 1-3, `severity`, `tier` (`tier_1_auto` / `tier_2a` / `tier_2_review` / `tier_2c`), `status` (`open` / `fixed` / `suppressed` / `dismissed`), `algorithm`; `q` (path or algorithm substring); `sort` (`risk` default, `severity`, `wave`, `file`, `algorithm`, `repo`); `limit` ≤ 200, `offset`. → `{ items: (Finding & { status, tier, repo_key, repo_id, repo_url, repo_name, scanned_at })[], total, limit, offset, facets: { repo, wave, severity, tier, status, algorithm: { value: count } }, repositories: { key, repo_id, name, repo_url, scan_id, scanned_at }[] }`. `400 INVALID_FILTER` |
 | `GET /api/llm/presets` | `200` | OpenAI-compatible provider presets (`{ id, label, base_url }[]`) |
