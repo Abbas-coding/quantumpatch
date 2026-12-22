@@ -1004,7 +1004,10 @@ async def run_fix_pipeline(scan_id: str) -> FixGraphState:
         "cost_usd": 0.0,
     }
     try:
-        return await fix_graph.ainvoke(initial_state)
+        from app.graphs.llm_waits import show_waits
+
+        with show_waits(scan_id, "remediator"):
+            return await fix_graph.ainvoke(initial_state)
     except Exception as exc:
         err_msg = f"{type(exc).__name__}: {exc}"
         await update_scan(scan_id, status=ScanStatus.ERROR, error_message=err_msg)

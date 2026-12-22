@@ -183,3 +183,38 @@ async def test_no_sandbox_or_no_ai_means_no_change(tmp_path: Path, setup, monkey
     await fix_graph.run_fix_pipeline(scan_id)
     assert script.prompts == [] and untouched(repo)
     assert all(why in ver(f)["skip_reason"] for f in await findings_of(scan_id))
+
+
+async def test_a_provider_that_never_answers_skips_tier2b_but_not_the_run(tmp_path: Path, setup,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retries and the fallback are already used up inside _ask: Tier 2b is skipped with a clear reason."""
+    import httpx
+    import openai
+
+    async def busy(router, telemetry, messages, label):
+        raise openai.RateLimitError("quota", response=httpx.Response(429, request=httpx.Request("POST", "https://x")),
+                                    body=None)
+
+    monkeypatch.setattr(agent, "_ask", busy)
+    _, sandbox = setup
+    scan_id, repo = await scan(tmp_path)
+    agent.save_change(repo, agent.tier2b_change_id("jwt:EdDSA"), {"stale": True})  # left by an earlier run
+    await fix_graph.run_fix_pipeline(scan_id)
+    assert (await db.get_scan(scan_id)).status != "error"
+    assert untouched(repo) and sandbox.calls == []
+    assert agent.load_saved_change(repo, agent.tier2b_change_id("jwt:EdDSA")) is None
+    for f in await findings_of(scan_id):
+        v = ver(f)
+        assert v["skipped"] and v["provider_error"] == "RateLimitError 429" and "fallback provider" in v["skip_reason"]
+
+
+async def test_bugs_in_our_code_are_not_hidden_as_provider_errors(tmp_path: Path, setup,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(router, telemetry, messages, label):
+        raise KeyError("a bug")
+
+    monkeypatch.setattr(agent, "_ask", broken)
+    scan_id, _ = await scan(tmp_path)
+    with pytest.raises(KeyError):
+        await fix_graph.run_fix_pipeline(scan_id)
+    assert (await db.get_scan(scan_id)).status == "error"
