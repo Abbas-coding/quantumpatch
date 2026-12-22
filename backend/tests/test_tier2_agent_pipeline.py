@@ -269,3 +269,63 @@ async def test_every_failed_attempt_is_explained_and_kept_for_review(tmp_path: P
     assert two["outcome"] == "rejected" and "no ML-DSA verification" in two["problems"][0]
     assert '"pkg/web/auth.go"' in two["reply"]
     assert untouched(repo)  # kept inside .git: the working tree is still clean
+
+
+# --------------------------------------------------------------------------- answers the provider filtered
+
+
+def _router_answering(*answers, fallback: bool = False):
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+    from quantumpatch_engine.llm.router import LLMConfig, LLMRouter
+
+    queue = list(answers)
+    asked: list[str] = []
+
+    class Scripted(LLMRouter):
+        def strong(self, temperature=0.0, tools=None):
+            async def reply(messages, config=None):
+                asked.append(self.config.strong_model)
+                text, finish = queue.pop(0)
+                return AIMessage(content=text, response_metadata={"finish_reason": finish},
+                                 usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2})
+            return RunnableLambda(lambda v: None, afunc=reply)
+
+    cfg = LLMConfig(base_url="https://a.example.com/v1", api_keys=("k",), fast_model="hydrogen", strong_model="hydrogen",
+                    fallback_base_url="https://a.example.com/v1" if fallback else "", fallback_api_keys=("k",) if fallback else (),
+                    fallback_fast_model="helium" if fallback else "", fallback_strong_model="helium" if fallback else "",
+                    fast_input_cost_per_1m=0, fast_output_cost_per_1m=0, strong_input_cost_per_1m=0,
+                    strong_output_cost_per_1m=0, timeout_seconds=5)
+    return Scripted(cfg), Scripted, asked
+
+
+FILTERED = ("", "function_call_filter: MALFORMED_FUNCTION_CALL")
+
+
+async def test_a_filtered_empty_answer_is_asked_again_not_counted(monkeypatch) -> None:
+    from quantumpatch_engine.llm import CostTelemetry
+
+    router, _, asked = _router_answering(FILTERED, ('{"read": ["a.go"]}', "stop"))
+    assert await agent._ask(router, CostTelemetry(), [], "t") == '{"read": ["a.go"]}'
+    assert asked == ["hydrogen", "hydrogen"]
+
+
+async def test_the_fallback_model_answers_when_the_primary_keeps_being_filtered(monkeypatch) -> None:
+    from quantumpatch_engine.llm import CostTelemetry
+
+    router, Scripted, asked = _router_answering(FILTERED, FILTERED, ("", "tool_calls"), ('{"files": []}', "stop"),
+                                                fallback=True)
+    monkeypatch.setattr(agent, "LLMRouter", Scripted)  # the fallback-only router answers from the same script
+    assert await agent._ask(router, CostTelemetry(), [], "t") == '{"files": []}'
+    assert asked == ["hydrogen", "hydrogen", "hydrogen", "helium"]
+
+
+async def test_a_real_answer_or_a_plain_refusal_is_not_retried() -> None:
+    from quantumpatch_engine.llm import CostTelemetry
+
+    router, _, asked = _router_answering(("Sorry, I can't help with that.", "stop"))
+    assert await agent._ask(router, CostTelemetry(), [], "t") == "Sorry, I can't help with that."
+    router, _, asked = _router_answering(("", "stop"))   # empty but not filtered: the model's choice
+    assert await agent._ask(router, CostTelemetry(), [], "t") == "" and asked == ["hydrogen"]
+    router, _, asked = _router_answering(('{"read": ["x.go"]}', "tool_calls"))  # text came through: use it
+    assert await agent._ask(router, CostTelemetry(), [], "t") == '{"read": ["x.go"]}' and asked == ["hydrogen"]

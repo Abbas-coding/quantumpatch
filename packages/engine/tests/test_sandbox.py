@@ -62,8 +62,8 @@ def test_checks_follow_the_changed_files(tmp_path: Path) -> None:
     git_repo(tmp_path, {"go.mod": "module a\n", "a.go": "package a\n", "tools/go.mod": "module t\n",
                         "tools/t.go": "package t\n", "app.py": "", "web/x.js": "", "web/y.ts": ""})
     names = [c.name for c in plan_checks(tmp_path, ["a.go", "tools/t.go", "app.py", "web/x.js", "web/y.ts"])]
-    assert names == ["python-compile", "go-build", "go-vet", "go-test", "go-build (tools)", "go-vet (tools)",
-                     "go-test (tools)", "node-check"]
+    assert names == ["python-compile", "go-build", "go-vet", "go-test .", "go-build (tools)", "go-vet (tools)",
+                     "go-test . (tools)", "node-check"]
     node = plan_checks(tmp_path, ["web/x.js"])[0]
     assert node.command[-1] == "web/x.js"
     assert plan_checks(tmp_path, ["README.md", "A.java"]) == []
@@ -124,7 +124,7 @@ def test_go_build_vet_and_test_catch_a_broken_patch(tmp_path: Path) -> None:
     (repo / "a.go").write_text('package a\n\nimport "crypto/sha256"\n\nfunc Sum(b []byte) [16]byte { return sha256.Sum256(b) }\n')
     report = run_sandbox(repo, ["a.go"], runner=local_runner)
     assert report.status == "failed"
-    assert {r.check for r in report.regressions} == {"go-build", "go-vet", "go-test"}
+    assert {r.check for r in report.regressions} == {"go-build", "go-vet", "go-test ."}
     assert "cannot use" in report.checks[0].output
 
 
@@ -148,13 +148,15 @@ def test_go_dependencies_are_fetched_once_and_checks_stay_offline(tmp_path: Path
     git_repo(tmp_path, {"svc/go.mod": GO_MOD, "svc/go.sum": "github.com/x/y v1.0.0 h1:abc=\n",
                         "svc/pkg/web/auth.go": "package web\n", "svc/pkg/jwk/jwk.go": "package jwk\n"})
     checks = plan_checks(tmp_path, ["svc/pkg/web/auth.go", "svc/pkg/jwk/jwk.go"])
-    assert [c.name for c in checks] == ["go-mod-download (svc)", "go-build (svc)", "go-vet (svc)", "go-test (svc)"]
+    assert [c.name for c in checks] == ["go-mod-download (svc)", "go-build (svc)", "go-vet (svc)",
+                                        "go-test ./pkg/jwk (svc)", "go-test ./pkg/web (svc)"]
     assert {c.image for c in checks} == {"golang:1.27"}               # toolchain go1.27.3 beats go 1.26.6
     fetch, *offline = checks
     assert fetch.kind == "prefetch" and fetch.network and dict(fetch.env)["GOVCS"] == "*:off"
     assert dict(fetch.env)["GOPROXY"].startswith("https://")
     assert all(not c.network and dict(c.env)["GOPROXY"] == "off" for c in offline)
-    assert offline[2].command == ("go", "test", "-count=1", "./pkg/jwk", "./pkg/web")
+    assert offline[2].command == ("go", "test", "-count=1", "./pkg/jwk")
+    assert offline[3].command == ("go", "test", "-count=1", "./pkg/web")
     assert "--network" in docker_command(fetch, tmp_path, "n")
     fetch_cmd, build_cmd = docker_command(fetch, tmp_path, "n"), docker_command(offline[0], tmp_path, "n")
     assert fetch_cmd[fetch_cmd.index("--network") + 1] == "bridge"
@@ -210,3 +212,35 @@ def test_the_download_step_is_never_counted_as_a_check(tmp_path: Path) -> None:
     report = run_sandbox(tmp_path, ["main.go"], runner=flaky)
     assert report.status == "passed" and report.checks[0].status == "inconclusive"
     assert report.checks[0].baseline_exit_code is None          # no original-vs-patched verdict for it
+
+
+def test_each_packages_tests_are_judged_on_their_own(tmp_path: Path) -> None:
+    """Found on soft-serve: one package whose tests need the network made the whole test step inconclusive, hiding
+    that the changed package's own tests passed. Now each package gets its own before/after verdict."""
+    repo = git_repo(tmp_path / "r", {"go.mod": "module m\n", "jwk/a.go": "package jwk\n", "web/b.go": "package web\n",
+                                     "git/c.go": "package git\n"})
+    for rel in ("jwk/a.go", "web/b.go", "git/c.go"):
+        (repo / rel).write_text((repo / rel).read_text() + "// changed\n")
+
+    def runner(check, root, timeout):
+        pkg = check.command[-1] if check.kind == "test" else ""
+        baseline = "baseline" in str(root)
+        if pkg == "./web":                 # needs the network: fails before and after the patch
+            return 1, "dial tcp: lookup example.com: no such host"
+        if pkg == "./git":                 # passes before the patch, fails after it: a regression
+            return (0, "ok") if baseline else (1, "--- FAIL: TestGit")
+        return 0, "ok"
+
+    report = run_sandbox(repo, ["jwk/a.go", "web/b.go", "git/c.go"], runner=runner)
+    by = {r.check: r.status for r in report.checks}
+    assert by["go-test ./jwk"] == "passed" and by["go-test ./web"] == "inconclusive" and by["go-test ./git"] == "failed"
+    assert report.status == "failed" and "go-test ./git" in report.reason
+
+
+def test_many_packages_share_one_test_run_past_the_cap(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sandbox, "MAX_TEST_PACKAGES", 2)
+    files = {"go.mod": "module m\n", **{f"p{i}/x.go": f"package p{i}\n" for i in range(4)}}
+    git_repo(tmp_path, files)
+    tests = [c for c in plan_checks(tmp_path, [f"p{i}/x.go" for i in range(4)]) if c.kind == "test"]
+    assert [c.name for c in tests] == ["go-test ./p0", "go-test ./p1", "go-test (other packages)"]
+    assert tests[-1].command[-2:] == ("./p2", "./p3")
