@@ -48,8 +48,11 @@ cd backend
 pip install -e "../packages/engine[parsers]" -r requirements-dev.txt
 cp .env.example .env            # add your own LLM provider key(s)
 pytest                          # uses a temporary SQLite database
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --env-file .env
 ```
+
+Keep `--env-file .env`: the server doesn't read that file by itself, and without its settings it stops with
+"QP_SECRET_KEY must be set". The example file turns on `QP_DEV_MODE`, which is for local development only.
 
 Local development uses SQLite and runs background jobs inside the API process. Production uses
 PostgreSQL, which is also the job queue and live-event channel. To run the tests against PostgreSQL too
