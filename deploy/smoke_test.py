@@ -2,9 +2,9 @@
 
     python deploy/smoke_test.py --prefix quantumpatch --version local      # images already on this machine
 
-An empty folder with only compose.yml, .env and settings.env; free ports; its own project name, removed (with its
-volumes) at the end. Checks: every service starts, only Caddy is published, nothing of ours runs as root, no secrets
-inside the images, sign-in through the front door, a real scan (clones octocat/Hello-World, so it needs internet),
+An empty folder with only compose.yml, a .env made by the command in deploy/README.md, and a settings.env; free
+ports; its own project name, removed (with its volumes) at the end. Checks: every service starts, only Caddy is
+published, nothing of ours runs as root, no secrets inside the images, first setup and sign-in through the front door, a real scan (clones octocat/Hello-World, so it needs internet),
 and that the data is still there after `down` and `up`. Standard library only.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import json
+import re
 import secrets
 import shutil
 import socket
@@ -77,10 +78,15 @@ def main() -> int:
     base = f"http://localhost:{port}"
     folder = Path(tempfile.mkdtemp(prefix="qp-smoke-"))
     shutil.copy(HERE / "compose.yml", folder)
-    env = {"QP_SECRET_KEY": secrets.token_hex(32), "POSTGRES_PASSWORD": secrets.token_hex(24), "QP_HTTP_PORT": port,
-           "QP_HTTPS_PORT": free_port(), "QP_PUBLIC_URL": base, "QP_IMAGE_PREFIX": args.prefix, "QP_VERSION": args.version}
-    (folder / ".env").write_text("".join(f"{k}={v}\n" for k, v in env.items()))
-    (folder / "settings.env").write_text(f"QP_ADMIN_EMAIL={EMAIL}\nQP_ADMIN_PASSWORD={PASSWORD}\n")
+    # The secrets come from the very command people are told to run, so a broken guide fails here too.
+    guide = re.search(r"^\(umask 077;.*?> \.env\)$", (HERE / "README.md").read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    assert guide, "deploy/README.md no longer has the command that creates .env"
+    subprocess.run(["bash", "-c", guide.group(0)], cwd=folder, check=True)
+    assert (folder / ".env").stat().st_mode & 0o077 == 0, ".env must be readable by its owner only"
+    with (folder / ".env").open("a") as f:
+        f.write(f"QP_HTTP_PORT={port}\nQP_HTTPS_PORT={free_port()}\nQP_PUBLIC_URL={base}\n"
+                f"QP_IMAGE_PREFIX={args.prefix}\nQP_VERSION={args.version}\n")
+    (folder / "settings.env").write_text("QP_SIGNUP_MODE=open\n")      # any setting the API reports back
 
     def compose(*cmd: str, check: bool = True) -> str:
         p = subprocess.run(["docker", "compose", "-p", project, *cmd], cwd=folder, capture_output=True, text=True, check=False)
@@ -114,10 +120,14 @@ def main() -> int:
         status, headers, page = Browser(base)("GET", "/")
         assert "QuantumPatch" in page and headers.get("X-Frame-Options") == "DENY", headers
         assert Browser(base)("GET", "/api/auth/me")[0] == 401, "the API must ask for sign-in"
+        first = json.loads(Browser(base)("GET", "/api/auth/setup-status")[2])
+        assert first["needs_setup"] and first["signup_mode"] == "open", f"settings.env was not read: {first}"
+        account = {"email": EMAIL, "password": PASSWORD}
+        assert Browser(base)("POST", "/api/auth/setup", {**account, "name": "Ada", "org_name": "Acme"})[0] == 201, "setup failed"
         me = Browser(base)
-        assert me("POST", "/api/auth/login", {"email": EMAIL, "password": PASSWORD})[0] == 200, "sign-in failed"
+        assert me("POST", "/api/auth/login", account)[0] == 200, "sign-in failed"
         assert me("GET", "/api/auth/me")[0] == 200
-        print("sign-in works through the front door")
+        print("first setup and sign-in work through the front door")
 
         status, _, body = me("POST", "/api/scans", {"repo_url": "https://github.com/octocat/Hello-World"})
         assert status in (200, 201, 202), (status, body)
