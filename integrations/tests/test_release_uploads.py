@@ -25,7 +25,8 @@ def test_every_package_has_its_own_environment(job: str, index: str) -> None:
     assert JOBS[job]["permissions"] == {"id-token": "write"}
     upload = JOBS[job]["steps"][-1]["with"]
     assert upload["packages-dir"] == "upload/"
-    assert ("test.pypi.org" in upload.get("repository-url", "")) == (index == "testpypi")
+    # no address means the real PyPI
+    assert upload.get("repository-url") == ("https://test.pypi.org/legacy/" if index == "testpypi" else None)
     assert "skip-existing" not in upload or index == "testpypi"      # a real release must not skip anything quietly
 
 
