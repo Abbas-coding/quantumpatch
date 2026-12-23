@@ -168,7 +168,7 @@ jobs:
         run: |
           pip install \\
             "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \\
-            "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
+            "quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
       - name: Run PQC Readiness Scan ({scan.compliance_profile})
         run: |
           quantumpatch scan . \\

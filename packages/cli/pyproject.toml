@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "quantumpatch-cli"
+name = "quantumpatch"
 version = "0.1.0"
 description = "Deterministic Post-Quantum Cryptography CLI, SARIF 2.1.0 exporter, CBOM generator, and TLS 1.3 ML-KEM probe."
 readme = "README.md"

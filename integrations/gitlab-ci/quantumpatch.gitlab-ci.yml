@@ -25,7 +25,7 @@ quantumpatch_pqc_scan:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
     - pip install --quiet
         "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git@${QP_REF}#subdirectory=packages/engine"
-        "quantumpatch-cli @ git+https://github.com/Abbas-coding/quantumpatch.git@${QP_REF}#subdirectory=packages/cli"
+        "quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git@${QP_REF}#subdirectory=packages/cli"
   script:
     - |
       set -eu

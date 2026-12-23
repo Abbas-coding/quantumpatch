@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_testpypi:
-        description: "Upload built distributions to TestPyPI via Trusted Publishing (requires 'testpypi' environment)"
+        description: "Upload built distributions to TestPyPI via Trusted Publishing (needs the three publishers set up on test.pypi.org)"
         type: boolean
         required: false
         default: false
@@ -78,7 +78,7 @@ jobs:
       - name: Smoke-test installing built wheels in a clean virtualenv
         run: |
           python -m venv /tmp/smoke-venv
-          /tmp/smoke-venv/bin/pip install --quiet dist/quantumpatch_engine-*.whl dist/quantumpatch_cli-*.whl dist/quantumpatch_mcp-*.whl
+          /tmp/smoke-venv/bin/pip install --quiet dist/quantumpatch_engine-*.whl dist/quantumpatch-[0-9]*.whl dist/quantumpatch_mcp-*.whl
           /tmp/smoke-venv/bin/quantumpatch --version
           /tmp/smoke-venv/bin/quantumpatch-mcp --help > /dev/null
       - name: Generate GitHub build provenance attestations
@@ -111,14 +111,22 @@ jobs:
           docker run --rm --network none -v /tmp/cli-docker-smoke:/workspace:ro quantumpatch-cli:release scan /workspace --format json --min-score 0
 
   publish-testpypi:
-    name: Publish to TestPyPI (opt-in dry run)
+    name: TestPyPI (${{ matrix.package }})
     needs: [ build-packages, build-cli-docker ]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_testpypi == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      max-parallel: 1      # the engine first: the other two need it
+      matrix:
+        include:
+          - { package: quantumpatch-engine, files: quantumpatch_engine }
+          - { package: quantumpatch-mcp, files: quantumpatch_mcp }
+          - { package: quantumpatch, files: quantumpatch }
+    # One environment per package: PyPI accepts only one new project per workflow + environment.
     environment:
-      name: testpypi
-      url: https://test.pypi.org/
+      name: testpypi-${{ matrix.package }}
+      url: https://test.pypi.org/project/${{ matrix.package }}/
     permissions:
       id-token: write
     steps:
@@ -126,26 +134,42 @@ jobs:
         with:
           name: release-dists
           path: dist/
-      - name: Publish distributions to TestPyPI via Trusted Publishing
+      - name: Keep only this package's files
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          mkdir upload
+          mv dist/"$FILES"-[0-9]*.whl dist/"$FILES"-[0-9]*.tar.gz upload/
+          test "$(ls upload | wc -l)" -eq 2
+      - name: Upload
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          repository-url: https://test.pypi.org/legacy/
-          packages-dir: dist/
+          packages-dir: upload/
           attestations: true
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true      # a trial can be repeated; a version can only be uploaded once
 
   publish-pypi:
-    name: Publish to PyPI (disabled until naming is finalized)
+    name: PyPI (${{ matrix.package }})
     needs: [ build-packages, build-cli-docker ]
-    # Real PyPI publishing stays OFF until the final project name is decided.
-    # When ready to publish:
-    #   1. Register Trusted Publishers on PyPI for this repo + environment 'release'.
+    # OFF until the TestPyPI trial has worked. To turn it on:
+    #   1. On https://pypi.org/manage/account/publishing/ add one pending publisher per package, with the environment
+    #      names below (pypi-quantumpatch-engine, pypi-quantumpatch-mcp, pypi-quantumpatch).
     #   2. Replace `false` below with: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
     if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      max-parallel: 1      # the engine first: the other two need it
+      matrix:
+        include:
+          - { package: quantumpatch-engine, files: quantumpatch_engine }
+          - { package: quantumpatch-mcp, files: quantumpatch_mcp }
+          - { package: quantumpatch, files: quantumpatch }
+    # One environment per package: PyPI accepts only one new project per workflow + environment.
     environment:
-      name: release
-      url: https://pypi.org/
+      name: pypi-${{ matrix.package }}
+      url: https://pypi.org/project/${{ matrix.package }}/
     permissions:
       id-token: write
     steps:
@@ -153,8 +177,15 @@ jobs:
         with:
           name: release-dists
           path: dist/
-      - name: Publish distributions to PyPI via Trusted Publishing
+      - name: Keep only this package's files
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          mkdir upload
+          mv dist/"$FILES"-[0-9]*.whl dist/"$FILES"-[0-9]*.tar.gz upload/
+          test "$(ls upload | wc -l)" -eq 2
+      - name: Upload
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: dist/
+          packages-dir: upload/
           attestations: true
