@@ -4,7 +4,7 @@ Runs deterministic Post-Quantum Cryptography scanning in GitHub Actions, exports
 
 Licensed under **Apache-2.0** (see [`../LICENSE`](../LICENSE)).
 
-> **Pre-release status:** Not on the GitHub Marketplace yet. Reference the action via `Abbas-coding/quantumpatch/integrations/github-action@main` (or pin a commit SHA).
+> **Pre-release status:** Not on the GitHub Marketplace yet. Reference the action via `Abbas-coding/quantumpatch/integrations/github-action@v0.1.0` (a release tag or a commit; `main` changes without notice).
 
 ## Quickstart (PR diff gate)
 
@@ -27,9 +27,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0   # required for diff scans
-      - uses: Abbas-coding/quantumpatch/integrations/github-action@main
+      - uses: Abbas-coding/quantumpatch/integrations/github-action@v0.1.0
         with:
-          diff: origin/${{ github.base_ref }}...HEAD
+          diff: refs/remotes/origin/${{ github.base_ref }}...HEAD
           fail-on-tier1: "true"
           fail-on-severity: high
           min-readiness-score: "60"
@@ -40,9 +40,9 @@ jobs:
 ### Fail by severity or migration wave
 
 ```yaml
-- uses: Abbas-coding/quantumpatch/integrations/github-action@main
+- uses: Abbas-coding/quantumpatch/integrations/github-action@v0.1.0
   with:
-    diff: origin/${{ github.base_ref }}...HEAD
+    diff: refs/remotes/origin/${{ github.base_ref }}...HEAD
     fail-on-severity: critical   # critical | high | medium | low
     fail-on-wave: "1"            # 1 (urgent/Tier-1) | 2 (asymmetric PQC) | 3 (all)
 ```
@@ -52,7 +52,7 @@ jobs:
 Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.yaml` (compliance profile, per-path shelf life, blocked algorithms, and time-boxed suppressions) take effect automatically:
 
 ```yaml
-- uses: Abbas-coding/quantumpatch/integrations/github-action@main
+- uses: Abbas-coding/quantumpatch/integrations/github-action@v0.1.0
   with:
     config: quantumpatch.yaml
 ```
@@ -61,7 +61,7 @@ Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.y
 
 ```yaml
 - id: pqc
-  uses: Abbas-coding/quantumpatch/integrations/github-action@main
+  uses: Abbas-coding/quantumpatch/integrations/github-action@v0.1.0
   continue-on-error: true
   with:
     fail-on-tier1: "true"
@@ -78,7 +78,7 @@ Leave `compliance-profile` and `shelf-life` unset so values from `quantumpatch.y
 | Input | Default | Description |
 |---|---|---|
 | `path` | `.` | Workspace path to scan |
-| `diff` | `""` | Optional git diff ref for incremental PR scanning (e.g. `origin/main...HEAD`; requires `fetch-depth: 0`) |
+| `diff` | `""` | Optional git diff ref for incremental PR scanning (e.g. `refs/remotes/origin/main...HEAD`; requires `fetch-depth: 0`) |
 | `config` | `""` | Optional path to `quantumpatch.yaml` policy config (auto-discovered at repo root when omitted) |
 | `policy-from-base` | `"true"` | On `pull_request` events, read `quantumpatch.yaml` (`gates`, `suppressions`, `tier2`) from the base branch instead of the PR head (`"true"` / `"false"`) |
 | `compliance-profile` | `""` | Optional compliance profile override (`NIST_PQC`, `CNSA_2_0`, or `EU_PQC`; defaults to `quantumpatch.yaml` or `NIST_PQC`) |

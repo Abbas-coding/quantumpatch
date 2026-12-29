@@ -163,11 +163,29 @@ def validate_http_config(
     return normalized_url
 
 
+_ROLES = frozenset({"owner", "admin", "developer", "viewer"})
+# The scope each tool needs. A tool that isn't listed needs "manage", so a new tool is closed until someone decides.
+TOOL_SCOPES = {
+    "scan_workspace": "scan", "scan_file": "scan", "scan_git_diff": "scan", "generate_cbom": "scan",
+    "audit_crypto_dependencies": "scan", "probe_tls_endpoint": "scan", "suggest_and_verify_fix": "fix",
+}
+
+
 @dataclass(frozen=True)
 class APIKeyPrincipal:
     org_id: str
     role: str
     actor_id: str
+    scopes: tuple[str, ...] = ()   # what the key may do: read, scan, fix, manage, or * (its role's limits apply too)
+
+    @property
+    def bucket(self) -> str:
+        return f"{self.org_id}:{self.actor_id}" if self.actor_id else f"org:{self.org_id}"
+
+    def allows(self, scope: str) -> bool:
+        if self.role not in _ROLES or (scope != "read" and self.role == "viewer"):
+            return False
+        return "*" in self.scopes or scope in self.scopes or (scope == "read" and bool(self.scopes))
 
 
 class AuthFailure(Exception):
@@ -329,6 +347,7 @@ class BackendAPIKeyVerifier:
             org_id=str(org["id"]),
             role=str(actor.get("role") or ""),
             actor_id=str(actor.get("actor_id") or ""),
+            scopes=tuple(str(s) for s in actor.get("scopes") or ()),
         )
 
     async def aclose(self) -> None:
@@ -489,6 +508,55 @@ class HTTPGuardMiddleware:
         await self._app(scope, _replay_receive, send)
 
 
+_MAX_SESSIONS = 10_000
+
+
+def _header(scope: dict[str, Any], name: bytes) -> str:
+    return next((v.decode("latin-1") for k, v in scope.get("headers") or () if k.lower() == name), "")
+
+
+async def _read_body(receive: Callable[..., Any]) -> tuple[bytes, Callable[..., Any]]:
+    """The whole request body (HTTPGuardMiddleware has already limited its size), and a receive that replays it."""
+    chunks: list[bytes] = []
+    more = True
+    while more:
+        message = await receive()
+        if message.get("type") != "http.request":
+            break
+        chunks.append(message.get("body") or b"")
+        more = bool(message.get("more_body"))
+    body, sent = b"".join(chunks), False
+
+    async def replay() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return body, replay
+
+
+def _check_scopes(principal: APIKeyPrincipal, body: bytes) -> None:
+    """Refuse a tool call the key's role and scopes don't cover. Checked for each request, not each session, because a
+    session outlives a change of the key."""
+    if not principal.allows("read"):
+        raise AuthFailure(403, "INSUFFICIENT_SCOPE", "This API key may not read.")
+    try:
+        parsed = json.loads(body)
+    except (ValueError, RecursionError):
+        raise AuthFailure(400, "INVALID_JSON", "The request body isn't valid JSON.") from None
+    for message in parsed if isinstance(parsed, list) else [parsed]:
+        if not isinstance(message, dict) or message.get("method") != "tools/call":
+            continue
+        params = message.get("params")
+        tool = str(params.get("name")) if isinstance(params, dict) else ""
+        needed = TOOL_SCOPES.get(tool, "manage")
+        if not principal.allows(needed):
+            raise AuthFailure(403, "INSUFFICIENT_SCOPE",
+                              f"This API key can't use {tool}: it needs the '{needed}' scope and at least the developer role.")
+
+
 class APIKeyAuthMiddleware:
     """Pure ASGI middleware enforcing QuantumPatch API-key auth and per-key rate limiting."""
 
@@ -499,9 +567,12 @@ class APIKeyAuthMiddleware:
         *,
         public_paths: frozenset[str] = frozenset({"/healthz"}),
         rate_limiter: SlidingWindowRateLimiter | None = None,
+        org_id: str = "",
     ) -> None:
         self._app = app
         self._verifier = verifier
+        self._org_id = org_id.strip()   # "" lets keys of every organization in
+        self._sessions: OrderedDict[str, str] = OrderedDict()   # MCP session id -> the key that opened it
         self._public_paths = public_paths
         self._rate_limiter = rate_limiter
 
@@ -529,18 +600,23 @@ class APIKeyAuthMiddleware:
         try:
             raw_key = extract_api_key_from_headers(scope.get("headers") or [])
             principal = await self._verifier.verify(raw_key)
+            if self._org_id and principal.org_id != self._org_id:
+                raise AuthFailure(403, "WRONG_ORGANIZATION", "This API key belongs to another organization.")
+            session_id = _header(scope, b"mcp-session-id")
+            if session_id and self._sessions.get(session_id, principal.bucket) != principal.bucket:
+                raise AuthFailure(404, "SESSION_NOT_FOUND", "No such MCP session.")
+            if method == "POST":
+                body, receive = await _read_body(receive)
+                _check_scopes(principal, body)
+            elif not principal.allows("read"):
+                raise AuthFailure(403, "INSUFFICIENT_SCOPE", "This API key may not read.")
         except AuthFailure as exc:
             await self._send_json_error(send, exc)
             return
 
         if self._rate_limiter is not None and self._rate_limiter.enabled:
             # Never store or hash raw API keys in memory; key buckets strictly by verified principal ID.
-            bucket_key = (
-                f"{principal.org_id}:{principal.actor_id}"
-                if principal.actor_id
-                else f"org:{principal.org_id}"
-            )
-            allowed, retry_after = self._rate_limiter.check(bucket_key)
+            allowed, retry_after = self._rate_limiter.check(principal.bucket)
             if not allowed:
                 await _send_json_response(
                     send,
@@ -555,7 +631,16 @@ class APIKeyAuthMiddleware:
         if isinstance(state, dict):
             state["qp_auth"] = principal
 
-        await self._app(scope, receive, send)
+        async def _remember_session(message: dict[str, Any]) -> None:
+            if message.get("type") == "http.response.start":
+                for name, value in message.get("headers") or ():
+                    if name.lower() == b"mcp-session-id":
+                        self._sessions[value.decode("latin-1")] = principal.bucket
+                        while len(self._sessions) > _MAX_SESSIONS:
+                            self._sessions.popitem(last=False)
+            await send(message)
+
+        await self._app(scope, receive, _remember_session)
 
     @staticmethod
     async def _send_json_error(send: Callable[..., Any], exc: AuthFailure) -> None:

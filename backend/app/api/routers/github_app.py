@@ -67,6 +67,14 @@ def _status() -> dict[str, object]:
     return {"app_configured": app.configured, "connect_available": app.configured and gh.app_oauth_configured()}
 
 
+async def _connected_by_a_former_owner(linked: dict, account: dict) -> bool:
+    """The GitHub organization's connection was made by someone who isn't an owner of it any more."""
+    if not linked["linked_by_login"] or account.get("type") != "Organization":
+        return False
+    return not await gh.GitHubAppProvider().is_org_owner(linked["installation_id"], str(account.get("login")),
+                                                         linked["linked_by_login"])
+
+
 @router.get("/api/github/installations")
 async def list_installations(ctx: AuthContext = Depends(require_permission("org:read"))) -> dict[str, object]:
     return {**_status(), "installations": await db.list_vcs_installations(ctx.org_id)}
@@ -142,12 +150,22 @@ async def connect_callback(
         await gh.revoke_user_token(token)
 
     org_id = str(flow["org_id"])
+    account = installation.get("account") or {}
     existing = await db.get_installation_by_github_id(int(chosen))
     if existing and existing["org_id"] != org_id:
-        return _fail("github_app_linked_elsewhere")
-    account = installation.get("account") or {}
+        try:
+            stale = await _connected_by_a_former_owner(existing, account)
+        except gh.GitHubAppError:
+            return _fail("github_failed")
+        if not stale:
+            return _fail("github_app_linked_elsewhere")
+        await db.forget_installation(int(chosen))   # a current owner takes the connection over
+        await db.record_auth_event("github_app_disconnected", True, user_id=session.user_id,
+                                   ip_address=client_ip(request),
+                                   detail=f"org={existing['org_id']} installation={chosen} taken over by org={org_id}")
     await db.upsert_vcs_installation(installation_id=int(chosen), account_login=str(account.get("login") or ""),
-                                     account_type=str(account.get("type") or "Organization"), org_id=org_id)
+                                     account_type=str(account.get("type") or "Organization"), org_id=org_id,
+                                     linked_by_login=str(installation["checked_login"]) or None)
     await db.record_auth_event("github_app_connected", True, user_id=session.user_id, ip_address=client_ip(request),
                                detail=f"org={org_id} installation={chosen} account={account.get('login')}")
     return _finish(f"connected={quote(str(account.get('login') or ''))}")

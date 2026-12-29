@@ -15,6 +15,7 @@ from app.security import (
     PasswordPolicyError,
     hash_password,
     normalize_email,
+    utcnow,
     validate_password,
     verify_password,
     verify_password_against_nothing,
@@ -67,8 +68,10 @@ def checked_credentials(email: str, password: str) -> str:
 
 async def start_session(
     request: Request, response: Response, user: db.UserRecord, *, preferred_org_id: str | None = None,
+    password_hash: str | None = None,
 ) -> dict[str, object]:
-    """Sign `user` in: replace any session this browser had, set cookies, describe the result."""
+    """Sign `user` in: replace any session this browser had, set cookies, describe the result. After a sign-in with
+    a password, `password_hash` is the hash it matched: refused if the password was changed meanwhile."""
     if old_token := request.cookies.get(SESSION_COOKIE):
         if old := await db.get_session_by_token(old_token):
             await db.revoke_session(old.id)  # never reuse a session across sign-ins
@@ -76,9 +79,13 @@ async def start_session(
     active_org_id = memberships[0].org_id if memberships else None
     if preferred_org_id and any(m.org_id == preferred_org_id for m in memberships):
         active_org_id = preferred_org_id
-    token, session = await db.create_session(
-        user.id, active_org_id, ip_address=client_ip(request), user_agent=request.headers.get("user-agent")
+    started = await db.create_session(
+        user.id, active_org_id, ip_address=client_ip(request), user_agent=request.headers.get("user-agent"),
+        password_hash=password_hash,
     )
+    if started is None:
+        raise api_error(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password.", "INVALID_CREDENTIALS")
+    token, session = started
     await db.record_login(user.id)
     csrf = set_session_cookies(response, token, session.id)
     return {
@@ -87,6 +94,32 @@ async def start_session(
         "active_org_id": active_org_id,
         "csrf_token": csrf,
     }
+
+
+PASSWORD_CHECK_WINDOW = timedelta(minutes=15)
+MAX_PASSWORD_CHECK_FAILURES = 5
+RECENT_SIGN_IN = timedelta(minutes=15)
+
+
+async def require_fresh_proof(request: Request, user: db.UserRecord, session_id: str | None, password: str) -> None:
+    """Before a sign-in method is added or replaced: a session alone isn't enough, or someone who gets hold of one for
+    a minute could keep the account. The current password, or for an account without one a recent sign-in."""
+    if not user.has_password:
+        started = next((s.created_at for s in await db.list_user_sessions(user.id) if s.id == session_id), None)
+        if started is None or utcnow() - started > RECENT_SIGN_IN:
+            raise api_error(status.HTTP_403_FORBIDDEN, "To protect your account, sign out, sign in again, and do this "
+                            "within 15 minutes.", "SIGN_IN_AGAIN")
+        return
+    async with db.named_lock(f"password:{user.id}"):   # guesses sent at once are counted one by one
+        if await db.count_recent_events("password_change", success=False, email=user.email,
+                                        within=PASSWORD_CHECK_WINDOW) >= MAX_PASSWORD_CHECK_FAILURES:
+            raise await too_many(PASSWORD_CHECK_WINDOW, "Too many wrong passwords. Try again in 15 minutes.",
+                                 event="password_change_locked", email=user.email, request=request)
+        if await verify_password_async(user.password_hash, password):
+            return
+        await db.record_auth_event("password_change", False, user_id=user.id, email=user.email,
+                                   ip_address=client_ip(request), detail="wrong_current_password")
+    raise api_error(status.HTTP_400_BAD_REQUEST, "Your current password is incorrect.", "WRONG_PASSWORD")
 
 
 async def too_many(retry_after: timedelta, detail: str, *, event: str, email: str | None, request: Request):

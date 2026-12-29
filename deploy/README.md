@@ -44,6 +44,9 @@ Sign-up is by invitation unless you set `QP_SIGNUP_MODE=open` in `settings.env` 
 share invite links themselves, and a forgotten password is reset on the server:
 `docker compose exec app python -m app.cli reset-password EMAIL`.
 
+**The first person to open a new server becomes its administrator.** If others can reach it before you do, put
+`QP_SETUP_TOKEN=<something random>` in `settings.env`: the setup page then asks for it.
+
 Email, the GitHub App, "Continue with GitHub" and a server-wide AI key go into an optional `settings.env` in the same
 folder. [`backend/.env.example`](../backend/.env.example) lists every option.
 
@@ -92,5 +95,8 @@ machine with Docker as described in [CONTRIBUTING.md](../CONTRIBUTING.md).
 Each image carries a signed record of the commit and workflow that built it:
 
 ```bash
-gh attestation verify oci://ghcr.io/abbas-coding/quantumpatch-backend:latest --repo Abbas-coding/quantumpatch
+gh attestation verify oci://ghcr.io/abbas-coding/quantumpatch-backend:0.1.0 \
+  --repo Abbas-coding/quantumpatch \
+  --signer-workflow Abbas-coding/quantumpatch/.github/workflows/images.yml \
+  --source-ref refs/tags/v0.1.0
 ```

@@ -62,5 +62,8 @@ async def unlink_identity(provider: str, ctx: AuthContext = Depends(require_sess
         raise api_error(status.HTTP_409_CONFLICT, "Set a password first: this is your only way to sign in.",
                         "LAST_SIGN_IN_METHOD")
     await db.unlink_identity(ctx.user_id, provider)
-    await db.record_auth_event("identity_unlinked", True, user_id=ctx.user_id, detail=provider)
-    return {"ok": True, "provider": provider}
+    # Whoever signed in through it is signed out too: that may be why it is being disconnected
+    revoked = await db.revoke_user_sessions(ctx.user_id, except_session_id=ctx.session_id)
+    await db.record_auth_event("identity_unlinked", True, user_id=ctx.user_id,
+                               detail=f"{provider} other_sessions_revoked={revoked}")
+    return {"ok": True, "provider": provider, "other_sessions_revoked": revoked}

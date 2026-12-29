@@ -25,6 +25,15 @@ First public release (alpha).
 - Packages and images are built by GitHub Actions from this repository and carry signed provenance; no upload tokens exist.
 - The MCP server over HTTP needs an API key, checks the request's origin, and limits size and rate; `--allowed-roots` restricts which folders it can read.
 - The TLS probe only connects to public addresses it has checked.
+- A full security audit was done before this release, and its confirmed findings were fixed. Scanning a repository that was made to cause harm runs with time and memory limits, starts none of the repository's programs, and reports files it had to skip.
+- Connecting GitHub to an account asks for its password, a first password needs a recent sign-in, and the owner gets an email when a way to sign in changes. Revoking an API key also ends the keys made with it.
+- In CI, the rules come from the target branch, also for a subfolder and for GitLab merge requests from forks. Paths in `quantumpatch.yaml` start at the top of the project, so an exception for one file doesn't cover another with the same ending.
+- Resetting a password also cancels the invitations the account sent, and the email about it lists the API keys that still work. When the admin who set up an AI server of their own leaves or is demoted, that server isn't used until another admin has checked and saved it.
+- When the person who connected a GitHub organization is no longer an owner there, pull requests wait until a current owner connects it again. That owner can also move the connection to another QuantumPatch organization.
+- A scan keeps at most 2,000 findings per file and says when a file has more. One fix run changes at most 500 findings, and each container of the web app has a memory limit (`QP_MEMORY_LIMIT`).
+- The GitHub and GitLab CI examples install this release instead of the newest code of the main branch.
+- An account made from an invitation link shows its email address as unverified until its owner confirms it, because the admin who invites sees that link too.
+- `QP_SETUP_TOKEN` protects the first-run setup page of a server that others can reach.
 
 ### Known limits
 - The web app scans public GitHub repositories only; use the command line for private code.

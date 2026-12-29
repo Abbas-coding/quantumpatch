@@ -43,15 +43,16 @@ async def create_scan(
     except ValueError as exc:
         raise api_error(status.HTTP_400_BAD_REQUEST, str(exc), "INVALID_REPO_URL") from exc
 
-    await check_scan_quota(ctx.org_id)
-    scan_id = uuid.uuid4().hex[:12]
-    await db.create_scan(
-        scan_id=scan_id,
-        repo_url=repo_url,
-        compliance_profile=body.compliance_profile,
-        data_shelf_life_years=body.data_shelf_life_years,
-        org_id=ctx.org_id,
-    )
+    async with db.org_lock(ctx.org_id):
+        await check_scan_quota(ctx.org_id)
+        scan_id = uuid.uuid4().hex[:12]
+        await db.create_scan(
+            scan_id=scan_id,
+            repo_url=repo_url,
+            compliance_profile=body.compliance_profile,
+            data_shelf_life_years=body.data_shelf_life_years,
+            org_id=ctx.org_id,
+        )
     await dispatch_scan(
         scan_id=scan_id,
         repo_url=repo_url,

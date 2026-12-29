@@ -8,6 +8,7 @@ import os
 import threading
 import weakref
 from dataclasses import dataclass
+from http.cookiejar import DefaultCookiePolicy
 from typing import Any
 
 import httpx
@@ -47,6 +48,8 @@ def _get_shared_async_client(timeout_seconds: float, public_only: bool = False) 
                 timeout=timeout_seconds,
                 limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
             )
+        # One client serves every organization, so a cookie from one provider must never reach another
+        client.cookies.jar.set_policy(DefaultCookiePolicy(allowed_domains=[]))
         clients[public_only] = client
     return client
 

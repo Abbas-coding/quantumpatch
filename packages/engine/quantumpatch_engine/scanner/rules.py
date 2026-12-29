@@ -232,9 +232,9 @@ REGEX_RULES: list[RegexRule] = [
     _r("cose.rsa", "RSA-Signature", r"""(?:\b(?:COSEALG|COSEAlgorithmIdentifier|COSEAlgorithm)\.(?:RS|PS)(?:1|256|384|512)\b|\b(?:COSEAlgorithmIdentifier|COSEAlgorithm)\.RSASSA_\w+|\balg['"]?\s*:\s*-(?:257|258|259|37|38|39|65535)\b|AlgorithmIDs?['"]?\s*[:=]\s*\[[^\]\n]*-(?:257|258|259|37|38|39|65535)\b)""", CODE | {"json", "yaml"}, 0.85, 0,
        requires=_COSE),
     # ---------------- PRNG / KDF
-    _r("prng.math_random", "Weak-PRNG", r"""Math\.random\(\)\s*\.toString\(\s*36\s*\)|(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*[:=]\s*[^;\n]*Math\.random\(""", JS, 0.7),
+    _r("prng.math_random", "Weak-PRNG", r"""Math\.random\(\)\s*\.toString\(\s*36\s*\)|(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*[:=][^;\n]*Math\.random\(""", JS, 0.7),
     _r("prng.java_random", "Weak-PRNG", r"""new\s+java\.util\.Random\(|new\s+Random\(\)""", JVM, 0.55),
-    _r("prng.py_random", "Weak-PRNG", r"""(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*=\s*[^\n]*\brandom\.(?:random|randint|choice|choices|getrandbits)\(""", {"python"}, 0.75),
+    _r("prng.py_random", "Weak-PRNG", r"""(?:token|secret|password|salt|nonce|otp|session|key)\w*\s*=[^\n]*\brandom\.(?:random|randint|choice|choices|getrandbits)\(""", {"python"}, 0.75),
     # A fast hash (built for speed, so cheap to brute-force) applied to a password. MD5/SHA-1 already
     # have their own rules; Python is handled by the AST (py.fast_hash_password).
     _r("kdf.fast_hash_password", "Weak-KDF", r"""(?:createHash\(\s*['"]sha-?(?:224|256|384|512|3-\d+)['"]\s*\)\s*\.update\(\s*[\w.]*(?:passw|passphrase|pwd)|\bsha(?:256|512)\.Sum(?:224|256|384|512)?\(\s*\[\]byte\(\s*[\w.]*(?:passw|passphrase|pwd)|DigestUtils\.sha(?:256|384|512)Hex\(\s*[\w.]*(?:passw|passphrase|pwd)|CryptoJS\.SHA(?:256|384|512|3)\(\s*[\w.]*(?:passw|passphrase|pwd))""", CODE, 0.75),

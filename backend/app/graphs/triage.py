@@ -15,7 +15,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.schemas import Finding
+from app.schemas import Finding, FixTier
 
 DEFAULT_AI_TRIAGE_LIMIT = 40
 
@@ -78,7 +78,15 @@ def plan_triage(candidates: list[dict[str, Any]], ai_limit: int) -> TriagePlan:
 def carry_over(verdict: Finding, candidate: dict[str, Any]) -> Finding:
     """The representative's verdict, applied to another hit with the same code."""
     note = f"Same code as {verdict.file_path}:{verdict.line_start}; verdict carried over."
+    own = {}
+    if candidate.get("data_impact") in {"stored", "external"} or candidate.get("fix_tier") == "tier_2_review":
+        # The same line can be harmless in one place and guard stored data in another: this hit's own analysis wins.
+        own = {"fix_tier": FixTier.TIER_2_REVIEW, "auto_fixable": False}
+    if verdict.data_impact not in {"stored", "external"} or own:
+        own |= {k: candidate.get(k) or "" for k in ("data_impact", "data_impact_reason", "data_impact_plan")}
+    own = {k: v for k, v in own.items() if k in Finding.model_fields}
     return verdict.model_copy(update={
+        **own,
         "id": candidate["id"],
         "file_path": candidate["file_path"],
         "line_start": int(candidate.get("line_start", 1)),

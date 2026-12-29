@@ -17,7 +17,8 @@ ignore_paths:
   - "**/*.test.ts"
 ```
 
-`*` matches within a folder, `**` across folders.
+`*` matches within a folder, `**` across folders. Paths start at the top of the project; only a name with a wildcard and no
+folder, like `*.pb.go`, matches everywhere.
 
 ## Accept a finding
 

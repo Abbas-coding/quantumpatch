@@ -9,11 +9,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
+import warnings
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from quantumpatch_engine.gitcmd import safe_git
 from quantumpatch_engine.scanner import parsers
 from quantumpatch_engine.scanner.engine import detect_language, scan_text
 from quantumpatch_engine.scanner.git_ops import safe_path
@@ -64,7 +66,10 @@ def _run(cmd: list[str]) -> tuple[bool, str]:
 def _parse_error_lines(text: str, grammar: str) -> list[int] | None:
     """1-based lines where Tree-sitter found a syntax error (ERROR or MISSING nodes), or None when the
     grammar isn't installed."""
-    tree = parsers.parse(grammar, text.encode("utf-8", "replace")) if parsers.available(grammar) else None
+    try:
+        tree = parsers.parse(grammar, text.encode("utf-8", "replace")) if parsers.available(grammar) else None
+    except parsers.ParseTooSlow:   # only happens on badly broken code
+        return [1]
     if tree is None:
         return None
     lines: list[int] = []
@@ -94,20 +99,36 @@ def _structured_errors(text: str, language: str) -> str | None:
         if language == "yaml":
             import yaml
 
-            for _ in yaml.safe_load_all(text):
+            # Events only: building the objects would expand nested aliases and merge keys, which a small
+            # hostile file can make exhaust the memory.
+            for _ in yaml.parse(text, Loader=yaml.SafeLoader):
                 pass
         else:
-            import tomllib
+            from quantumpatch_engine.scanner.limits import load_toml
 
-            tomllib.loads(text)
+            load_toml(text)
     except Exception as exc:  # noqa: BLE001 - any parser error is a syntax error here
         return str(exc).splitlines()[0][:200]
     return None
 
 
+def _python_syntax(text: str, rel_path: str) -> tuple[bool, str]:
+    """Compile without running. In this process on purpose: `python -m py_compile` imports from the current
+    folder first, so a scanned repository's own `py_compile.py` would run."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")   # invalid escape sequences and the like
+            compile(text, rel_path, "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        return False, f"{type(exc).__name__}: {exc.msg} ({rel_path}, line {exc.lineno})"
+    except (ValueError, RecursionError, MemoryError) as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, "syntax ok"
+
+
 def check_syntax_sync(text: str, language: str, rel_path: str = "snippet",
                       original: str | None = None) -> tuple[bool, str]:
-    """Return (ok, message). Python -> py_compile, JS -> node --check, JSON -> json.loads, YAML / TOML ->
+    """Return (ok, message). Python -> compile(), JS -> node --check, JSON -> json.loads, YAML / TOML ->
     their parsers, and every language with a Tree-sitter grammar (TypeScript, Java, Kotlin, Go, C#, C/C++,
     and JS without node) -> no parse errors. With the file's `original` text, errors it already had
     (grammar gaps, Helm templates) don't fail the patch: only new ones do."""
@@ -131,7 +152,9 @@ def check_syntax_sync(text: str, language: str, rel_path: str = "snippet",
             return True, f"skipped: no syntax checker for {language}"
         old = _parse_error_lines(original, grammar) if original is not None else None
         return _no_new_errors(new, old, f"{grammar} grammar")
-    suffix = {"python": ".py", "javascript": ".js"}[language]
+    if language == "python":
+        return _python_syntax(text, rel_path)
+    suffix = ".js"
     if language == "javascript" and Path(rel_path).suffix in {".jsx", ".mjs"}:
         suffix = ".mjs" if rel_path.endswith(".mjs") else suffix
         if rel_path.endswith(".jsx"):
@@ -140,10 +163,7 @@ def check_syntax_sync(text: str, language: str, rel_path: str = "snippet",
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
-        if language == "python":
-            ok, out = _run([sys.executable, "-m", "py_compile", tmp])
-        else:
-            ok, out = _run([_NODE, "--check", tmp])
+        ok, out = _run([_NODE, "--check", tmp])
         return ok, ("syntax ok" if ok else out.replace(tmp, rel_path))
     finally:
         try:
@@ -157,11 +177,40 @@ async def check_syntax(text: str, language: str, rel_path: str = "snippet",
     return await asyncio.to_thread(check_syntax_sync, text, language, rel_path, original)
 
 
+_PATCH_REACH = 20   # lines a patch may change above and below its finding
+_IMPORT_LINE = re.compile(r"^\s*(?:$|import\b|from\s+\S+\s+import\b|using\s|use\s|package\b|#\s*include\b|require\b"
+                          r"|(?:const|let|var)\s+[^=]{1,200}=\s*require\s*\(|\(\s*$|\)\s*$|\"[\w./\-]+\"\s*$)")
+
+
+def patch_scope_problem(original: str, patched: str, line_start: int, line_end: int | None = None) -> str:
+    """Why `patched` reaches beyond the finding at these lines ("" when it doesn't). AI-written patches come from a
+    model that has read the scanned code, which may contain instructions for it: only the code around the finding
+    and the imports may change."""
+    old, new = original.splitlines(), patched.splitlines()
+    lo, hi = line_start - 1 - _PATCH_REACH, max(line_start, line_end or line_start) + _PATCH_REACH
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        if op == "equal" or (lo <= i1 and i2 <= hi and j2 - j1 <= 4 * _PATCH_REACH):
+            continue
+        if not all(len(line) <= 300 and _IMPORT_LINE.match(line) for line in [*old[i1:i2], *new[j1:j2]]):
+            return f"the patch changes line {i1 + 1}, away from the finding at line {line_start}"
+    return ""
+
+
+def patch_adds_weak_crypto(rel_path: str, original: str, patched: str, language: str | None = None) -> str:
+    """The algorithms `patched` uses more often than `original` ("" when none)."""
+    before, after = (Counter(c.algorithm for c in scan_text(rel_path, text, language, include_mentions=False)
+                             if not c.in_comment) for text in (original, patched))
+    return ", ".join(sorted(after - before))
+
+
 def rescan_sync(rel_path: str, original: str, patched: str, algorithm: str,
                 language: str | None = None) -> tuple[bool, str]:
     """Clean if the patched file has fewer hits of `algorithm` than the original, and none new."""
     before = [c for c in scan_text(rel_path, original, language, include_mentions=False) if c.algorithm == algorithm]
     after = [c for c in scan_text(rel_path, patched, language, include_mentions=False) if c.algorithm == algorithm]
+    added = patch_adds_weak_crypto(rel_path, original, patched, language)
+    if added:
+        return False, f"the patch adds weak or quantum-breakable cryptography: {added}"
     if len(after) < len(before) or (not before and not after):
         return True, f"re-scan clean: {algorithm} hits {len(before)} -> {len(after)}"
     lines = ", ".join(f"line {c.line_start}: {c.matched_text}" for c in after[:5])
@@ -232,7 +281,7 @@ def _write_preserving_newlines(path: Path, text: str) -> None:
 def git_head_text(repo_root: str | Path, rel_path: str) -> str | None:
     """Original (HEAD) content of a file in the clone, or None if not tracked."""
     safe_path(repo_root, rel_path)
-    proc = subprocess.run(["git", "-C", str(repo_root), "show", f"HEAD:{rel_path}"],
+    proc = subprocess.run([*safe_git(repo_root), "show", f"HEAD:{rel_path}"],
                           capture_output=True, timeout=20)
     if proc.returncode != 0:
         return None
@@ -276,7 +325,7 @@ async def verify_file(repo_local_path: str, file_path: str, language: str, algor
 def changed_files(repo_root: str | Path) -> list[str]:
     """Files modified in the clone vs HEAD (what the PR bot will commit)."""
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), "status", "--porcelain"], capture_output=True, text=True, timeout=20
+        [*safe_git(repo_root), "status", "--porcelain"], capture_output=True, text=True, timeout=20
     )
     out = []
     for line in proc.stdout.splitlines():
@@ -288,7 +337,7 @@ def changed_files(repo_root: str | Path) -> list[str]:
 def revert_file(repo_root: str | Path, rel_path: str) -> None:
     """Restore a file in the clone to HEAD."""
     safe_path(repo_root, rel_path)
-    subprocess.run(["git", "-C", str(repo_root), "checkout", "--", rel_path],
+    subprocess.run([*safe_git(repo_root), "checkout", "--", rel_path],
                    capture_output=True, text=True, timeout=20)
 
 

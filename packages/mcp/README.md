@@ -61,7 +61,11 @@ Run one `quantumpatch-mcp` server for a team and connect editors over Streamable
 
 ### 1. Start the server
 
-Streamable HTTP mode **requires** a QuantumPatch backend URL (`--backend-url` or `QP_BACKEND_URL`) to validate incoming `X-API-Key: qp_...` (or `Authorization: Bearer qp_...`) tokens against the backend's `GET /api/orgs/current` endpoint:
+Streamable HTTP mode **requires** three settings:
+
+- `--org-id` (or `QP_MCP_ORG_ID`): your organization's ID. Only its keys are accepted.
+- `--allowed-roots` (or `QP_MCP_ALLOWED_ROOTS`): the folders the tools may work in.
+- `--backend-url` (or `QP_BACKEND_URL`): your QuantumPatch server, to validate incoming `X-API-Key: qp_...` (or `Authorization: Bearer qp_...`) tokens against the backend's `GET /api/orgs/current` endpoint:
 
 ```bash
 export QP_BACKEND_URL=https://quantumpatch.example.com
@@ -69,6 +73,8 @@ quantumpatch-mcp \
   --transport streamable-http \
   --host 0.0.0.0 \
   --port 8001 \
+  --org-id org_your_organization \
+  --allowed-roots /srv/code \
   --allowed-hosts "mcp.example.com:443,mcp.example.com"
 ```
 
@@ -87,7 +93,8 @@ quantumpatch-mcp \
 | `--allowed-origins` | *(loopback only)* | Comma-separated HTTP `Origin` headers permitted (`$QP_MCP_ALLOWED_ORIGINS`); foreign origins receive `403` |
 | `--max-body-bytes` | `1048576` (1 MiB) | Maximum HTTP request body size (`$QP_MCP_MAX_BODY_BYTES`); enforced on `Content-Length` and chunked bodies (`413`) |
 | `--rate-limit-rpm` | `120` | Authenticated requests per minute per API key (`$QP_MCP_RATE_LIMIT_RPM`, `0` disables); excess receives `429` + `Retry-After` |
-| `--allowed-roots` | *(unrestricted)* | Comma-separated workspace root directories (`$QP_MCP_ALLOWED_ROOTS`) that filesystem tools are allowed to access |
+| `--allowed-roots` | *(unrestricted in `stdio`)* | Comma-separated workspace root directories (`$QP_MCP_ALLOWED_ROOTS`) that filesystem tools are allowed to access. Required over HTTP with API keys |
+| `--org-id` | `$QP_MCP_ORG_ID` | The organization whose API keys are accepted. Required over HTTP with API keys |
 | `--allow-unauthenticated-local` | off | **Dev only:** disable API-key auth (refused unless `--host` is loopback: `127.0.0.1`, `localhost`, or `::1`) |
 
 A lightweight `GET /healthz` endpoint is available without authentication for container/load-balancer readiness checks.
@@ -142,5 +149,5 @@ Create an API key (`qp_...`) in QuantumPatch (**Settings → API Keys**) and poi
 - **Origin validation (DNS-rebinding protection):** Requests carrying an `Origin` header are checked against `--allowed-origins` (defaulting to loopback origins only: `http(s)://localhost[:*]`, `127.0.0.1[:*]`, `[::1][:*]`), even in `--allow-unauthenticated-local` mode. Requests with a disallowed or `null` origin receive `403 ORIGIN_NOT_ALLOWED`.
 - **Request body size cap:** Bodies larger than `--max-body-bytes` (default `1 MiB`) are rejected with `413 PAYLOAD_TOO_LARGE` on both `Content-Length` headers and chunked/streaming bodies.
 - **Per-API-key rate limiting:** Authenticated principals are limited to `--rate-limit-rpm` requests per minute (default `120`) using a bounded sliding window; excess requests receive `429 RATE_LIMITED` with a `Retry-After` header.
-- **Workspace path jailing:** Set `--allowed-roots` (or `QP_MCP_ALLOWED_ROOTS`) in shared HTTP deployments to restrict `workspace_path` to approved directories. Single-file tools reject `..`, absolute paths, and symlinks escaping the workspace (and `suggest_and_verify_fix` refuses all symlinks on read, write, and rollback).
+- **Workspace path jailing:** `--allowed-roots` (or `QP_MCP_ALLOWED_ROOTS`), required over HTTP with API keys, restricts `workspace_path` to approved directories. Single-file tools reject `..`, absolute paths, and symlinks escaping the workspace (and `suggest_and_verify_fix` refuses all symlinks on read, write, and rollback).
 - **TLS termination:** Always terminate TLS in front of `quantumpatch-mcp` (for example with Caddy or nginx) when exposing it beyond `localhost`.

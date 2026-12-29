@@ -1,6 +1,9 @@
 """Pure deterministic scanner, manifest extractor, dependency auditor, and guarded git ops."""
 
-from quantumpatch_engine.scanner.dep_audit import CRYPTO_DEP_CATALOG, audit_repo_dependencies
+from quantumpatch_engine.scanner.dep_audit import (
+    CRYPTO_DEP_CATALOG,
+    audit_repo_dependencies,
+)
 from quantumpatch_engine.scanner.engine import (
     Candidate,
     ScanResult,

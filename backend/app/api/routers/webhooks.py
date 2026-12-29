@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 import uuid
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
+from quantumpatch_engine.scanner import validate_github_repo_url
 
 from app import db
 from app.api.errors import api_error
-from app.quotas import max_active_scans
+from app.quotas import check_repo_quota, max_active_scans
 from app.services.jobs import dispatch_scan
 from app.vcs.github_app import GitHubAppProvider
-from quantumpatch_engine.scanner import validate_github_repo_url
 
 router = APIRouter()
 
@@ -82,16 +82,25 @@ async def github_app_webhook(request: Request) -> dict[str, object]:
     org_id = str(inst["org_id"])
     vcs_installation_row_id: str | None = str(inst["id"])
 
-    repo_record = await db.upsert_repository(
-        org_id=org_id,
-        full_name=full_name or repo_url.replace("https://github.com/", ""),
-        repo_url=repo_url,
-        default_branch=str(repo_info.get("default_branch") or "main"),
-        is_private=bool(repo_info.get("private", False)),
-        vcs_installation_id=vcs_installation_row_id,
-    )
-
     pr_obj = payload.get("pull_request") or {}
+    full_name = full_name or repo_url.replace("https://github.com/", "")
+    is_private = bool(repo_info.get("private", False))
+    async with db.org_lock(org_id):   # two events at once must not both see room for one more repository
+        if await db.is_repository_removed(org_id, full_name):
+            return {"ok": True, "event": event_name, "ignored": True, "reason": "repository was removed"}
+        try:   # the same plan limits as adding a repository by hand
+            await check_repo_quota(org_id, is_private=is_private, full_name=full_name)
+        except HTTPException:
+            return {"ok": True, "event": event_name, "ignored": True, "reason": "repository limit of the plan"}
+        repo_record = await db.upsert_repository(
+            org_id=org_id,
+            full_name=full_name,
+            repo_url=repo_url,
+            default_branch=str(repo_info.get("default_branch") or "main"),
+            is_private=is_private,
+            vcs_installation_id=vcs_installation_row_id,
+        )
+
     commit_sha = str((pr_obj.get("head") or {}).get("sha") or payload.get("after") or "") or None
     base_sha = str((pr_obj.get("base") or {}).get("sha") or payload.get("before") or "") or None
     pr_number = int(pr_obj["number"]) if pr_obj.get("number") is not None else None

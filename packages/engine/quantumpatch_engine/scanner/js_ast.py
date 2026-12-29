@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from quantumpatch_engine.scanner import parsers
+from quantumpatch_engine.scanner.limits import QuietLookup, bounded_eval
 from quantumpatch_engine.scanner.rules import (
     MIN_KDF_ITERATIONS,
     NOT_PASSWORD_NAME,
@@ -231,22 +232,13 @@ def _sensitive(name: str) -> bool:
 # ----------------------------------------------------------------------------- analysis
 
 @dataclass
-class JsAnalysis:
+class JsAnalysis(QuietLookup):
     # (line_start, line_end, algorithm, rule_id, matched)
     hits: list[tuple[int, int, str, str, str]] = field(default_factory=list)
     # (start_byte, end_byte, algorithms or None for all, why): regex hits inside are only mentions
     quiet: list[tuple[int, int, frozenset[str] | None, str]] = field(default_factory=list)
     line_starts: list[int] = field(default_factory=list)
 
-    def quiet_reason(self, line: int, col: int, line_text: str, algorithm: str) -> str | None:
-        """Why a regex match at (line, col) is only a mention, if it is (1-based line, character column)."""
-        if not self.quiet or not 0 < line <= len(self.line_starts):
-            return None
-        pos = self.line_starts[line - 1] + len(line_text[:col].encode("utf-8", "replace"))
-        for start, end, algos, why in self.quiet:
-            if start <= pos < end and (algos is None or algorithm in algos):
-                return why
-        return None
 
 
 def analyze(text: str, path: str, language: str) -> JsAnalysis | None:
@@ -397,6 +389,7 @@ class _Analyzer:
 
     # ------------------------------------------------------------------ constant evaluation
 
+    @bounded_eval(_UNKNOWN)
     def value(self, node: Any, depth: int = 0) -> Any:
         """The constant value of an expression (str, int, list, dict, None) or _UNKNOWN."""
         if node is None or depth > _MAX_DEPTH:
@@ -414,7 +407,7 @@ class _Analyzer:
             raw = self.text(node).replace("_", "")
             try:
                 return int(raw, 0) if not re.search(r"[.eE]", raw) or raw.lower().startswith("0x") else int(float(raw))
-            except ValueError:
+            except (ValueError, OverflowError):
                 return _UNKNOWN
         if t in {"true", "false"}:
             return t == "true"

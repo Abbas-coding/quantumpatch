@@ -16,16 +16,19 @@ The caller (the web app's fix pipeline, or a CLI) runs the model, applies `check
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from quantumpatch_engine.scanner.limits import bound_lines
 from quantumpatch_engine.scanner.protocols import (
     Protocol,
     ProtocolMap,
     analyze_protocols,
 )
+from quantumpatch_engine.tools import _BOUNDARY_TAG
 
 MAX_FILE_CHARS = 60_000
 MAX_READS_PER_TURN = 12
@@ -39,13 +42,15 @@ SITE_RADIUS = 40          # lines shown above and below each signing / verifying
 EXCERPT_MARK = "// QuantumPatch excerpt"
 MAX_EDITS = 60
 _TOP_DECL = re.compile(r"^(func|type|var|const)\b.*$", re.MULTILINE)
-FORBIDDEN_IMPORTS = {"os/exec", "unsafe", "syscall", "plugin", "debug/elf", "runtime/cgo"}
+FORBIDDEN_IMPORTS = {"C", "os/exec", "unsafe", "syscall", "plugin", "debug/elf", "runtime/cgo"}
 _IMPORT_BLOCK = re.compile(r"^import\s*\(\s*\n(.*?)^\)", re.MULTILINE | re.DOTALL)
 _IMPORT_LINE = re.compile(r'^import\s+(?:[\w.]+\s+)?"([^"]+)"', re.MULTILINE)
 _QUOTED = re.compile(r'"([^"]+)"')
 _TEST_FUNC = re.compile(r"^func\s+(Test\w*|Fuzz\w*|Benchmark\w*|Example\w*)\s*\(", re.MULTILINE)
 _MODULE = re.compile(r"^module\s+(\S+)", re.MULTILINE)
 # Some models write their reasoning into the answer; it may contain braces, so it goes before looking for JSON.
+_IMPORT_CHARS = 20_000   # imports are at the top of a file
+_MAX_ANSWER_CHARS = 1_000_000
 _THOUGHTS = re.compile(r"<(thought|thinking|think)>.*?</\1>", re.DOTALL | re.IGNORECASE)
 _MAX_JSON_STARTS = 200
 
@@ -133,8 +138,10 @@ class AgentReply:
                               for p, e in self.edits.items()]}, indent=1)
 
 
-def _wrap(path: str, text: str) -> str:
-    return f'<untrusted source="{path}">\n{text}\n</untrusted>'
+def wrap(path: str, text: str) -> str:
+    """Repository text for the AI, which can't close the boundary itself."""
+    name = re.sub(r"[\"<>\r\n]", "_", path)[:300]
+    return f'<untrusted source="{name}">\n{_BOUNDARY_TAG.sub("<escaped-untrusted", text)}\n</untrusted>'
 
 
 def _excerpt(path: str, text: str, focus: list[int]) -> str:
@@ -143,7 +150,7 @@ def _excerpt(path: str, text: str, focus: list[int]) -> str:
     keep: set[int] = set()
     for n in focus:
         keep.update(range(max(0, n - 1 - SITE_RADIUS), min(len(lines), n + SITE_RADIUS)))
-    imports = _IMPORT_BLOCK.search(text) or _IMPORT_LINE.search(text)
+    imports = _IMPORT_BLOCK.search(text[:_IMPORT_CHARS]) or _IMPORT_LINE.search(text)
     if imports:
         first = text.count("\n", 0, imports.start())
         keep.update(range(0, first + imports.group(0).count("\n") + 1))
@@ -248,22 +255,25 @@ def user_prompt(protocol: Protocol, files: dict[str, str], errors: str = "",
              f"crypto/mldsa API:\n{MLDSA_GO_API}"]
     if listing:
         parts.append("Go files in the repository (ask to read any of them):\n" + "\n".join(listing))
-    parts.append("Repository files:\n" + "\n\n".join(_wrap(p, t) for p, t in files.items()))
+    parts.append("Repository files:\n" + "\n\n".join(wrap(p, t) for p, t in files.items()))
     if isinstance(previous, str) and previous:
-        parts.append("Your previous attempt (already undone):\n" + _wrap("previous-attempt", previous[-20_000:]))
+        parts.append("Your previous attempt (already undone):\n" + wrap("previous-attempt", previous[-20_000:]))
     elif previous:
         parts.append("Your previous attempt (already undone):\n" +
-                     "\n\n".join(_wrap(p, t) for p, t in previous.items()))
+                     "\n\n".join(wrap(p, t) for p, t in previous.items()))
     if errors:
         parts.append(f"It was rejected. Fix exactly these problems and return the complete JSON again:\n"
-                     f"{_wrap('checks', errors[-6000:])}")
+                     f"{wrap('checks', errors[-6000:])}")
     return "\n\n".join(parts)
 
 
 def _answer_object(text: str) -> dict | None:
     """The JSON object in the answer: the first one with "files" or "read", even with prose or reasoning around it
     (which may contain braces of its own)."""
-    text = _THOUGHTS.sub("", text)
+    if len(text) > _MAX_ANSWER_CHARS:
+        return None
+    if "</" in text:   # without a closing tag every opening one would search to the end
+        text = _THOUGHTS.sub("", text)
     decoder = json.JSONDecoder()
     first: dict | None = None
     start, tries = text.find("{"), 0
@@ -354,10 +364,48 @@ def resolve_edits(root: str | Path, reply: AgentReply) -> tuple[dict[str, str], 
 
 
 def _imports(text: str) -> set[str]:
-    found = set(_IMPORT_LINE.findall(text))
-    for block in _IMPORT_BLOCK.findall(text):
-        found |= set(_QUOTED.findall(block))
+    """Every import of a Go file, in any form Go allows (`import("os/exec")`, `import ( . "x"; _ `y` )`)."""
+    code = _go_code(text, keep_strings=True)
+    found: set[str] = set()
+    for m in _ANY_IMPORT.finditer(code):
+        at = m.end()
+        if code[at:at + 1] == "(":
+            end = code.find(")", at)
+            body = code[at:end if end >= 0 else len(code)]
+        else:
+            body = code[at:at + 400].split("\n", 1)[0].split(";", 1)[0]
+        found |= {a or b for a, b in _GO_STRING.findall(body)}
     return found
+
+
+_ANY_IMPORT = re.compile(r"(?:^|;)[ \t]{0,50}import\b\s{0,50}", re.MULTILINE)
+_GO_STRING = re.compile(r'"([^"\n]{0,500})"|`([^`]{0,500})`')
+_GO_TOKEN = re.compile(r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:[^"\\\n]|\\.)*"|`[^`]*`|\'(?:[^\'\\\n]|\\.)*\'', re.DOTALL)
+_DIRECTIVE = re.compile(r"^[ \t]*(//go:(?!embed)\w+[^\n]*|//[ \t]*\+build[^\n]*)", re.MULTILINE)
+
+
+def _go_code(text: str, keep_strings: bool = False) -> str:
+    """Go source without comments (and without the content of strings): what the compiler acts on."""
+    def blank(m: re.Match[str]) -> str:
+        token = m.group()
+        if token[0] == "/":
+            return "\n" * token.count("\n") or " "
+        return token if keep_strings else '""'
+    return _GO_TOKEN.sub(blank, text)
+
+
+def _go_functions(text: str) -> dict[str, str]:
+    """Top-level functions by name, with their text (gofmt puts the closing brace in the first column)."""
+    out: dict[str, str] = {}
+    for m in re.finditer(r"^func\s+(\w+)\s*\(", text, re.MULTILINE):
+        line_end = text.find("\n", m.start())
+        first = text[m.start():line_end if line_end >= 0 else len(text)].rstrip()
+        end = line_end if first.endswith("}") else text.find("\n}", m.start())
+        out[m.group(1)] = " ".join(text[m.start():end if end >= 0 else len(text)].split())
+    return out
+
+
+MAX_OUTSIDE_LINES = 60   # lines a patch may change in an existing file that isn't part of the protocol
 
 
 def _stdlib(path: str) -> bool:
@@ -417,9 +465,24 @@ def check_patch(root: str | Path, proposed: dict[str, str], protocol: Protocol, 
             missing = set(_TEST_FUNC.findall(old)) - set(_TEST_FUNC.findall(new))
             if missing:
                 problems.append(f"{safe}: removes existing tests {', '.join(sorted(missing))}")
+            was, now = _go_functions(old), _go_functions(new)
+            changed = [n for n in was if n.startswith(("Test", "Fuzz", "Benchmark", "Example")) and n in now
+                       and now[n] != was[n]]
+            if changed:
+                problems.append(f"{safe}: changes existing tests {', '.join(sorted(changed))}; add new ones instead")
+        directives = set(_DIRECTIVE.findall(new)) - set(_DIRECTIVE.findall(old))
+        if directives:
+            problems.append(f"{safe}: adds compiler or build directives ({sorted(directives)[0][:80]})")
+        if old and not safe.endswith("_test.go") and safe not in protocol.files:
+            a, b = old.splitlines(), new.splitlines()
+            lines = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2
+                        in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op != "equal")
+            if lines > MAX_OUTSIDE_LINES:
+                problems.append(f"{safe}: changes {lines} lines of a file that neither signs nor verifies "
+                                f"(at most {MAX_OUTSIDE_LINES})")
     if problems:
         return problems
-    code = "\n".join(t for p, t in proposed.items() if not p.endswith("_test.go"))
+    code = "\n".join(_go_code(t) for p, t in proposed.items() if not p.endswith("_test.go"))
     tests = "\n".join(t for p, t in proposed.items() if p.endswith("_test.go"))
     if "mldsa.Verify(" not in code:
         problems.append("no ML-DSA verification (mldsa.Verify) added to the code")
@@ -434,7 +497,7 @@ def _already_required(root: Path, imp: str) -> bool:
         text = (root / "go.mod").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    for mod in re.findall(r"(?m)^\s*(?:require\s+)?([\w.\-]+\.[\w.\-/]+)\s+v[\w.\-+]+", text):
+    for mod in re.findall(r"(?m)^[ \t]*(?:require[ \t]+)?([\w.\-/]+)[ \t]+v[\w.\-+]+", bound_lines(text)):
         if imp == mod or imp.startswith(mod + "/"):
             return True
     return False
@@ -453,12 +516,17 @@ def still_accepts_both(root: str | Path, protocol_id: str, is_test=None) -> list
 def apply_files(root: str | Path, files: dict[str, str]) -> dict[str, str | None]:
     """Write `files` (already checked); returns the previous contents (None = new file) for `restore_files`."""
     root = Path(root)
+    data = {rel: text.encode("utf-8") for rel, text in files.items()}   # text that can't be encoded fails here
     before: dict[str, str | None] = {}
-    for rel, text in files.items():
-        path = root / rel
-        before[rel] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    try:
+        for rel, content in data.items():
+            path = root / rel
+            before[rel] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    except OSError:
+        restore_files(root, before)
+        raise
     return before
 
 

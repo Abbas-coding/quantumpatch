@@ -9,7 +9,13 @@ from __future__ import annotations
 import math
 from typing import Any, Literal
 
-from quantumpatch_engine.schemas import ComplianceProfile, Finding, FixTier, ScanMetrics, Severity
+from quantumpatch_engine.schemas import (
+    ComplianceProfile,
+    Finding,
+    FixTier,
+    ScanMetrics,
+    Severity,
+)
 
 # Compliance profile deadline urgency multipliers (higher = stricter near-term deadline)
 PROFILE_MULTIPLIERS: dict[str, dict[str, float]] = {

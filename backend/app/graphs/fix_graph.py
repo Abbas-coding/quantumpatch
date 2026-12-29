@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Callable
+import re
+import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from quantumpatch_engine.cbom import generate_cbom
-from quantumpatch_engine.codemod import codemod_fix
+from quantumpatch_engine.codemod import codemod_fix, shared_caller_index
 from quantumpatch_engine.llm import (
     REFINE_SYSTEM_PROMPT,
     REMEDIATOR_SYSTEM_PROMPT,
@@ -29,7 +32,6 @@ from quantumpatch_engine.llm import (
 )
 from quantumpatch_engine.policy import PolicyConfig, load_policy
 from quantumpatch_engine.sandbox import run_sandbox
-from quantumpatch_engine.tier2 import assess_tier2, hybrid_kex_fix
 from quantumpatch_engine.scanner import scan_text
 from quantumpatch_engine.schemas import (
     Finding,
@@ -42,13 +44,20 @@ from quantumpatch_engine.scoring import (
     compute_readiness_score,
     is_finding_verified_fixed,
 )
+from quantumpatch_engine.tier2 import assess_tier2, hybrid_kex_fix
 from quantumpatch_engine.tools import (
     build_unified_diff,
     safe_resolve_path,
     wrap_untrusted,
 )
+from quantumpatch_engine.verifier import (
+    changed_files,
+    patch_adds_weak_crypto,
+    patch_scope_problem,
+    revert_file,
+    verify_file,
+)
 from quantumpatch_engine.verifier import git_head_text as _git_head_text
-from quantumpatch_engine.verifier import verify_file
 
 from app.db import emit_event, get_scan, save_findings, update_scan
 from app.graphs.scan_graph import (
@@ -84,11 +93,11 @@ async def _generate_remediated_content(
     previous_errors: list[str],
     router: LLMRouter,
     telemetry: CostTelemetry,
-    budget_ok: Callable[[], bool] | None = None,
+    budget_ok: Callable[[], Awaitable[bool]] | None = None,
 ) -> str:
     """Use LLM_STRONG_MODEL (with windowed patching for >120 line files). Returns the content
     unchanged when no LLM is configured or the model gives no usable patch."""
-    if not router.is_configured or (budget_ok is not None and not budget_ok()):
+    if not router.is_configured or (budget_ok is not None and not await budget_ok()):
         return original_content
 
     error_block = ""
@@ -467,6 +476,9 @@ async def _run_tier2a_config_migrations(
     return out
 
 
+MAX_FIXES_PER_RUN = 500
+
+
 async def remediator_node(state: FixGraphState) -> FixGraphState:
     scan_id = state["scan_id"]
     repo_local_path = state["repo_local_path"]
@@ -496,13 +508,14 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
 
     # Tier 2b first, on the clean workspace (its sandbox compares against the original code): an agent migrates
     # each signature protocol this repository signs and verifies itself. See app/graphs/tier2_agent.py.
+    aside = await asyncio.to_thread(_set_aside, repo_local_path) if retry_count == 0 else {}
     in_repo_done: dict[str, Finding] = {}
     in_repo = [f for f in findings if f.tier2_class == "in_repo" and not f.is_false_positive]
     if in_repo and retry_count == 0:
         in_repo_done = await run_in_repo_migrations(
             scan_id, repo_local_path, in_repo, router=router, ai_configured=access.is_configured,
             ai_reason=access.reason, telemetry=telemetry, policy=policy,
-            budget_ok=lambda: access.usable(telemetry))
+            budget_ok=lambda: access.check(telemetry, "fix", scan_id))
 
     # Tier 2a next, also on the clean workspace: each ready config change is verified in isolation,
     # saved for its own pull request, and the file is restored so Tier-1 edits never mix into it.
@@ -516,9 +529,13 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
             scan_id, repo_local_path, config_findings, policy=policy
         )
 
+    if aside:
+        await asyncio.to_thread(_restore, repo_local_path, aside)
+
     # Group findings by file_path: run different files in parallel (Sem=3),
     # while running findings inside the same file sequentially to avoid clobbering edits.
     by_file: dict[str, list[Finding]] = {}
+    started = 0
     passthrough: list[Finding] = [*in_repo_done.values(), *config_done.values()]
     for f in findings:
         if f.id in in_repo_done or f.id in config_done:
@@ -526,6 +543,14 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
         if f.is_false_positive or (retry_count > 0 and (f.fix_tier != FixTier.TIER_1_AUTO or f.id not in retry_errors)):
             passthrough.append(f)
             continue
+        if f.fix_tier == FixTier.TIER_1_AUTO and retry_count == 0:
+            started += 1
+            if started > MAX_FIXES_PER_RUN:
+                passthrough.append(f.model_copy(update={"verification_json": {
+                    "skipped": True, "method": "none",
+                    "skip_reason": f"One run fixes at most {MAX_FIXES_PER_RUN} findings. Merge these fixes, then scan again.",
+                }}))
+                continue
         by_file.setdefault(f.file_path, []).append(f)
 
     sem = asyncio.Semaphore(3)
@@ -573,13 +598,16 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
 
                 if f.fix_tier == FixTier.TIER_1_AUTO:
                     # Codemod first (not on a retry: a retry fixes a patch that failed verification).
-                    codemod = None if prev_errs else codemod_fix(
-                        base_content, algorithm=f.algorithm, language=f.language, line_start=f.line_start,
+                    codemod = None if prev_errs else await asyncio.to_thread(
+                        codemod_fix, base_content, algorithm=f.algorithm, language=f.language, line_start=f.line_start,
                         line_end=f.line_end, file_path=f.file_path, fingerprint=f.fingerprint,
                         repo_root=repo_local_path,
                     )
                     if codemod is not None and codemod.applied:
                         new_content, method = codemod.content, f"codemod: {codemod.summary}"
+                    elif codemod is not None and codemod.migration_plan:
+                        # Existing data depends on the algorithm: a swap by an AI would break it just the same
+                        new_content, method = base_content, "none"
                     else:
                         new_content = await _generate_remediated_content(
                             finding=f,
@@ -587,9 +615,17 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                             previous_errors=prev_errs,
                             router=router,
                             telemetry=telemetry,
-                            budget_ok=lambda: access.usable(telemetry),
+                            budget_ok=lambda: access.check(telemetry, "fix", scan_id),
                         )
                         method = f"AI patch ({router.config.strong_model})"
+                        problem = await asyncio.to_thread(ai_patch_problem, repo_local_path, f, base_content, new_content)
+                        if problem:
+                            await emit_event(
+                                scan_id=scan_id, event_type=TraceEventType.FIX_STATUS, stage="remediator",
+                                message=f"Refused the AI's patch for {f.file_path}:{f.line_start}: {problem}",
+                                payload={"finding_id": f.id, "file_path": f.file_path, "refused": True},
+                            )
+                            new_content = base_content
                     if new_content == base_content and retry_count == 0:
                         reason = codemod.reason if codemod is not None else "no patch"
                         reason += no_ai_hint
@@ -642,7 +678,7 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                         previous_errors=prev_errs,
                         router=router,
                         telemetry=telemetry,
-                        budget_ok=lambda: access.usable(telemetry),
+                        budget_ok=lambda: access.check(telemetry, "fix", scan_id),
                     )
                     diff_text = (
                         build_unified_diff(f.file_path, original_files[file_path], new_content)
@@ -659,8 +695,10 @@ async def remediator_node(state: FixGraphState) -> FixGraphState:
                     results.append(f.model_copy(update={"patch_diff": diff_text}))
         return results
 
-    grouped_results = await asyncio.gather(*(_process_file_group(fp, grp) for fp, grp in by_file.items()))
-    await access.record(telemetry, "fix", scan_id)
+    try:
+        grouped_results = await asyncio.gather(*(_process_file_group(fp, grp) for fp, grp in by_file.items()))
+    finally:   # what the AI cost counts towards the budget even when something else fails
+        await access.record(telemetry, "fix", scan_id)
     by_id: dict[str, Finding] = {f.id: f for f in passthrough}
     for grp in grouped_results:
         for f in grp:
@@ -848,6 +886,28 @@ def should_retry(state: FixGraphState) -> str:
     return "rescore"
 
 
+async def _rebuild_file(repo_root: str, rel: str, original: str, verified: list[Finding]) -> dict[str, str]:
+    """Write `original` and apply the verified rule-based fixes again, each checked. Returns their diffs by finding."""
+    target = safe_resolve_path(repo_root, rel)
+    text, kept = original, {}
+    for f in verified:
+        if not str(_ver(f).get("method", "")).startswith("codemod"):
+            continue
+        fix = await asyncio.to_thread(codemod_fix, text, algorithm=f.algorithm, language=f.language,
+                                      line_start=f.line_start, line_end=f.line_end, file_path=rel,
+                                      fingerprint=f.fingerprint, repo_root=repo_root)
+        if fix.applied:
+            text = fix.content
+            kept[f.id] = build_unified_diff(rel, original, text)
+    target.write_text(text, encoding="utf-8")
+    for f in [f for f in verified if f.id in kept]:
+        result = await verify_file(repo_local_path=repo_root, file_path=rel, language=f.language, algorithm=f.algorithm)
+        if not result.get("syntax_ok") or await asyncio.to_thread(_finding_still_present, repo_root, f):
+            target.write_text(original, encoding="utf-8")
+            return {}
+    return kept
+
+
 async def rescore_node(state: FixGraphState) -> FixGraphState:
     scan_id = state["scan_id"]
     repo_local_path = state["repo_local_path"]
@@ -855,35 +915,27 @@ async def rescore_node(state: FixGraphState) -> FixGraphState:
     original_files = state.get("original_files", {})
     findings = [Finding(**f) for f in state.get("findings", [])]
 
-    # Safety Revert: if any Tier-1 file still failed verification after retries AND has no passing fix, revert it!
-    passing_files = {
-        f.file_path
-        for f in findings
-        if not f.is_false_positive and f.fix_tier == FixTier.TIER_1_AUTO and f.id not in retry_errors
-    }
-    reverted_files: set[str] = set()
+    # A file with a patch that never passed goes back to its original content, and only the verified rule-based fixes
+    # are made again. Leaving the file as it is would put the failed patch into the pull request along with them.
+    failed_files = {f.file_path for f in findings if f.id in retry_errors and f.fix_tier == FixTier.TIER_1_AUTO}
+    kept: dict[str, str] = {}   # finding id -> its diff, for fixes that survived
+    for rel in sorted(failed_files & original_files.keys()):
+        verified = [f for f in findings if f.file_path == rel and f.id not in retry_errors and is_finding_verified_fixed(f)]
+        kept |= await _rebuild_file(repo_local_path, rel, original_files[rel], verified)
+        await emit_event(
+            scan_id=scan_id,
+            event_type=TraceEventType.FIX_STATUS,
+            stage="rescore",
+            message=f"Reverted unverified patch on {rel} to preserve repository syntax integrity",
+            payload={"file_path": rel, "status": "failed", "reverted": True},
+        )
     final_findings: list[Finding] = []
     for f in findings:
-        if f.id in retry_errors and f.fix_tier == FixTier.TIER_1_AUTO:
-            if f.file_path in original_files and f.file_path not in reverted_files and f.file_path not in passing_files:
-                try:
-                    target_path = safe_resolve_path(repo_local_path, f.file_path)
-                    target_path.write_text(original_files[f.file_path], encoding="utf-8")
-                    reverted_files.add(f.file_path)
-                    await emit_event(
-                        scan_id=scan_id,
-                        event_type=TraceEventType.FIX_STATUS,
-                        stage="rescore",
-                        message=f"Reverted unverified patch on {f.file_path} to preserve repository syntax integrity",
-                        payload={"finding_id": f.id, "file_path": f.file_path, "status": "failed", "reverted": True},
-                    )
-                except Exception:
-                    pass
-            ver = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
-            ver["reverted"] = True
-            final_findings.append(f.model_copy(update={"verification_json": ver}))
+        if f.file_path in failed_files and f.id not in kept and f.fix_tier == FixTier.TIER_1_AUTO \
+                and not f.is_false_positive and not _ver(f).get("skipped"):
+            final_findings.append(f.model_copy(update={"verification_json": {**_ver(f), "reverted": True}}))
         else:
-            final_findings.append(f)
+            final_findings.append(f.model_copy(update={"patch_diff": kept[f.id]}) if f.id in kept else f)
 
     before_score = float(state.get("before_score", 0.0))
     after_score = compute_readiness_score(final_findings, exclude_verified_fixes=True)
@@ -989,6 +1041,8 @@ async def run_fix_pipeline(scan_id: str) -> FixGraphState:
         raise KeyError(f"Scan not found: {scan_id}")
     if not scan.repo_local_path:
         raise ValueError("Scan repository local path is missing; re-run scan before auto-fix.")
+    if scan.before_score is None and not scan.findings:
+        raise ValueError("The scan did not finish; scan again before auto-fix.")
 
     initial_state: FixGraphState = {
         "scan_id": scan_id,
@@ -1003,12 +1057,17 @@ async def run_fix_pipeline(scan_id: str) -> FixGraphState:
         "before_score": float(scan.before_score or compute_readiness_score(scan.findings, exclude_verified_fixes=False)),
         "cost_usd": 0.0,
     }
+    before = await asyncio.to_thread(_leftover_changes, scan.repo_local_path, scan.findings)
     try:
         from app.graphs.llm_waits import show_waits
 
-        with show_waits(scan_id, "remediator"):
+        with show_waits(scan_id, "remediator"), shared_caller_index():
             return await fix_graph.ainvoke(initial_state)
-    except Exception as exc:
+    except BaseException as exc:
+        # Also when the job is cancelled or runs out of time: half-applied patches must not reach a pull request
+        await asyncio.to_thread(_restore, scan.repo_local_path, before)
+        if not isinstance(exc, Exception):
+            raise
         err_msg = f"{type(exc).__name__}: {exc}"
         await update_scan(scan_id, status=ScanStatus.ERROR, error_message=err_msg)
         await emit_event(
@@ -1019,6 +1078,80 @@ async def run_fix_pipeline(scan_id: str) -> FixGraphState:
             payload={"error": err_msg},
         )
         raise
+
+
+def _new_packages(original: str, patched: str, language: str, repo_root: str) -> list[str]:
+    """Third-party packages a patch starts to import that the project doesn't declare."""
+    if language == "python":
+        found = [set(re.findall(r"(?m)^[ \t]*(?:import|from)[ \t]+([A-Za-z_]\w*)", t)) for t in (original, patched)]
+        names, manifests = found[1] - found[0] - set(sys.stdlib_module_names), \
+            ("requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "setup.cfg")
+        names = {n for n in names if not (Path(repo_root) / n).is_dir() and not (Path(repo_root) / f"{n}.py").is_file()}
+    elif language in ("javascript", "typescript"):
+        found = [set(re.findall(r"""(?:\bfrom|\brequire\(|\bimport\(?)\s{0,5}['"]([^'".][^'"\n]{0,200})['"]""", t))
+                 for t in (original, patched)]
+        names = {n for n in found[1] - found[0] if not n.startswith("node:") and n not in _NODE_BUILTINS}
+        manifests = ("package.json",)
+    else:
+        return []
+    declared = ""
+    for name in manifests:
+        try:
+            declared += (Path(repo_root) / name).read_text(encoding="utf-8", errors="replace")[:1_000_000].lower()
+        except OSError:
+            continue
+    return sorted(n for n in names if n.lower() not in declared and n.lower().replace("_", "-") not in declared)
+
+
+_NODE_BUILTINS = {"assert", "buffer", "crypto", "events", "fs", "http", "https", "net", "os", "path", "stream", "tls",
+                  "url", "util", "zlib"}
+
+
+def ai_patch_problem(repo_root: str, finding: Finding, original: str, patched: str) -> str:
+    """Why an AI-written patch isn't acceptable ("" when it is). The model has read the scanned code, which may hold
+    instructions meant for it, so its answer only gets to change what the finding is about."""
+    if patched == original:
+        return ""
+    problem = patch_scope_problem(original, patched, finding.line_start, finding.line_end)
+    if problem:
+        return problem
+    packages = _new_packages(original, patched, finding.language, repo_root)
+    if packages:
+        return f"it imports {', '.join(packages)}, which the project doesn't use"
+    added = patch_adds_weak_crypto(finding.file_path, original, patched, finding.language)
+    return f"it adds {added}" if added else ""
+
+
+def _leftover_changes(repo_root: str, findings: list[Finding]) -> dict[str, str]:
+    """The files as they are now, for `_restore`, after putting back what an interrupted run left behind: a changed
+    file without a single verified fix."""
+    fixed = {f.file_path for f in findings if is_finding_verified_fixed(f) or _ver(f).get("tier2_auto")}
+    # A patch someone rejected afterwards (by suppressing its finding) goes, with its file: the others are redone
+    fixed -= {f.file_path for f in findings if f.is_false_positive and f.patch_diff and is_finding_verified_fixed(f)}
+    before: dict[str, str] = {}
+    for rel in changed_files(repo_root):
+        if rel in fixed:
+            before[rel] = safe_resolve_path(repo_root, rel).read_text(encoding="utf-8", errors="replace")
+        else:
+            revert_file(repo_root, rel)
+    return before
+
+
+def _set_aside(repo_root: str) -> dict[str, str]:
+    """Put files that an earlier run fixed back to the original code. Returns them, for `_restore`."""
+    fixed = {rel: safe_resolve_path(repo_root, rel).read_text(encoding="utf-8", errors="replace")
+             for rel in changed_files(repo_root)}
+    for rel in fixed:
+        revert_file(repo_root, rel)
+    return fixed
+
+
+def _restore(repo_root: str, before: dict[str, str]) -> None:
+    for rel in changed_files(repo_root):
+        if rel not in before:
+            revert_file(repo_root, rel)
+    for rel, content in before.items():   # also those that are back at the original code by now
+        safe_resolve_path(repo_root, rel).write_text(content, encoding="utf-8")
 
 
 async def refine_finding_patch(
@@ -1057,6 +1190,9 @@ async def refine_finding_patch(
         raise RuntimeError("LLM did not return a valid refined file payload.")
 
     new_content = parsed["updated_file_content"]
+    problem = await asyncio.to_thread(ai_patch_problem, repo_local_path, finding, orig_content, new_content)
+    if problem:
+        raise RuntimeError(f"The AI's answer was refused: {problem}.")
     head_baseline = _head_content(repo_local_path, finding.file_path, orig_content)
     new_diff = build_unified_diff(finding.file_path, head_baseline, new_content)
     updated = finding.model_copy(update={"patch_diff": new_diff})
@@ -1065,7 +1201,7 @@ async def refine_finding_patch(
     if finding.fix_tier == FixTier.TIER_1_AUTO:
         target_path.write_text(new_content, encoding="utf-8")
         ver = await verify_file(repo_local_path, finding.file_path, finding.language, finding.algorithm)
-        if not ver.get("syntax_ok"):
+        if not (ver.get("syntax_ok") and ver.get("rescan_clean")):   # nothing unverified stays on disk
             target_path.write_text(orig_content, encoding="utf-8")
         updated = updated.model_copy(update={"verification_json": ver})
 

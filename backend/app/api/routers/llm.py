@@ -36,10 +36,10 @@ class _ProviderFields(BaseModel):
     base_url: str | None = Field(default=None, min_length=8, max_length=500)
     fast_model: str | None = None
     strong_model: str | None = None
-    fast_input_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
-    fast_output_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
-    strong_input_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
-    strong_output_cost_per_1m: float | None = Field(default=None, ge=0, le=1000)
+    fast_input_cost_per_1m: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
+    fast_output_cost_per_1m: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
+    strong_input_cost_per_1m: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
+    strong_output_cost_per_1m: float | None = Field(default=None, ge=0, le=1000, allow_inf_nan=False)
     # The provider's limits (free tiers), 0 = none: calls wait for room instead of getting 429s.
     requests_per_minute: int | None = Field(default=None, ge=0, le=100_000)
     tokens_per_minute: int | None = Field(default=None, ge=0, le=100_000_000)
@@ -85,7 +85,7 @@ class CreateProviderRequest(_ProviderFields):
 
 
 class BudgetRequest(BaseModel):
-    monthly_budget_usd: float = Field(..., ge=0, le=1_000_000)
+    monthly_budget_usd: float = Field(..., ge=0, le=1_000_000, allow_inf_nan=False)
 
 
 def _fields(body: _ProviderFields) -> dict[str, object]:
@@ -104,6 +104,13 @@ def _need_encryption(api_key: str | None) -> None:
         raise api_error(status.HTTP_503_SERVICE_UNAVAILABLE,
                         "This server can't store AI keys yet: its administrator needs to set QP_MASTER_KEY "
                         "(openssl rand -base64 32).", "MASTER_KEY_MISSING")
+
+
+def _prices(body: _ProviderFields) -> str:
+    """The budget is measured with these prices, so the audit log shows who set them to what."""
+    set_now = [f"{name.removesuffix('_per_1m')}={getattr(body, name):g}" for name in db.LLM_COST_FIELDS
+               if getattr(body, name) is not None]
+    return f" prices: {' '.join(set_now)}" if set_now else ""
 
 
 async def _audit(ctx: AuthContext, event: str, detail: str) -> None:
@@ -159,7 +166,7 @@ async def create_provider(
     if created is None:
         raise api_error(status.HTTP_409_CONFLICT, f"There is already a {body.role} provider: edit or remove it.",
                         "PROVIDER_EXISTS")
-    await _audit(ctx, "llm_provider.create", f"provider={created['id']} role={body.role} url={body.base_url}")
+    await _audit(ctx, "llm_provider.create", f"provider={created['id']} role={body.role} url={body.base_url}{_prices(body)}")
     return created
 
 
@@ -171,11 +178,15 @@ async def update_provider(
 ) -> dict[str, object]:
     await _validate_url(body.base_url)
     _need_encryption(body.api_key)
-    updated = await db.update_provider(ctx.org_id, provider_id, _fields(body), body.api_key)
+    try:
+        updated = await db.update_provider(ctx.org_id, provider_id, _fields(body), body.api_key, ctx.user_id)
+    except db.KeyNeededError as exc:
+        raise api_error(status.HTTP_400_BAD_REQUEST, "The address points to another server. Enter the API key again: the "
+                        "stored key is only ever sent to the server it was entered for.", "KEY_REQUIRED") from exc
     if updated is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "AI provider not found", "PROVIDER_NOT_FOUND")
     what = "key replaced" if body.api_key else ("key removed" if body.api_key == "" else "settings")
-    await _audit(ctx, "llm_provider.update", f"provider={provider_id} {what}")
+    await _audit(ctx, "llm_provider.update", f"provider={provider_id} {what}{_prices(body)}")
     return updated
 
 

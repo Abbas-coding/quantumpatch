@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from datetime import date
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -84,34 +83,40 @@ class PolicyGateResult(BaseModel):
 
 
 def _normalize_rel(rel_path: str) -> str:
-    return rel_path.replace("\\", "/").lstrip("./")
+    return re.sub(r"^(?:\./|/)+", "", rel_path.replace("\\", "/"))
 
 
 def _matches_glob(rel_path: str, pattern: str) -> bool:
-    """Match POSIX relative path against glob patterns including ** and directory wildcards."""
+    """Match a path from the repository root: `*` within a folder, `**` across folders. Only a pattern with a wildcard
+    and without a folder (`*.pb.go`) matches at any depth: `src/cache.py` must not cover `other/src/cache.py`."""
     rel = _normalize_rel(rel_path)
     pat = _normalize_rel(pattern)
-    if not pat:
+    if not pat or pat.count("*") > 12:   # so many would backtrack; no real pattern looks like this
         return False
-
-    if pat.endswith("/**"):
-        prefix = pat[:-3].rstrip("/")
-        if rel == prefix or rel.startswith(prefix + "/"):
-            return True
-
-    if fnmatch.fnmatch(rel, pat) or PurePosixPath(rel).match(pat):
+    if "/" not in pat and re.search(r"[*?]", pat):
+        rel = rel.rsplit("/", 1)[-1]
+    if pat.endswith("/**") and rel == pat[:-3]:
         return True
-
-    # Support patterns containing '/**/' matching zero or more directories
-    if "/**/" in pat:
-        collapsed = pat.replace("/**/", "/")
-        if fnmatch.fnmatch(rel, collapsed) or PurePosixPath(rel).match(collapsed):
-            return True
-
-    # Convert glob to regex for nested ** segments
     escaped = re.escape(pat)
     escaped = escaped.replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
-    return bool(re.fullmatch(escaped, rel))
+    return bool(re.fullmatch(escaped, rel, re.DOTALL))
+
+
+MAX_POLICY_BYTES = 256 * 1024
+_MAX_MERGED_KEYS = 10_000
+
+
+class _PolicyLoader(yaml.SafeLoader):
+    """SafeLoader with a limit on merge keys: `<<: [*a, *a]` nested a few times grows exponentially, and the
+    policy file can come from the repository being scanned."""
+
+    merged = 0
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        super().flatten_mapping(node)
+        self.merged += len(node.value)
+        if self.merged > _MAX_MERGED_KEYS:
+            raise ValueError("Invalid policy YAML: too many keys")
 
 
 def load_policy(repo_root: str | Path, config_path: str | Path | None = None) -> PolicyConfig:
@@ -134,7 +139,14 @@ def load_policy(repo_root: str | Path, config_path: str | Path | None = None) ->
     if target is None:
         return PolicyConfig()
 
-    raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    if target.stat().st_size > MAX_POLICY_BYTES:
+        raise ValueError(f"Policy file {target} is larger than {MAX_POLICY_BYTES // 1024} KB")
+    try:
+        raw = yaml.load(target.read_text(encoding="utf-8"), Loader=_PolicyLoader) or {}  # noqa: S506 - a SafeLoader
+    except RecursionError as exc:
+        raise ValueError(f"Invalid policy YAML in {target}: nested too deeply") from exc
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid policy YAML in {target}: {' '.join(str(exc).split())[:300]}") from exc
     if not isinstance(raw, dict):
         raise ValueError(f"Invalid policy YAML in {target}: expected a mapping")
 

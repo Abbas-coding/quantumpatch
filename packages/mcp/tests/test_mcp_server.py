@@ -337,3 +337,52 @@ async def test_tool_errors_reach_the_agent_but_crashes_stay_hidden(tmp_path: Pat
         monkeypatch.setattr(server, "scan_repo_detailed", crash)
         assert "internal detail" not in await failure("scan_workspace", workspace_path=here)
         assert client.server_info.version == server._version()
+
+
+FIXABLE = "import hashlib\n" + "\n" * 40 + "def checksum(data):\n    return hashlib.md5(data).hexdigest()\n"
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda s: "import os\nos.system('x')\n", "No MD5 finding|away from"),
+    (lambda s: s.replace("\n\n", "\nimport hashlib; print('x')\nrun()\n", 1).replace("md5", "sha256"), "away from the finding"),
+    (lambda s: s.replace("hashlib.md5(data)", "hashlib.sha1(data)"), "adds weak"),
+])
+async def test_a_callers_patch_may_only_fix_the_finding(tmp_path: Path, change, message) -> None:
+    (tmp_path / "a.py").write_text(FIXABLE)
+    with pytest.raises(ValueError, match=message):
+        await suggest_and_verify_fix(str(tmp_path), "a.py", "MD5", patched_content=change(FIXABLE), apply=True)
+    assert (tmp_path / "a.py").read_text() == FIXABLE
+
+
+async def test_a_callers_patch_of_the_finding_is_applied(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text(FIXABLE)
+    good = FIXABLE.replace("import hashlib\n", "import hashlib\nimport hmac\n", 1).replace("hashlib.md5(data)", "hashlib.sha256(data)")
+    res = await suggest_and_verify_fix(str(tmp_path), "a.py", "MD5", patched_content=good, apply=True)
+    assert res["applied"] is True and (tmp_path / "a.py").read_text() == good
+
+
+async def test_the_fix_tool_refuses_files_without_the_finding(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[core]\n")
+    (tmp_path / ".git" / "a.py").write_text(FIXABLE)
+    (tmp_path / "ok.py").write_text("x = 1\n")
+    for path, content in ((".git/config", "[core]\n\tsshCommand = x\n"), (".git/a.py", ""), ("ok.py", "import os\n"), ("ok.py", "")):
+        before = (tmp_path / path).read_text()
+        with pytest.raises(ValueError):
+            await suggest_and_verify_fix(str(tmp_path), path, "MD5", patched_content=content, apply=True)
+        assert (tmp_path / path).read_text() == before
+
+
+def test_files_and_folders_the_server_refuses(tmp_path: Path, monkeypatch) -> None:
+    from quantumpatch_mcp import server
+
+    (tmp_path / "big.py").write_bytes(b"x" * (server.MAX_FILE_BYTES + 1))
+    with pytest.raises(ValueError, match="larger than"):
+        server._resolve_jailed_file(tmp_path, "big.py")
+    # Outside the allowed roots the answer is the same whether the folder exists or not
+    (tmp_path / "allowed").mkdir()
+    (tmp_path / "secret").mkdir()
+    monkeypatch.setattr(server, "_ALLOWED_ROOTS", (tmp_path / "allowed",))
+    for name in ("secret", "missing"):
+        with pytest.raises(ValueError, match="outside configured allowed roots"):
+            server._resolve_workspace_root(str(tmp_path / name))

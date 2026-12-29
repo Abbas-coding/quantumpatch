@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
-from quantumpatch_engine.cbom import generate_cbom
-from quantumpatch_engine.scoring import compute_readiness_score
 
 from app import db
 from app.api.errors import api_error
 from app.auth import AuthContext, require_permission
 from app.models import compute_finding_fingerprint
+from app.schemas import ScanStatus
+from app.services.suppressions import lift_suppression, save_rescored
 
 router = APIRouter()
 
@@ -60,13 +60,20 @@ async def create_org_suppression(
         fp = compute_finding_fingerprint(body.file_path, body.algorithm, body.line_start)
     else:
         fp = None
+    repo_id = body.repo_id
+    if repo_id is None and scan is not None:   # made from a finding: it is about that repository, not all of them
+        repo_id = (await db.get_scan_tenant_meta(scan.id) or {}).get("repo_id")
+        if repo_id is None:
+            full_name = scan.repo_url.replace("https://github.com/", "").strip("/").lower()
+            repo_id = next((r["id"] for r in await db.list_repositories(ctx.org_id)
+                            if str(r["full_name"]).lower() == full_name), None)
     created = await db.create_suppression(
         org_id=ctx.org_id,
         file_path=body.file_path.strip(),
         algorithm=body.algorithm.strip(),
         kind=body.kind,
         reason=body.reason.strip(),
-        repo_id=body.repo_id,
+        repo_id=repo_id,
         fingerprint=fp,
         created_by=ctx.actor_id,
         expires_at=body.expires_at,
@@ -78,33 +85,7 @@ async def create_org_suppression(
             only_finding_id=body.finding_id,
         )
         if matched > 0:
-            new_before = compute_readiness_score(updated_findings, exclude_verified_fixes=False)
-            new_after = (
-                compute_readiness_score(updated_findings, exclude_verified_fixes=True)
-                if scan.after_score is not None
-                else None
-            )
-            new_cbom = generate_cbom(
-                scan_id=scan.id,
-                repo_url=scan.repo_url,
-                findings=updated_findings,
-                compliance_profile=scan.compliance_profile,
-                data_shelf_life_years=scan.data_shelf_life_years,
-                before_score=new_before,
-                after_score=new_after,
-            )
-            await db.save_findings(scan.id, updated_findings)
-            await db.update_scan(
-                scan.id,
-                before_score=new_before,
-                after_score=new_after,
-                cbom_json=new_cbom,
-            )
-            created["rescored_scan"] = {
-                "scan_id": scan.id,
-                "before_score": new_before,
-                "after_score": new_after,
-            }
+            created["rescored_scan"] = await save_rescored(scan, updated_findings)
     return created
 
 
@@ -113,8 +94,14 @@ async def remove_org_suppression(
     suppression_id: str,
     ctx: AuthContext = Depends(require_permission("scans:run")),
 ) -> dict[str, object]:
-    """Delete a suppression record."""
+    """Delete a suppression. The findings it dismissed count again, in the scans that are already there too."""
+    sup = next((s for s in await db.list_suppressions(ctx.org_id) if s["id"] == suppression_id), None)
+    for scan_id in await db.scans_dismissed_by(ctx.org_id, sup) if sup else []:
+        scan = await db.get_scan(scan_id, include_findings=False, org_id=ctx.org_id)
+        if scan is not None and scan.status == ScanStatus.FIXING:
+            raise api_error(status.HTTP_409_CONFLICT, "A fix is running for a scan with this finding. Wait for it to "
+                            "finish.", "FIX_ALREADY_RUNNING")
     deleted = await db.delete_suppression(ctx.org_id, suppression_id)
     if not deleted:
         raise api_error(status.HTTP_404_NOT_FOUND, "Suppression not found", "SUPPRESSION_NOT_FOUND")
-    return {"ok": True, "id": suppression_id}
+    return {"ok": True, "id": suppression_id, "rescored_scans": await lift_suppression(ctx.org_id, sup) if sup else 0}

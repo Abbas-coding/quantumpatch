@@ -315,13 +315,14 @@ async def test_a_scan_uses_the_orgs_provider_and_stops_ai_when_the_budget_runs_o
     org_id = (await db.get_scan_tenant_meta(scan_id))["org_id"]
     await add_provider(org_id)
     await db.set_org_llm_budget(org_id, 3.0)
-    candidates = scan_graph.scan_repo(str(tmp_path), None)
+    candidates = await scan_graph.run_isolated("scan", str(tmp_path), None)
     out = await scan_graph.analyst_node({"scan_id": scan_id, "repo_local_path": str(tmp_path),
                                          "candidates": candidates})
 
     assert len(out["findings"]) >= 8
-    assert seen == [PUBLIC_URL] * 3                               # $1 each, stops at the $3 budget
-    assert await db.month_llm_spend(org_id) == 3.0
+    # $1 each: stops at the $3 budget, apart from the (up to 4) calls that were already under way
+    assert set(seen) == {PUBLIC_URL} and 3 <= len(seen) <= 6
+    assert await db.month_llm_spend(org_id) == len(seen)
     messages = [e.message for e in await db.list_trace_events(scan_id)]
     assert any("AI budget ($3.00) ran out during this scan" in m for m in messages)
     assert any("fast-1 via your organization's provider" in m for m in messages)
@@ -333,7 +334,7 @@ async def test_a_fix_run_records_its_spend_and_checks_the_budget(tmp_path: Path,
     checks: list[bool] = []
 
     async def fake_ai(*, finding, original_content, router, telemetry, budget_ok=None, **_):
-        checks.append(budget_ok is not None and budget_ok() and router.config.base_url == PUBLIC_URL)
+        checks.append(budget_ok is not None and await budget_ok() and router.config.base_url == PUBLIC_URL)
         telemetry.total_cost_usd = round(telemetry.total_cost_usd + 0.25, 6)
         return original_content.replace("ssl.PROTOCOL_TLSv1", "ssl.PROTOCOL_TLS_CLIENT")
 

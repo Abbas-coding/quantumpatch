@@ -4,7 +4,6 @@ description: Generate a CycloneDX 1.6 Cryptographic Bill of Materials (CBOM) and
 argument-hint: "[--profile NIST_PQC|CNSA_2_0|EU_PQC] [--shelf-life <years>] [--out cbom.json]"
 allowed-tools:
   - Read
-  - Write
   - mcp__quantumpatch__generate_cbom
   - mcp__quantumpatch__audit_crypto_dependencies
 ---

@@ -40,6 +40,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from quantumpatch_engine.scanner.limits import bound_lines, load_toml
+
 _TEST_WORDS = {"test", "tests", "spec", "specs", "e2e", "tap", "coverage", "cover", "conformance", "integration",
                "unit", "smoke", "bench", "benchmark", "benchmarks", "cypress", "cy", "playwright", "jest", "mocha",
                "vitest", "ava", "karma", "jasmine", "pretest", "posttest", "testall"}
@@ -72,6 +74,15 @@ class TestLayout:
 
     def reasons(self) -> dict[str, str]:
         return {**{d + "/": why for d, why in self.dirs.items()}, **self.files}
+
+
+# The files detect_test_layout reads. A change to one of them can declare any folder to be tests.
+_LAYOUT_FILE = re.compile(r"(?:package\.json|tsconfig[^/]*\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini"
+                          r"|playwright\.config\.\w+|pom\.xml|build\.gradle(?:\.kts)?|[^/]+\.csproj|CMakeLists\.txt)\Z")
+
+
+def is_layout_file(rel: str) -> bool:
+    return bool(_LAYOUT_FILE.match(rel.rsplit("/", 1)[-1]))
 
 
 def detect_test_layout(root: str | Path) -> TestLayout:
@@ -107,7 +118,7 @@ def detect_test_layout(root: str | Path) -> TestLayout:
 def _load(manifest: Path) -> dict | None:
     try:
         data = json.loads(_read(manifest) or "")
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -150,7 +161,8 @@ def _from_package(root: Path, manifest: Path, data: dict, package_dirs: set[Path
         if candidate:
             dirs.setdefault(_join(pkg, root, candidate), why)
         elif not is_dir:
-            files.setdefault(_join(pkg, root, ref), why)
+            if not _ships(ref, shipped_norm, set()):   # a file the package ships isn't a test, whatever a script says
+                files.setdefault(_join(pkg, root, ref), why)
 
 
 def _script_kind(name: str, command: str) -> str | None:
@@ -159,7 +171,8 @@ def _script_kind(name: str, command: str) -> str | None:
         return "test"
     if words & _BUILD_WORDS:
         return "build"
-    if _programs(command) & _RUNNERS or re.search(r"\bnode\b[^&|;]*\s--test\b", command):
+    if _programs(command) & _RUNNERS or any(
+            re.search(r"\bnode\b", part) and re.search(r"\s--test\b", part) for part in re.split(r"[&|;]", command)):
         return "test"
     return None
 
@@ -274,7 +287,8 @@ def _jsonc(text: str) -> object:
             out.append(text[i:j + 1])
             i = j + 1
         elif text.startswith("//", i):
-            i = text.find("\n", i) if "\n" in text[i:] else n
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl
         elif text.startswith("/*", i):
             end = text.find("*/", i + 2)
             i = n if end < 0 else end + 2
@@ -282,8 +296,8 @@ def _jsonc(text: str) -> object:
             out.append(c)
             i += 1
     try:
-        return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
-    except ValueError:
+        return json.loads(re.sub(r",(\s{0,200}[}\]])", r"\1", "".join(out)))
+    except (ValueError, RecursionError):
         return None
 
 
@@ -295,14 +309,14 @@ def _pytest_testpaths(config: Path) -> list[str]:
         return []
     if config.name == "pyproject.toml":
         try:
-            data = tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
+            data = load_toml(text)
+        except (tomllib.TOMLDecodeError, RecursionError):
             return []
         value = data.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("testpaths")
         return _strings(value)
     parser = configparser.ConfigParser(interpolation=None)
     try:
-        parser.read_string(text)
+        parser.read_string(bound_lines(text))   # its patterns are slow on long lines
     except configparser.Error:
         return []
     section = "tool:pytest" if config.name == "setup.cfg" else "pytest"
@@ -440,9 +454,15 @@ def _brace_block(text: str, start_brace: int) -> tuple[str, int]:
     return text[start_brace + 1:], n
 
 
+_SOURCE_SETS = re.compile(r"\bsourceSets\s{0,20}\{")
+_SOURCE_SET = re.compile(
+    r"""(?:(?:\b(?:named|create|maybeCreate|register|getByName)\s{0,20}(?:<[^<>\n]{1,200}>)?\s{0,20}"""
+    r"""\(\s{0,20}['"]([^'"\n]{1,200})['"]\s{0,20}\))|\b([A-Za-z_][A-Za-z0-9_]{0,199}))\s{0,20}\{""")
+
+
 def _gradle_src_dirs(block: str) -> list[str]:
     out: list[str] = []
-    for m in re.finditer(r"""\b(?:srcDirs?|setSrcDirs)\s*(?:=|\+=|\(|\s)\s*([^\n;]+)""", block):
+    for m in re.finditer(r"""\b(?:srcDirs?|setSrcDirs)\s*(?:=|\+=|\(|\s)[ \t]{0,20}([^\n;]{1,2000})""", block):
         rhs = m.group(1)
         for s in _GRADLE_STR.findall(rhs):
             p = _jvm_path(s)
@@ -460,22 +480,21 @@ def _from_gradle(root: Path, gradle: Path, dirs: dict) -> None:
     shipped: set[str] = set()
     test_dirs: list[tuple[str, str]] = []
 
-    for m in re.finditer(r"\bsourceSets\s*\{", text):
-        body, _ = _brace_block(text, m.end() - 1)
+    text = bound_lines(text)
+    after = 0
+    while m := _SOURCE_SETS.search(text, after):
+        body, after = _brace_block(text, m.end() - 1)
         # Named source-set blocks inside sourceSets { ... }
         # Matches Groovy (`functionalTest { ... }`) and Kotlin DSL (`named("functionalTest") { ... }`,
         # `create("integrationTest") { ... }`, `maybeCreate("...") { ... }`, `register("...") { ... }`,
         # `getByName("...") { ... }`).
         pos = 0
         while pos < len(body):
-            bm = re.search(
-                r"""(?:(?:\b(?:named|create|maybeCreate|register|getByName)\s*(?:<[^>]+>)?\s*\(\s*['"]([^'"]+)['"]\s*\))|\b([A-Za-z_][A-Za-z0-9_]*))\s*\{""",
-                body[pos:],
-            )
+            bm = _SOURCE_SET.search(body, pos)
             if not bm:
                 break
             name = bm.group(1) or bm.group(2)
-            brace_idx = pos + bm.end() - 1
+            brace_idx = bm.end() - 1
             sub, end_idx = _brace_block(body, brace_idx)
             pos = end_idx
             found_dirs = _gradle_src_dirs(sub)
@@ -713,6 +732,8 @@ def _find(root: Path, names: set[str]) -> list[Path]:
 def _read(p: Path) -> str | None:
     try:
         if p.stat().st_size > _MAX_BYTES:
+            return None
+        if p.is_symlink() or not p.is_file():
             return None
         return p.read_text(encoding="utf-8", errors="replace")
     except OSError:

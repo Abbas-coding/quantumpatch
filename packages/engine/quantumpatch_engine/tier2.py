@@ -79,7 +79,7 @@ class Tier2Assessment:
 
 
 def _version(text: str | None) -> tuple[int, ...] | None:
-    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", (text or "")[:200])
     return tuple(int(x) for x in m.groups() if x is not None) if m else None
 
 
@@ -105,7 +105,7 @@ def _go_version(go_mod: Path | None) -> tuple[tuple[int, ...] | None, str]:
     if go_mod is None:
         return None, "no go.mod found"
     text = go_mod.read_text(encoding="utf-8", errors="replace")
-    found = [v for v in (_version(m) for m in re.findall(r"(?m)^\s*(?:go\s+|toolchain\s+go)(\S+)", text)) if v]
+    found = [v for v in (_version(m) for m in re.findall(r"(?m)^[ \t]*(?:go[ \t]+|toolchain[ \t]+go)(\S+)", text)) if v]
     if not found:
         return None, "go.mod has no go version"
     return max(found), "go.mod"
@@ -219,7 +219,8 @@ def _in_repo_preconditions(protocol: Protocol, protocols: ProtocolMap, file_path
         missing = protocols.untested(protocol)
         if missing:
             pre.append(Precondition("tests", "Tests cover the verifying code", "unmet",
-                                    f"no Go tests in {', '.join(missing)}",
+                                    f"no Go tests in {', '.join(d[:200] for d in missing[:4])}"
+                                    + (f" and {len(missing) - 4} more" if len(missing) > 4 else ""),
                                     "Add tests for the verifying code (or set tier2.require_tests: false)"))
         else:
             pre.append(Precondition("tests", "Tests cover the verifying code", "met",

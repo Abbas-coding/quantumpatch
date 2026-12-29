@@ -15,6 +15,9 @@ from typing import Any
 
 import yaml
 
+
+from quantumpatch_engine.scanner.limits import QuietLookup, bound_lines
+
 # Fast whole-file prefilters so unrelated configs/YAML files return immediately.
 _NGINX_PREFILTER = re.compile(
     r"\b(?:ssl_protocols|ssl_ciphers|ssl_ecdh_curve|ssl_dhparam)\b", re.IGNORECASE
@@ -53,20 +56,12 @@ _K8S_TLS12_VERSIONS = {"VERSIONTLS12", "TLSV1_2", "TLSV1.2"}
 
 
 @dataclass
-class ConfigAnalysis:
+class ConfigAnalysis(QuietLookup):
     hits: list[tuple[int, int, str, str, str]] = field(default_factory=list)
     quiet: list[tuple[int, int, frozenset[str] | None, str]] = field(default_factory=list)
     line_starts: list[int] = field(default_factory=list)
     line_ends: list[int] = field(default_factory=list)
 
-    def quiet_reason(self, line: int, col: int, line_text: str, algorithm: str) -> str | None:
-        if not self.quiet or not 0 < line <= len(self.line_starts):
-            return None
-        pos = self.line_starts[line - 1] + len(line_text[:col].encode("utf-8", "replace"))
-        for start, end, algos, why in self.quiet:
-            if start <= pos < end and (algos is None or algorithm in algos):
-                return why
-        return None
 
 
 def _build_analysis(text: str) -> ConfigAnalysis:
@@ -100,6 +95,7 @@ def _quiet_lines(out: ConfigAnalysis, start_line: int, end_line: int, why: str,
 
 def analyze(text: str, path: str, language: str) -> ConfigAnalysis | None:
     """Analyse an nginx, Terraform (HCL), or Kubernetes/Helm YAML config file."""
+    text = bound_lines(text)   # same length, so lines and columns stay right
     if language in {"nginx", "config"}:
         if not _NGINX_PREFILTER.search(text):
             return None
@@ -423,7 +419,15 @@ def _analyze_terraform(text: str) -> ConfigAnalysis:
 
 # --------------------------------------------------------------------------- Kubernetes / Helm YAML
 
-_HELM_EXPR_RE = re.compile(r"\{\{-?.*?-?\}\}")
+
+
+def _replace_helm(line: str) -> str:
+    """Every `{{ ... }}` on the line as a placeholder. Not a regex: many `{{` without `}}` would be quadratic."""
+    out, pos = [], 0
+    while (start := line.find("{{", pos)) >= 0 and (end := line.find("}}", start + 2)) >= 0:
+        out += [line[pos:start], "helm_placeholder"]
+        pos = end + 2
+    return "".join([*out, line[pos:]])
 
 
 def _sanitize_helm(text: str) -> str:
@@ -435,12 +439,13 @@ def _sanitize_helm(text: str) -> str:
             # Control-flow line (`{{- if ... }}`, `{{- end }}`): blank it out keeping line count.
             out.append("")
         else:
-            out.append(_HELM_EXPR_RE.sub("helm_placeholder", line))
+            out.append(_replace_helm(line))
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # libyaml when available: ~10x faster
-_K8S_KEYS = re.compile(r"^apiVersion\s*:.*^kind\s*:|^kind\s*:.*^apiVersion\s*:", re.MULTILINE | re.DOTALL)
+_K8S_API = re.compile(r"^apiVersion[ \t]*:", re.MULTILINE)
+_K8S_KIND = re.compile(r"^kind[ \t]*:", re.MULTILINE)
 _MAX_YAML_DEPTH = 64
 _MAX_YAML_NODES = 200_000
 
@@ -473,7 +478,7 @@ def _scalar_str(node: Any) -> str | None:
 
 
 def _analyze_k8s_yaml(text: str) -> ConfigAnalysis | None:
-    if not _K8S_KEYS.search(text):  # Kubernetes manifests have top-level apiVersion and kind
+    if not (_K8S_API.search(text) and _K8S_KIND.search(text)):  # Kubernetes manifests have top-level apiVersion and kind
         return None
     docs = _compose_yaml_docs(text)
     if not docs:

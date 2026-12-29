@@ -36,6 +36,8 @@ class FakeGitHub:
         self.installations: list[dict] = []
         self.org_roles: dict[str, tuple[str, str]] = {}   # org login -> (state, role)
         self.revoked: list[str] = []
+        self.members: dict[str, str] = {}      # login -> role, as the App sees it
+        self.members_status = 0
 
     def install_on_user(self, inst_id: int, user: dict) -> None:
         self.installations.append({"id": inst_id, "account": {"login": user["login"], "type": "User", "id": user["id"]}})
@@ -57,6 +59,15 @@ class FakeGitHub:
         if method == "DELETE" and path == "/applications/app-client/token":
             self.revoked.append(json.loads(request.content)["access_token"])
             return httpx.Response(204)
+        if path.startswith("/app/installations/") and method == "POST":
+            assert json.loads(request.content) == {"permissions": {"members": "read"}}
+            return httpx.Response(201, json={"token": "ghs_members"})
+        if path.startswith("/orgs/"):
+            assert request.headers["authorization"] == "Bearer ghs_members"
+            if self.members_status:
+                return httpx.Response(self.members_status, json={})
+            role = self.members.get(path.rsplit("/", 1)[1])
+            return httpx.Response(200, json={"state": "active", "role": role}) if role else httpx.Response(404, json={})
         assert request.headers["authorization"] == "Bearer ghu_user"
         if path == "/user":
             return httpx.Response(200, json=ME)
@@ -161,6 +172,22 @@ async def test_an_installation_belongs_to_one_organization(github) -> None:
     async with browser(owner) as c:
         assert await connect(c, owner, 41) == "/settings/github?error=github_app_linked_elsewhere"
     assert (await db.get_installation_by_github_id(41))["org_id"] == other["id"]
+
+
+@pytest.mark.parametrize(("role", "status", "lands", "moved"), [
+    (None, 0, "connected=big-corp", True), ("member", 0, "connected=big-corp", True),
+    ("admin", 0, "error=github_app_linked_elsewhere", False), (None, 403, "error=github_failed", False)])
+async def test_a_current_owner_takes_over_from_a_former_one(github, role, status, lands, moved) -> None:
+    org, owner = await owner_of_new_org()
+    other = await db.create_org(name="Other", slug="other")
+    await db.upsert_vcs_installation(installation_id=42, account_login="big-corp", org_id=other["id"],
+                                     linked_by_login="mallory")
+    github.install_on_org(42, "big-corp")
+    github.members, github.members_status = ({"mallory": role} if role else {}), status
+    async with browser(owner) as c:
+        assert await connect(c, owner, 42) == f"/settings/github?{lands}"
+    now = await db.get_installation_by_github_id(42)
+    assert (now["org_id"], now["linked_by_login"]) == ((org["id"], "alice") if moved else (other["id"], "mallory"))
 
 
 async def test_the_callback_needs_the_same_browser_and_person(github) -> None:

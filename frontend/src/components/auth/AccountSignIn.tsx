@@ -56,7 +56,7 @@ export function AccountSignIn() {
             <p role="status" className="break-words text-seaglass">Connected as @{user.github_login}</p>
             {user.has_password ? (
               <ConfirmAction label="Disconnect GitHub" title="Disconnect GitHub?"
-                description="You’ll need your email and password to sign in next time."
+                description="You’ll need your email and password to sign in next time. Your other browsers are signed out."
                 pending={disconnect.isPending} onConfirm={() => disconnect.mutate()} />
             ) : (
               <p className="text-sm text-mist">
@@ -71,7 +71,7 @@ export function AccountSignIn() {
         ) : status.data.providers.github ? (
           <div className="max-w-md">
             <p className="mt-2 text-sm text-mist">Connect your GitHub profile and email addresses for sign-in. This does not grant repository access.</p>
-            <GitHubButton intent="link" />
+            <GitHubButton intent="link" askPassword={user.has_password} />
           </div>
         ) : <p className="mt-2 text-mist">GitHub sign-in is disabled on this server.</p>}
       </section>

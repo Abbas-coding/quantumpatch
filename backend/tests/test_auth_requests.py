@@ -72,7 +72,7 @@ async def test_session_cookie_signs_in_with_the_membership_role(client) -> None:
 
     r = await client.get("/api/orgs/current", headers=viewer.headers(csrf=False))
     assert r.status_code == 200
-    assert r.json()["actor"] == {"role": "viewer", "auth_method": "session", "actor_id": viewer.user.id}
+    assert r.json()["actor"] == {"scopes": ["*"], "role": "viewer", "auth_method": "session", "actor_id": viewer.user.id}
 
     denied = await client.post("/api/suppressions", headers=viewer.headers(), json=SUPPRESSION)
     assert denied.status_code == 403 and denied.json()["code"] == "FORBIDDEN"

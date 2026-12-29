@@ -6,6 +6,8 @@ keeps at least one owner.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +21,7 @@ from app.auth import (
     client_ip,
     get_identity,
     reject_foreign_origin,
+    require_full_access,
     require_permission,
     require_session,
 )
@@ -27,6 +30,9 @@ from app.security.permissions import ROLES, can_grant
 from app.services import email as mail
 
 router = APIRouter()
+
+INVITE_WINDOW = timedelta(days=1)
+MAX_INVITES_PER_ORG = 100
 
 _ROLE_PATTERN = "^(" + "|".join(ROLES) + ")$"
 _INVALID_INVITE = "This invitation is invalid, was already used, or has expired. Ask for a new one."
@@ -79,6 +85,8 @@ async def _target_membership(ctx: AuthContext, user_id: str) -> db.MembershipRec
 def _raise_for(result: str) -> None:
     if result == "not_found":
         raise api_error(status.HTTP_404_NOT_FOUND, "Member not found", "MEMBER_NOT_FOUND")
+    if result == "role_too_high":
+        raise api_error(status.HTTP_403_FORBIDDEN, "Your role can't manage this member.", "ROLE_TOO_HIGH")
     if result == "last_owner":
         raise api_error(status.HTTP_409_CONFLICT,
                         "An organization needs at least one owner. Make someone else an owner first.", "LAST_OWNER")
@@ -96,10 +104,11 @@ async def list_members(ctx: AuthContext = Depends(require_permission("org:read")
 async def change_member_role(
     user_id: str, body: ChangeRoleRequest, ctx: AuthContext = Depends(require_permission("members:manage"))
 ) -> dict[str, object]:
+    require_full_access(ctx)
     target = await _target_membership(ctx, user_id)
     if not can_grant(ctx.role, body.role):
         raise _role_too_high(ctx, body.role)
-    _raise_for(await db.change_membership(ctx.org_id, user_id, body.role))
+    _raise_for(await db.change_membership(ctx.org_id, user_id, body.role, actor_role=ctx.role))
     await db.record_auth_event("member_role_changed", True, user_id=ctx.user_id,
                                detail=f"org={ctx.org_id} member={user_id} {target.role}->{body.role}")
     return {"ok": True, "user_id": user_id, "role": body.role}
@@ -109,9 +118,10 @@ async def change_member_role(
 async def remove_member(
     user_id: str, ctx: AuthContext = Depends(require_permission("members:manage"))
 ) -> dict[str, object]:
-    """Remove someone from this organization. Their account stays; they lose access here at once."""
+    """Remove someone from this organization. Their account stays; they lose access here at once,
+    and so do the API keys and pending invitations they created."""
     target = await _target_membership(ctx, user_id)
-    _raise_for(await db.change_membership(ctx.org_id, user_id, None))
+    _raise_for(await db.change_membership(ctx.org_id, user_id, None, actor_role=ctx.role))
     await db.record_auth_event("member_removed", True, user_id=ctx.user_id,
                                detail=f"org={ctx.org_id} member={user_id} role={target.role}")
     return {"ok": True, "user_id": user_id}
@@ -143,6 +153,7 @@ async def create_invite(
 ) -> dict[str, object]:
     """Invite someone by email. The link is emailed if SMTP is set up; it is also returned here
     (once) so an admin can share it another way."""
+    require_full_access(ctx)
     try:
         email = normalize_email(body.email)
     except InvalidEmailError as exc:
@@ -153,7 +164,11 @@ async def create_invite(
     if existing and await db.get_membership(ctx.org_id, existing.id):
         raise api_error(status.HTTP_409_CONFLICT, "That person is already a member.", "ALREADY_MEMBER")
 
-    token, invite = await db.create_invite(ctx.org_id, email, body.role, ctx.user_id)
+    recent = await db.count_recent_invites(ctx.org_id, within=INVITE_WINDOW)
+    if recent >= MAX_INVITES_PER_ORG:   # each one sends an email to an address the organization chooses
+        raise api_error(status.HTTP_429_TOO_MANY_REQUESTS, "Too many invitations today. Try again tomorrow.",
+                        "TOO_MANY_INVITES")
+    token, invite = await db.create_invite(ctx.org_id, email, body.role, ctx.responsible_user_id)
     inviter = await db.get_user(ctx.user_id) if ctx.user_id else None
     inviter_name = (inviter.name or inviter.email) if inviter else "An admin"
     email_sent = mail.email_enabled()
@@ -168,6 +183,9 @@ async def create_invite(
 async def revoke_invite(
     invite_id: str, ctx: AuthContext = Depends(require_permission("members:manage"))
 ) -> dict[str, object]:
+    invite = next((i for i in await db.list_pending_invites(ctx.org_id) if i.id == invite_id), None)
+    if invite is not None and not can_grant(ctx.role, invite.role):
+        raise _role_too_high(ctx, invite.role)
     if not await db.revoke_invite(ctx.org_id, invite_id):
         raise api_error(status.HTTP_404_NOT_FOUND, "Invitation not found", "INVITE_NOT_FOUND")
     return {"ok": True, "id": invite_id}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import timedelta
@@ -25,8 +26,12 @@ def cache_days() -> int:
         return 30
 
 
+def _version(source: str) -> str:
+    return f"{VERDICT_VERSION}:{hashlib.sha256(source.encode()).hexdigest()[:16]}"
+
+
 async def cached_verdicts(org_id: str, repo_url: str, fingerprints: list[str], *, compliance_profile: str,
-                          data_shelf_life_years: int) -> dict[str, dict[str, Any]]:
+                          data_shelf_life_years: int, source: str) -> dict[str, dict[str, Any]]:
     """The newest usable verdict per fingerprint, for this organization and repository only."""
     days = cache_days()
     wanted = [f for f in fingerprints if f]
@@ -40,7 +45,7 @@ async def cached_verdicts(org_id: str, repo_url: str, fingerprints: list[str], *
                 TriageVerdict.org_id == org_id, TriageVerdict.repo_url == repo_url,
                 TriageVerdict.fingerprint.in_(wanted), TriageVerdict.compliance_profile == compliance_profile,
                 TriageVerdict.data_shelf_life_years == data_shelf_life_years,
-                TriageVerdict.version == VERDICT_VERSION, TriageVerdict.created_at >= since,
+                TriageVerdict.version == _version(source), TriageVerdict.created_at >= since,
             ).order_by(TriageVerdict.created_at.desc(), TriageVerdict.id.desc())
         )).scalars().all()
     out: dict[str, dict[str, Any]] = {}
@@ -58,7 +63,8 @@ async def cached_verdicts(org_id: str, repo_url: str, fingerprints: list[str], *
 
 
 async def remember_verdicts(org_id: str, repo_url: str, verdicts: dict[str, dict[str, Any]], *,
-                            compliance_profile: str, data_shelf_life_years: int, scan_id: str | None) -> int:
+                            compliance_profile: str, data_shelf_life_years: int, scan_id: str | None,
+                            source: str) -> int:
     """Store fresh AI verdicts by fingerprint (replacing older ones for the same key)."""
     fresh = {fp: v for fp, v in verdicts.items() if fp and isinstance(v, dict)}
     if not fresh or not cache_days():
@@ -72,7 +78,7 @@ async def remember_verdicts(org_id: str, repo_url: str, verdicts: dict[str, dict
             TriageVerdict.data_shelf_life_years == data_shelf_life_years))
         session.add_all(TriageVerdict(
             org_id=org_id, repo_url=repo_url, fingerprint=fp, compliance_profile=compliance_profile,
-            data_shelf_life_years=data_shelf_life_years, version=VERDICT_VERSION,
+            data_shelf_life_years=data_shelf_life_years, version=_version(source),
             verdict_json=json.dumps({k: v for k, v in verdict.items() if not k.startswith("_")}),
             scan_id=scan_id, created_at=now) for fp, verdict in fresh.items())
         await session.commit()

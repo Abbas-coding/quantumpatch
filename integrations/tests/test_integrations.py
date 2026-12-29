@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -338,7 +340,7 @@ def test_base_branch_policy_blocks_pr_tampering_with_gates_and_tier2(tmp_path: P
     # Extract the exact inline Python policy-resolution block from action.yml and run it!
     action_data = yaml.safe_load(ACTION_YML.read_text(encoding="utf-8"))
     scan_run = next(s for s in action_data["runs"]["steps"] if s.get("id") == "scan")["run"]
-    py_block = scan_run.split("python - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+    py_block = scan_run.split("python -I - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
     import textwrap
 
     script = textwrap.dedent(py_block)
@@ -350,7 +352,7 @@ def test_base_branch_policy_blocks_pr_tampering_with_gates_and_tier2(tmp_path: P
         INPUT_POLICY_FROM_BASE="true",
         RUNNER_TEMP=str(runner_temp),
     )
-    proc = subprocess.run([sys.executable, "-c", script], cwd=work_dir, env=env, capture_output=True, text=True)
+    proc = subprocess.run([sys.executable, "-I", "-c", script], cwd=work_dir, env=env, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr + proc.stdout
 
     state_text = (runner_temp / "quantumpatch-policy-state.env").read_text(encoding="utf-8")
@@ -362,3 +364,88 @@ def test_base_branch_policy_blocks_pr_tampering_with_gates_and_tier2(tmp_path: P
     assert effective_policy.gates.fail_on_tier1 is True
     assert effective_policy.suppressions == []
     assert getattr(effective_policy.tier2, "auto_pr", False) is False
+
+
+def _git(cwd: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *args], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _policy_script(kind: str) -> str:
+    """The Python block with which the Action or the GitLab template looks up the policy."""
+    import textwrap
+
+    if kind == "action":
+        steps = yaml.safe_load(ACTION_YML.read_text(encoding="utf-8"))["runs"]["steps"]
+        text = next(s for s in steps if s.get("id") == "scan")["run"].split("python -I - <<'PY'\n", 1)[1]
+    else:
+        text = _gitlab_script().split("<<'PY'\n", 1)[1]
+    return textwrap.dedent(text.split("\nPY\n", 1)[0])
+
+
+def _gitlab_script() -> str:
+    path = ACTION_YML.parents[1] / "gitlab-ci/quantumpatch.gitlab-ci.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["quantumpatch_pqc_scan"]["script"][0]
+
+
+def test_a_subfolder_scan_uses_the_policy_at_the_top(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    repo = tmp_path / "repo"
+    (repo / "backend").mkdir(parents=True)
+    (repo / "quantumpatch.yaml").write_text("gates:\n  fail_on_tier1: true\n")
+    (repo / "backend/a.py").write_text("x = 1\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "x")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    env = {**os.environ, "BASE_REF": "main", "INPUT_PATH": "backend", "RUNNER_TEMP": str(tmp_path),
+           "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main", "QP_PATH": "backend"}
+    for kind, result in (("action", tmp_path / "quantumpatch-base-policy.yaml"), ("gitlab", None)):
+        proc = subprocess.run([sys.executable, "-I", "-c", _policy_script(kind)], cwd=repo, env=env,
+                              capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        assert "fail_on_tier1: true" in (result or Path(proc.stdout.strip())).read_text(), kind
+
+
+def test_a_fork_pipeline_reads_the_real_target_branch(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    real, fork = tmp_path / "real.git", tmp_path / "fork"
+    real.mkdir()
+    fork.mkdir()
+    for repo in (real, fork):
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "commit", "-q", "--allow-empty", "-m", repo.name)
+    _git(fork, "update-ref", "refs/remotes/origin/main", "HEAD")
+    script = _gitlab_script()
+    step = script[script.index('if [ -n "${CI_MERGE_REQUEST_PROJECT_ID:-}" ]'):script.index('EFFECTIVE_CONFIG="$QP_CONFIG"')]
+    env = {**os.environ, "CI_MERGE_REQUEST_PROJECT_ID": "1", "CI_PROJECT_ID": "2",
+           "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "main", "CI_MERGE_REQUEST_PROJECT_URL": str(tmp_path / "real")}
+    subprocess.run(["sh", "-euc", step], cwd=fork, env=env, check=True)
+    assert _git(fork, "rev-parse", "refs/remotes/origin/main") == _git(real, "rev-parse", "main")
+    env["CI_MERGE_REQUEST_PROJECT_URL"] = str(tmp_path / "missing")
+    assert subprocess.run(["sh", "-euc", step], cwd=fork, env=env, capture_output=True).returncode == 1
+
+
+def test_ci_templates_name_this_release(tmp_path: Path) -> None:
+    import shutil
+
+    spec = importlib.util.spec_from_file_location("check_release", INTEGRATIONS_ROOT / "release" / "check_release.py")
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    release.verify_ci_templates(release.verify_unified_version())
+    for name in (*release.CI_FILES, "backend/Dockerfile"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(release.REPO_ROOT / name, tmp_path / name)
+    with pytest.raises(ValueError, match="must use v9.9.9"):
+        release.verify_ci_templates("9.9.9", tmp_path)
+    template = tmp_path / "integrations/gitlab-ci/quantumpatch.gitlab-ci.yml"
+    template.write_text(re.sub("@sha256:[0-9a-f]+", "", template.read_text()))
+    with pytest.raises(ValueError, match="pinned Python image"):
+        release.verify_ci_templates(release.verify_unified_version(), tmp_path)

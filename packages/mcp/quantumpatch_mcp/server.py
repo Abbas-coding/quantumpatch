@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import difflib
 import functools
 import os
 import sys
@@ -20,11 +21,8 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from starlette.requests import Request
-from starlette.responses import JSONResponse
-from starlette.routing import Route
-
 from quantumpatch_engine import (
+    MAX_FILE_BYTES,
     ALGOS,
     CRYPTO_TARGET_MATRIX,
     Finding,
@@ -34,7 +32,6 @@ from quantumpatch_engine import (
     ScanStatus,
     Severity,
     TLSProbeError,
-    apply_deterministic_tier1_fix,
     apply_policy,
     audit_repo_dependencies,
     build_cbom,
@@ -47,27 +44,34 @@ from quantumpatch_engine import (
     evaluate_gates,
     load_policy,
     make_unified_diff,
+    patch_adds_weak_crypto,
+    patch_scope_problem,
     probe_tls,
     render_starter_policy_yaml,
     rescore_findings,
     run_sandbox,
     safe_resolve_path,
-    scan_git_diff as engine_scan_git_diff,
     scan_repo_detailed,
     scan_text,
     verify_patch,
 )
+from quantumpatch_engine import scan_git_diff as engine_scan_git_diff
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
 from quantumpatch_mcp.http_auth import (
-    APIKeyAuthMiddleware,
-    APIKeyVerifier,
-    BackendAPIKeyVerifier,
     DEFAULT_LOOPBACK_ORIGINS,
     DEFAULT_MAX_BODY_BYTES,
     DEFAULT_RATE_LIMIT_RPM,
+    APIKeyAuthMiddleware,
+    APIKeyVerifier,
+    BackendAPIKeyVerifier,
     HTTPGuardMiddleware,
     SlidingWindowRateLimiter,
     validate_http_config,
 )
+
 
 def _version() -> str:
     try:
@@ -133,11 +137,11 @@ def _resolve_workspace_root(workspace_path: str) -> Path:
     if not workspace_path or "\x00" in workspace_path:
         raise ValueError("Invalid workspace_path.")
     root = Path(workspace_path).resolve()
-    if not root.is_dir():
-        raise ValueError(f"Workspace directory not found: {workspace_path}")
-    allowed = _active_allowed_roots()
+    allowed = _active_allowed_roots()   # first: outside them, not even whether a folder exists is told
     if allowed and not any(root == base or base in root.parents for base in allowed):
         raise ValueError(f"Workspace path is outside configured allowed roots: {workspace_path}")
+    if not root.is_dir():
+        raise ValueError(f"Workspace directory not found: {workspace_path}")
     return root
 
 
@@ -164,6 +168,8 @@ def _resolve_jailed_file(root: Path, file_path: str, *, reject_symlinks: bool = 
     target = safe_resolve_path(root, "/".join(parts))
     if not target.is_file():
         raise FileNotFoundError(f"File not found: {file_path}")
+    if target.stat().st_size > MAX_FILE_BYTES:   # the limit of a workspace scan
+        raise ValueError(f"File is larger than {MAX_FILE_BYTES // 1024} KB, which is not source code: {file_path}")
     rel = target.relative_to(root).as_posix()
     return target, rel
 
@@ -290,6 +296,32 @@ async def scan_git_diff(
     }
 
 
+def _lines_changed(original: str, patched: str, algorithm: str, rel: str, lang: str) -> list[int]:
+    """Lines of the algorithm's uses that the patch changes or removes."""
+    before, changed = original.splitlines(), set()
+    for op, i1, i2, _, _ in difflib.SequenceMatcher(None, before, patched.splitlines()).get_opcodes():
+        if op != "equal":
+            changed.update(range(i1 + 1, i2 + 1))
+    return [c.line_start for c in scan_text(rel, original, lang, include_mentions=False)
+            if c.algorithm.lower() == algorithm.strip().lower()
+            and changed.intersection(range(c.line_start, max(c.line_start, c.line_end) + 1))]
+
+
+def _check_patch_scope(original: str, patched: str, algorithm: str, rel: str, lang: str, line_start: int, root: Path) -> int:
+    """A caller's own patch may only fix the finding it names. The caller is an AI that may have read hostile text, so
+    without this the tool would write anything into any file. Returns the finding's line; raises ValueError otherwise."""
+    hits = scan_text(rel, original, lang, include_mentions=False, test_layout=detect_test_layout(root))
+    wanted = [c for c in hits if not c.in_comment and c.algorithm.lower() == algorithm.strip().lower()
+              and (line_start <= 0 or c.line_start <= line_start <= max(c.line_start, c.line_end))]
+    if not wanted:
+        where = f"at line {line_start} of" if line_start > 0 else "in"
+        raise ValueError(f"No {algorithm} finding {where} {rel}: a patch can only fix a finding.")
+    problems = [patch_scope_problem(original, patched, c.line_start, c.line_end) for c in wanted]
+    if all(problems):
+        raise ValueError(f"Refused for {rel}: {problems[0]}. Only the code around the finding and the imports may change.")
+    return wanted[problems.index("")].line_start
+
+
 @_tool
 async def suggest_and_verify_fix(
     workspace_path: str,
@@ -304,6 +336,8 @@ async def suggest_and_verify_fix(
     """Generate and self-verify a PQC fix. Tier-2 and Tier-2c (stored/external data impact) are NEVER auto-applied."""
     root = _resolve_workspace_root(workspace_path)
     target, rel = _resolve_jailed_file(root, file_path, reject_symlinks=True)
+    if detect_language(target) is None or ".git" in Path(rel).parts:
+        raise ValueError(f"Not a source or configuration file QuantumPatch can fix: {rel}")
     original_bytes = await asyncio.to_thread(target.read_bytes)
     original = original_bytes.decode("utf-8", errors="replace")
     lang = detect_language(target) or "unknown"
@@ -336,15 +370,15 @@ async def suggest_and_verify_fix(
     effective_line = line_start if line_start > 0 else 1
 
     if patched_content:
-        impact = await asyncio.to_thread(
-            classify_data_impact,
-            original,
-            algorithm=algorithm,
-            language=lang,
-            line_start=effective_line,
-            file_path=rel,
-            repo_root=root,
-        )
+        effective_line = await asyncio.to_thread(
+            _check_patch_scope, original, patched_content, algorithm, rel, lang, line_start, root)
+        # One patch can change several uses: any of them that existing data depends on stops it
+        touched = await asyncio.to_thread(_lines_changed, original, patched_content, algorithm, rel, lang)
+        for line in [effective_line, *touched]:
+            impact = await asyncio.to_thread(classify_data_impact, original, algorithm=algorithm, language=lang,
+                                             line_start=line, file_path=rel, repo_root=root)
+            if impact.kind in {"stored", "external"}:
+                break
         if impact.kind in {"stored", "external"}:
             diff = make_unified_diff(original, patched_content, rel)
             return {
@@ -367,6 +401,9 @@ async def suggest_and_verify_fix(
                 "errors": [f"Tier-2c, existing data depends on it: {impact.reason}"],
                 "patch_diff": diff,
             }
+        added = await asyncio.to_thread(patch_adds_weak_crypto, rel, original, patched_content, lang)
+        if added:
+            raise ValueError(f"The patch adds weak or quantum-breakable cryptography: {added}.")
         candidate_text = patched_content
     elif line_start > 0:
         cm = await asyncio.to_thread(
@@ -486,7 +523,7 @@ async def suggest_and_verify_fix(
             codemod_rule = ",".join(dict.fromkeys(rules_used))
             codemod_summary = "; ".join(dict.fromkeys(summaries))
         else:
-            candidate_text = apply_deterministic_tier1_fix(original, algorithm)
+            raise ValueError(f"No {algorithm} finding to fix in {rel}.")
 
     finding = Finding(
         id="mcp-fix",
@@ -684,6 +721,7 @@ def build_streamable_http_app(
     rate_limit_clock: Callable[[], float] | None = None,
     allowed_roots: list[str] | None = None,
     verifier: APIKeyVerifier | None = None,
+    org_id: str = "",
 ) -> Any:
     """Build the Streamable HTTP ASGI application with Origin check, body cap, auth, and per-key rate limit."""
     if verifier is None:
@@ -697,6 +735,14 @@ def build_streamable_http_app(
 
     if allowed_roots is not None:
         set_allowed_roots(allowed_roots)
+    if not (allow_unauthenticated_local and verifier is None):
+        # Shared mode: without these, any valid key of any organization could read and change every file here.
+        if not _active_allowed_roots():
+            raise ValueError("Streamable HTTP with API keys requires --allowed-roots (or QP_MCP_ALLOWED_ROOTS): the "
+                             "folders whose code this server may scan.")
+        if not org_id.strip():
+            raise ValueError("Streamable HTTP with API keys requires --org-id (or QP_MCP_ORG_ID): the organization whose "
+                             "keys may use this server. Pass --org-id '*' to accept every organization of the backend.")
 
     starlette_app = mcp.streamable_http_app(
         streamable_http_path=streamable_http_path,
@@ -718,7 +764,8 @@ def build_streamable_http_app(
             if rate_limit_rpm > 0
             else None
         )
-        inner_app = APIKeyAuthMiddleware(inner_app, active_verifier, rate_limiter=limiter)
+        inner_app = APIKeyAuthMiddleware(
+            inner_app, active_verifier, rate_limiter=limiter, org_id="" if org_id.strip() == "*" else org_id)
 
     return HTTPGuardMiddleware(
         inner_app,
@@ -814,8 +861,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--allowed-roots",
         default=os.environ.get("QP_MCP_ALLOWED_ROOTS", ""),
         help=(
-            "Optional comma-separated root directories restricting workspace_path for filesystem tools "
-            "(env: $QP_MCP_ALLOWED_ROOTS)."
+            "Comma-separated root directories restricting workspace_path for filesystem tools. Required for "
+            "streamable-http with API keys, optional otherwise (env: $QP_MCP_ALLOWED_ROOTS)."
+        ),
+    )
+    parser.add_argument(
+        "--org-id",
+        default=os.environ.get("QP_MCP_ORG_ID", ""),
+        help=(
+            "The organization whose API keys may use this server, or '*' for every organization of the backend. "
+            "Required for streamable-http with API keys (env: $QP_MCP_ORG_ID)."
         ),
     )
     parser.add_argument(
@@ -855,6 +910,7 @@ def main(argv: list[str] | None = None) -> None:
             max_body_bytes=args.max_body_bytes,
             rate_limit_rpm=args.rate_limit_rpm,
             allowed_roots=allowed_roots,
+            org_id=args.org_id,
         )
     except ValueError as exc:
         sys.stderr.write(f"quantumpatch-mcp: error: {exc}\n")

@@ -31,8 +31,7 @@ async def reset_password(email: str, password: str) -> int:
         validate_password(password, user.email)
     except PasswordPolicyError as exc:
         raise CommandError(str(exc)) from exc
-    await db.update_user(user.id, password_hash=await asyncio.to_thread(hash_password, password), is_active=True)
-    revoked = await db.revoke_user_sessions(user.id)
+    revoked = await db.set_password(user.id, await asyncio.to_thread(hash_password, password), is_active=True) or 0
     await db.record_auth_event("password_reset", True, user_id=user.id, email=user.email, detail="admin_cli")
     return revoked
 

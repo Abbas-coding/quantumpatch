@@ -18,6 +18,7 @@ async def upsert_vcs_installation(
     account_type: str = "Organization",
     org_id: str = DEFAULT_ORG_ID,
     provider: str = "github",
+    linked_by_login: str | None = None,
 ) -> dict[str, Any]:
     await ensure_default_org()
     _, maker = _get_sessionmaker()
@@ -35,6 +36,7 @@ async def upsert_vcs_installation(
                 installation_id=installation_id,
                 account_login=account_login,
                 account_type=account_type,
+                linked_by_login=linked_by_login,
                 created_at=ts,
                 updated_at=ts,
             )
@@ -42,6 +44,7 @@ async def upsert_vcs_installation(
         else:
             inst.account_login = account_login
             inst.account_type = account_type
+            inst.linked_by_login = linked_by_login
             inst.updated_at = ts
         await session.commit()
         return {
@@ -89,6 +92,7 @@ async def get_installation_by_github_id(installation_id: int) -> dict[str, Any] 
             "org_id": inst.org_id,
             "installation_id": inst.installation_id,
             "account_login": inst.account_login,
+            "linked_by_login": inst.linked_by_login,
         }
 
 

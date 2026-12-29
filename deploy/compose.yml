@@ -12,6 +12,9 @@
 x-backend: &backend
   image: ${QP_IMAGE_PREFIX:-ghcr.io/abbas-coding/quantumpatch}-backend:${QP_VERSION:-latest}
   restart: unless-stopped
+  # A scanned repository can't use up the machine. Raise both numbers for very large repositories.
+  mem_limit: ${QP_MEMORY_LIMIT:-4g}
+  pids_limit: 1024
   env_file:
     - path: settings.env  # optional: email, GitHub App, server-wide AI key (see deploy/README.md)
       required: false
@@ -129,7 +132,10 @@ configs:
       		max_size 26MB
       	}
       	handle /api/* {
-      		reverse_proxy app:8000
+      		# One address, the visitor's: the API believes whatever this header says
+      		reverse_proxy app:8000 {
+      			header_up X-Forwarded-For {client_ip}
+      		}
       	}
       	handle {
       		encode zstd gzip

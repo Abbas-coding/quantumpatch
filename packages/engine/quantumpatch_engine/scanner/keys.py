@@ -100,8 +100,8 @@ def _seq(data: bytes) -> list[tuple[int, bytes]]:
 
 
 def _oid(content: bytes) -> str:
-    if not content:
-        raise _DerError("empty OID")
+    if not 0 < len(content) <= 64:
+        raise _DerError("empty or oversized OID")
     parts = [content[0] // 40, content[0] % 40] if content[0] < 80 else [2, content[0] - 80]
     value = 0
     for b in content[1:]:
@@ -278,6 +278,9 @@ PEM_BEGIN = re.compile(r"-----BEGIN ([A-Z0-9 .]+)-----")
 _B64_RUN = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}|^[A-Za-z0-9+/]+={0,2}$")
 
 
+_MAX_PEM = 64 * 1024    # characters of one PEM block; real keys and certificates are far smaller
+
+
 def find_keys(text: str) -> list[KeyHit]:
     """Every PEM block and SSH public key in `text`, including ones embedded in source code."""
     hits: list[KeyHit] = []
@@ -308,10 +311,16 @@ def _pem_body(lines: list[str], idx: int, start: int, label: str) -> bytes | Non
     """The base64 between BEGIN and END, tolerating quotes, `\\n` escapes and concatenation."""
     end_marker = f"-----END {label}-----"
     chunks: list[str] = []
-    rest = lines[idx][start:]
+    size = 0
+    rest = lines[idx][start:start + _MAX_PEM]
     for line in [rest, *lines[idx + 1:idx + 400]]:
-        end = line.find(end_marker)
-        segment = line if end < 0 else line[:end]
+        # A block ends at its own END line. Another BEGIN before that means this one never closes.
+        nested = line.find("-----BEGIN ", 0, _MAX_PEM)
+        end = line.find(end_marker, 0, nested if nested >= 0 else _MAX_PEM)
+        segment = line[:_MAX_PEM] if end < 0 else line[:end]
+        size += len(segment)
+        if (nested >= 0 and end < 0) or size > _MAX_PEM:
+            return None
         # Embedded keys put several base64 lines on one source line, joined by "\n".
         for piece in segment.replace("\\n", "\n").replace("\\r", "\n").split("\n"):
             chunks.extend(_B64_RUN.findall(piece.strip()))

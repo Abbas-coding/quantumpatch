@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
-import asyncio
+from typing import get_args
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from quantumpatch_engine.cbom import generate_cbom
+from quantumpatch_engine.isolated import IsolatedScanError, run_isolated
 from quantumpatch_engine.llm import CostTelemetry
 from quantumpatch_engine.report import build_executive_report
-from quantumpatch_engine.scanner import audit_repo_dependencies
 
 from app import db
 from app.api.deps import get_scan_or_404
+from app.api.errors import api_error
 from app.auth import AuthContext, require_permission
 from app.llm_access import llm_for_org
 from app.rate_limit import limit_requests
-from app.schemas import CBOMResponse, CIConfigResponse
+from app.schemas import CBOMResponse, CIConfigResponse, ComplianceProfileName
 
 router = APIRouter()
+
+
+async def _dependency_audit(scan_id: str, repo_local_path: str | None) -> dict[str, object]:
+    try:
+        return await run_isolated("dependencies", scan_id, repo_local_path, timeout_s=120)
+    except IsolatedScanError as exc:
+        raise api_error(422, f"The dependency audit didn't finish. {exc}", "DEPENDENCY_AUDIT_FAILED") from exc
 
 
 @router.get("/api/scans/{scan_id}/cbom", response_model=CBOMResponse)
@@ -37,7 +45,7 @@ async def get_scan_cbom(scan_id: str, ctx: AuthContext = Depends(require_permiss
 async def get_scan_dependencies(scan_id: str, ctx: AuthContext = Depends(require_permission("org:read"))) -> dict[str, object]:
     """Audit cryptographic manifests & lockfiles inside the scanned repo for PQC readiness."""
     scan = await get_scan_or_404(scan_id, ctx)
-    return await asyncio.to_thread(audit_repo_dependencies, scan_id, scan.repo_local_path)
+    return await _dependency_audit(scan_id, scan.repo_local_path)
 
 
 @router.get("/api/scans/{scan_id}/report")
@@ -48,7 +56,7 @@ async def get_scan_report(
 ) -> object:
     """Export Executive PQC Readiness & Mosca HNDL Report (JSON or downloadable Markdown)."""
     scan = await get_scan_or_404(scan_id, ctx)
-    dep_audit = await asyncio.to_thread(audit_repo_dependencies, scan_id, scan.repo_local_path)
+    dep_audit = await _dependency_audit(scan_id, scan.repo_local_path)
     report = build_executive_report(scan, dep_audit=dep_audit)
     if format == "markdown":
         return Response(
@@ -77,7 +85,7 @@ async def ask_scan_assistant(
 
     scan = await get_scan_or_404(scan_id, ctx)
 
-    dep_audit = await asyncio.to_thread(audit_repo_dependencies, scan_id, scan.repo_local_path)
+    dep_audit = await _dependency_audit(scan_id, scan.repo_local_path)
     report = build_executive_report(scan, dep_audit=dep_audit)
     active = [f for f in scan.findings if not f.is_false_positive]
     fps = [f for f in scan.findings if f.is_false_positive]
@@ -144,10 +152,13 @@ async def get_ci_config(scan_id: str, ctx: AuthContext = Depends(require_permiss
     score = scan.after_score if scan.after_score is not None else (scan.before_score or 0.0)
     color = "7ee0c3" if score >= 75 else ("e8a948" if score >= 50 else "ff5a6e")
     badge = f"![QuantumPatch Readiness](https://img.shields.io/badge/QuantumPatch_PQC-{score:.0f}%2F100-{color})"
+    # The value goes into a shell command below; rows written before the API checked it could hold anything.
+    profile = scan.compliance_profile if scan.compliance_profile in get_args(ComplianceProfileName) else "NIST_PQC"
     workflow_yaml = f"""name: QuantumPatch PQC Readiness Gate
 on:
   pull_request:
     branches: [ main ]
+    types: [ opened, synchronize, reopened, edited ]   # edited: the target branch was changed
 
 permissions:
   contents: read
@@ -158,32 +169,15 @@ jobs:
   pqc-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      # Reads quantumpatch.yaml from the base branch, so a pull request can't loosen the rules for itself
+      - uses: Abbas-coding/quantumpatch/integrations/github-action@v0.1.0
         with:
-          python-version: "3.13"
-      - name: Install QuantumPatch CLI
-        run: |
-          pip install \\
-            "quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \\
-            "quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
-      - name: Run PQC Readiness Scan ({scan.compliance_profile})
-        run: |
-          quantumpatch scan . \\
-            --diff origin/${{{{ github.base_ref }}}}...HEAD \\
-            --profile {scan.compliance_profile} \\
-            --shelf-life {scan.data_shelf_life_years} \\
-            --repo-url "${{{{ github.server_url }}}}/${{{{ github.repository }}}}" \\
-            --format sarif \\
-            --out quantumpatch-results.sarif \\
-            --cbom-out quantumpatch-cbom.json \\
-            --fail-on-tier1
-      - name: Upload SARIF 2.1.0 to GitHub Code Scanning
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: quantumpatch-results.sarif
+          diff: refs/remotes/origin/${{{{ github.base_ref }}}}...HEAD
+          compliance-profile: {profile}
+          shelf-life: "{int(scan.data_shelf_life_years)}"
+          fail-on-tier1: "true"
 """
     return CIConfigResponse(scan_id=scan_id, workflow_yaml=workflow_yaml, badge_markdown=badge)

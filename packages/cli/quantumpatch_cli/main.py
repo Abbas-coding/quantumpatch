@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import json
+import os
+import re
+import tempfile
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import click
-
 from quantumpatch_engine import (
     TIER2_FEEDBACK_URL,
     TIER2_STAGES,
@@ -30,6 +33,7 @@ from quantumpatch_engine import (
     compute_readiness_score,
     evaluate_gates,
     load_policy,
+    md_cell,
     probe_tls_sync,
     render_starter_policy_yaml,
     rescore_findings,
@@ -75,14 +79,47 @@ def _evaluate_cli_extra_gates(
     return violations
 
 
-def _write_or_echo(text: str, out_path: str | None) -> None:
-    if out_path:
-        dest = Path(out_path)
-        dest.parent.mkdir(parents=True, exist_ok=True)
+def _write_output(out_path: str | Path, text: str, root: Path | None = None) -> None:
+    """Write a result file. Inside the scanned folder (or the current one) no symlink is followed: a repository can
+    contain one with the name of the report, which would make the scan overwrite a file somewhere else."""
+    dest = Path(os.path.abspath(out_path))
+    for base in {Path(os.path.abspath(root)) if root else Path.cwd(), Path.cwd()}:
+        if base != dest and base not in dest.parents:
+            continue
+        step = base
+        for part in dest.relative_to(base).parts:
+            step = step / part
+            if step.is_symlink():
+                raise click.ClickException(f"Refusing to write {out_path}: {step} is a symbolic link.")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and not dest.is_file():   # /dev/stdout, a named pipe
         dest.write_text(text, encoding="utf-8")
+        return
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".quantumpatch-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, dest.stat().st_mode & 0o777 if dest.exists() else 0o644)
+        os.replace(tmp, dest)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _write_or_echo(text: str, out_path: str | None, root: Path | None = None) -> None:
+    if out_path:
+        _write_output(out_path, text, root)
         click.echo(f"Wrote {out_path}", err=True)
     else:
         click.echo(text)
+
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def _printable(text: str) -> str:
+    """Text from the repository for a terminal: a file name can hold escape sequences that rewrite the screen."""
+    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", text.replace("\n", " "))
 
 
 def _format_table(
@@ -106,7 +143,7 @@ def _format_table(
         lines.append(header)
         lines.append("-" * len(header))
         for f in active:
-            loc = f"{f.file_path}:{f.line_start}"
+            loc = _printable(f"{f.file_path}:{f.line_start}")
             lines.append(
                 f"W{f.migration_wave:<4} {_tier_name(f):<17} {f.algorithm[:14]:<15} "
                 f"{f.risk_score:<6.1f} {loc[:33]:<34} {f.recommended_target}"
@@ -153,7 +190,7 @@ DEFAULT_MAX_SARIF_RESULTS = 5_000  # GitHub Code Scanning hard limit per SARIF r
 
 def _sanitize_md_cell(value: str) -> str:
     """Prevent untrusted filenames/strings from breaking Markdown tables or injecting headings."""
-    return value.replace("\\", "/").replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "'")
+    return md_cell(value)
 
 
 def _truncate_sarif(sarif: dict[str, Any], max_results: int) -> dict[str, Any]:
@@ -195,6 +232,7 @@ def _build_pr_markdown_summary(
     compliance_profile: str,
     is_diff: bool,
     policy_warning: str = "",
+    notes: Sequence[str] = (),
     max_chars: int = MAX_PR_SUMMARY_CHARS,
 ) -> str:
     active = [f for f in findings if not f.is_false_positive]
@@ -219,6 +257,7 @@ def _build_pr_markdown_summary(
             f"- **Scope:** {scope} (`{compliance_profile}`)",
             f"- **Readiness Score:** **{readiness_score:.1f} / 100**",
             f"- **Confirmed Findings:** {len(active)} ({len(tier1)} Tier-1 auto-fixable, {len(tier2)} Tier-2 architectural review, {suppressed_count} suppressed)",
+            *(f"- {note}" for note in notes),
             "",
         ]
     )
@@ -261,6 +300,19 @@ def _build_pr_markdown_summary(
     return rendered
 
 
+def _coverage_notes(scan_result: Any, noise_hidden: int) -> list[str]:
+    """What the results leave out, so that nobody reads "no findings" as "everything was checked"."""
+    notes = []
+    if noise_hidden:
+        notes.append(f"**Hidden:** {noise_hidden} hit(s) in tests, comments or documentation (`--include-noise` shows them)")
+    if scan_result.skipped_files:
+        names = [f"`{md_cell(name)}` ({why})" for name, why in list(scan_result.skipped_files.items())[:5]]
+        more = len(scan_result.skipped_files) - len(names)
+        notes.append(f"**Not scanned:** {len(scan_result.skipped_files)} source file(s): {', '.join(names)}"
+                     + (f" and {more} more" if more else ""))
+    return notes
+
+
 def _candidates_to_findings(
     scan_id: str,
     scan_result: Any,
@@ -269,7 +321,7 @@ def _candidates_to_findings(
 ) -> tuple[list[Finding], int]:
     out: list[Finding] = []
     noise_hidden = 0
-    for c in scan_result.candidates:
+    for c in scan_result.all_candidates:   # not the capped list: many ignored hits could push out a real one
         if c.likely_noise and not include_noise:
             noise_hidden += 1
             continue
@@ -492,13 +544,14 @@ def scan_cmd(
         "suppressed_count": len(suppressed),
         "noise_hidden_count": noise_hidden,
         "test_paths": dict(scan_result.test_paths),
+        "skipped_files": dict(scan_result.skipped_files),
         "gate": gate_res.model_dump(),
         "findings": [f.model_dump(mode="json") for f in confirmed],
     }
 
     if cbom_out:
         cbom = build_cbom(detail)
-        _write_or_echo(json.dumps(cbom, indent=2) + "\n", cbom_out)
+        _write_or_echo(json.dumps(cbom, indent=2) + "\n", cbom_out, root)
 
     if markdown_summary:
         pr_md = _build_pr_markdown_summary(
@@ -509,11 +562,12 @@ def scan_cmd(
             compliance_profile=policy.compliance_profile,
             is_diff=is_diff,
             policy_warning=policy_changed_warning,
+            notes=_coverage_notes(scan_result, noise_hidden),
         )
-        _write_or_echo(pr_md, markdown_summary)
+        _write_or_echo(pr_md, markdown_summary, root)
 
     if metrics_out:
-        _write_or_echo(json.dumps(json_payload, indent=2) + "\n", metrics_out)
+        _write_or_echo(json.dumps(json_payload, indent=2) + "\n", metrics_out, root)
 
     if out_format == "sarif":
         sarif_doc = _truncate_sarif(build_sarif(active_findings, repo_url=repo_url), max_sarif_results)
@@ -533,7 +587,10 @@ def scan_cmd(
             noise_hidden_count=noise_hidden,
         )
 
-    _write_or_echo(rendered, out_path)
+    _write_or_echo(rendered, out_path, root)
+    if scan_result.skipped_files:
+        names = ", ".join(_printable(n) for n in list(scan_result.skipped_files)[:5])
+        click.echo(f"Warning: {len(scan_result.skipped_files)} source file(s) were not scanned: {names}", err=True)
     if not gate_res.passed:
         if out_path or out_format != "table":  # the table on screen already lists them
             click.echo("Policy gate failed:", err=True)
@@ -689,7 +746,7 @@ def fix_cmd(
             updated_findings.append(
                 f.model_copy(
                     update={
-                        "patch_diff": outcome.patch_diff,
+                        "patch_diff": outcome.patch_diff[:200],   # only shows that there is one; each covers the whole file
                         "verification_json": outcome.verification,
                     }
                 )
@@ -896,6 +953,8 @@ def tls_probe_cmd(domain: str, port: int, require_pqc: bool, no_legacy: bool, as
 def init_cmd(path: Path, force: bool) -> None:
     """Create quantumpatch.yaml, a settings file for your rules."""
     target = path.resolve() / "quantumpatch.yaml"
+    if target.is_symlink():
+        raise click.ClickException(f"Refusing to write {target}: it is a symbolic link.")
     if target.exists() and not force:
         raise click.ClickException(f"{target} already exists (pass --force to overwrite)")
     target.write_text(render_starter_policy_yaml(), encoding="utf-8")

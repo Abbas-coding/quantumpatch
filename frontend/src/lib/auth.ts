@@ -4,6 +4,7 @@ import { ApiError, request } from "@/lib/http";
 
 export interface SetupStatus {
   needs_setup: boolean;
+  setup_token_required?: boolean;
   signup_mode: "invite_only" | "open";
   providers: { password: boolean; github: boolean };
   email_enabled: boolean;
@@ -57,6 +58,7 @@ export async function authenticate(entry: AuthEntry, form: FormData) {
     email: text("email").trim(),
     password: text("password"),
     ...(entry === "/login" ? {} : { name: text("name").trim(), org_name: text("org_name").trim() }),
+    ...(text("setup_token") ? { setup_token: text("setup_token").trim() } : {}),
   };
   await request(`/api/auth${entry}`, { method: "POST", body: JSON.stringify(credentials) });
   // A successful POST alone doesn't confirm that the browser accepted the cookies.
@@ -115,7 +117,7 @@ export async function acceptInvite(token: string, account?: { name: string; pass
   return session?.auth_method === "session" && session.active_org?.id === result.org_id;
 }
 
-export type GitHubIntent = { intent: "link" } | { intent: "invite"; invite_token: string };
+export type GitHubIntent = { intent: "link"; current_password?: string } | { intent: "invite"; invite_token: string };
 
 export async function startGitHub(intent: GitHubIntent) {
   const next = intent.intent === "link" ? "/settings/account" : "/app";
