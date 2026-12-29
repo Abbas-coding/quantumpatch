@@ -4,7 +4,7 @@ Runs deterministic Post-Quantum Cryptography scanning in GitHub Actions, exports
 
 Licensed under **Apache-2.0** (see [`../LICENSE`](../LICENSE)).
 
-> **Pre-release status:** Not yet published to the GitHub Marketplace while the project name is being finalized. Reference the action via `Abbas-coding/quantumpatch/integrations/github-action@main` (or pin a commit SHA).
+> **Pre-release status:** Not on the GitHub Marketplace yet. Reference the action via `Abbas-coding/quantumpatch/integrations/github-action@main` (or pin a commit SHA).
 
 ## Quickstart (PR diff gate)
 
@@ -129,7 +129,7 @@ The Action treats pull-request contents and fork contributions as **untrusted**:
 
 ## Planned `v1` Marketplace release layout (not published yet)
 
-GitHub Marketplace listings require `action.yml` at the **root** of the published repository. When the final project name is locked and PyPI packages are published, the `v1` release layout will be:
+GitHub Marketplace listings require `action.yml` at the **root** of the published repository. The `v1` release layout will be:
 
 1. **Dedicated action repository** (or release branch synced from `integrations/github-action/`) with `action.yml`, `README.md`, and `LICENSE` at the repository root, installing the pinned PyPI release of `quantumpatch`.
 2. **Semantic tags + floating major tag:**

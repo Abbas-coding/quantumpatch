@@ -1,64 +1,58 @@
-# QuantumPatch CLI (`quantumpatch`)
+# QuantumPatch
 
-Deterministic Post-Quantum Cryptography (PQC) scanner, policy gate, CycloneDX 1.6 CBOM exporter, SARIF 2.1.0 generator, Tier-1 auto-remediator, and live TLS `X25519MLKEM768` probe.
+**Find the encryption in your code that quantum computers will break, and fix the parts that are safe to fix.**
 
-## Install
+Someone can record encrypted traffic today and read it years from now, when quantum computers can break it. NIST
+deprecates RSA and elliptic-curve cryptography after 2030 and disallows them after 2035
+([NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)). The hard part is knowing where you use them. This tells you.
 
-Not on PyPI yet, so install it from GitHub. You need Python 3.11+ and git.
+## Try it
 
-With [uv](https://docs.astral.sh/uv/) (its own isolated environment, `quantumpatch` on your `PATH`):
-
-```bash
-uv tool install --with "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
-  "quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
-```
-
-Or with pip, inside a virtual environment:
+No account, no AI, and your code never leaves your computer. You need Python 3.11 or newer. With
+[uv](https://docs.astral.sh/uv/getting-started/installation/), nothing to install:
 
 ```bash
-pip install "quantumpatch-engine[parsers] @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine" \
-  "quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli"
+uvx quantumpatch scan .
 ```
 
-## Usage
-
-Start with `quantumpatch scan .` in a repository: no account, no AI, and nothing leaves your machine. It only reads.
+Or install it:
 
 ```bash
-quantumpatch scan .                     # what's there, most urgent first
-quantumpatch fix . --dry-run            # which safe (Tier 1) fixes would be made
-quantumpatch fix .                      # make them; review with `git diff`
-quantumpatch init .                     # add a policy file: quantumpatch.yaml
+pipx install quantumpatch        # or: uv tool install quantumpatch, or: pip install quantumpatch
 ```
 
-Everything else:
+## What it can do
 
 ```bash
-quantumpatch scan . --format sarif --out results.sarif --cbom-out cbom.json
-quantumpatch scan . --diff origin/main...HEAD --fail-on-tier1    # only what a branch changed
-quantumpatch cbom . --out cbom.json --validate
-quantumpatch deps .
-quantumpatch tls-probe cloudflare.com --require-pqc
+quantumpatch scan .                          # what's there, most urgent first (only reads)
+quantumpatch fix . --dry-run                 # which simple fixes would be made
+quantumpatch fix .                           # make them; review with `git diff`
+quantumpatch scan . --diff origin/main...HEAD --fail-on-tier1    # stop new problems in your CI
+quantumpatch tls-probe example.com           # is this website ready?
+quantumpatch deps .                          # are your libraries ready?
+quantumpatch cbom . --out cbom.json          # an inventory for an audit (CycloneDX 1.6)
+quantumpatch init .                          # a settings file for your own rules
 ```
 
-**Exit codes:** `0` fine, `1` a policy gate failed (the reasons are printed) or something went wrong, `2` wrong usage. So
-`scan` can fail a CI job by itself: with gates from `quantumpatch.yaml`, or `--fail-on-tier1`, `--fail-on-severity`,
-`--fail-on-wave` and `--min-score`.
+`fix` only makes simple, rule-based replacements, and checks each one. If stored data or another system depends on the
+old algorithm, it refuses and explains how to migrate instead.
 
-**Hidden by default:** hits in tests, comments and documentation. `--include-noise` shows them.
+## Guides
+
+- [Understanding your results](https://github.com/Abbas-coding/quantumpatch/blob/main/docs/results.md): what the list means and what to do first. No cryptography knowledge needed
+- [Command line guide](https://github.com/Abbas-coding/quantumpatch/blob/main/docs/cli.md): every command and option
+- [Settings file](https://github.com/Abbas-coding/quantumpatch/blob/main/docs/policy.md): ignore folders, accept a risk, fail a build
+- [In your CI](https://github.com/Abbas-coding/quantumpatch/blob/main/docs/ci.md): GitHub, GitLab and others
+- [The web app and everything else](https://github.com/Abbas-coding/quantumpatch)
+
+QuantumPatch is early (0.x): commands and output can still change. Something wrong or missing?
+[Tell us](https://github.com/Abbas-coding/quantumpatch/issues/new/choose).
 
 ## Docker image
 
-Build the multi-stage, non-root CLI image from the repository root:
+Build the image from the repository root and scan a folder, read-only and without any network:
 
 ```bash
 docker build -f packages/cli/Dockerfile -t quantumpatch-cli:local .
-```
-
-Run an offline scan against any local repository mounted read-only:
-
-```bash
 docker run --rm --network none -v "$PWD:/workspace:ro" quantumpatch-cli:local scan /workspace
 ```
-
-The container runs as unprivileged user `quantumpatch` (UID `10001`), uses a digest-pinned Python base image, bundles the Tree-sitter parsers offline, and has no network-dependent entrypoint.

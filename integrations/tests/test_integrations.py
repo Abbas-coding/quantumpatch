@@ -240,9 +240,9 @@ def test_release_workflow_and_hygiene_script(tmp_path: Path) -> None:
     for required_job in ("verify-and-test", "build-packages", "build-cli-docker", "publish-testpypi", "publish-pypi"):
         assert required_job in jobs
 
-    # Real PyPI publishing stays off until the TestPyPI trial has worked, and uses Trusted Publishing (no tokens)
+    # Real PyPI publishing only happens for a version tag, and uses Trusted Publishing (no tokens)
     pypi_job = jobs["publish-pypi"]
-    assert pypi_job["if"] == "${{ false }}"
+    assert pypi_job["if"] == "${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}"
     assert pypi_job["permissions"]["id-token"] == "write"
     release_text = release_yml.read_text(encoding="utf-8")
     assert "PYPI_API_TOKEN" not in release_text

@@ -1,35 +1,32 @@
 # Changelog
 
-All notable changes to the QuantumPatch packages (`quantumpatch`, the command line; `quantumpatch-engine`; and `quantumpatch-mcp`) are documented in this file.
+All notable changes to QuantumPatch: the packages `quantumpatch` (the command line), `quantumpatch-engine` and `quantumpatch-mcp`, and the self-hosted web app images. They all share one version number.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and all three packages share a single [Semantic Versioning](https://semver.org/) version number.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/). While the version starts with 0, minor releases may change commands, output formats and settings.
 
 ## [Unreleased]
 
-### Changed
-- The command line package is called `quantumpatch` (it was `quantumpatch-cli` before anything was published).
-- The CLI and the MCP server install the Tree-sitter parsers by default (the engine keeps them optional).
+## [0.1.0] - 2026-12-23
 
-### Fixed
-- SARIF reports linked to an unrelated GitHub account; they now link to this project. CBOMs carry the real QuantumPatch version, and no longer invent a repository address for local folders.
-- CLI: a failed policy gate is explained even when the report goes to a file, and written files are named.
-- MCP: tools say what was wrong with a call instead of only "Error executing tool".
+First public release (alpha).
 
 ### Added
-- Install instructions for the CLI and the MCP server.
-- Self-hosted images for Intel/AMD and ARM (`.github/workflows/images.yml`), started from one file (`deploy/compose.yml`, guide in `deploy/README.md`); each image must pass `deploy/smoke_test.py` before it is published.
-- Dry-run release workflow (`.github/workflows/release.yml`) with unified version verification, wheel/sdist builds, `twine check --strict`, GitHub build provenance attestations, and PyPI Trusted Publishing setup (real PyPI publishing remains disabled until final project naming is confirmed).
-- Non-root, multi-stage, digest-pinned CLI container image (`packages/cli/Dockerfile`).
-- Release hygiene verifier (`integrations/release/check_release.py`) enforcing unified versions across `engine`, `cli`, and `mcp` plus clean wheel contents.
+- **Scanner:** quantum-vulnerable and weak cryptography in Python, JS/TS, Go, Java, Kotlin, C#, C/C++, PHP and Ruby, in nginx, Terraform and Kubernetes settings, in keys and certificates, and in dependencies. Works offline and without AI.
+- **Reports:** CycloneDX 1.6 CBOM, SARIF 2.1.0, a readiness score and migration waves.
+- **Safe fixes (Tier 1):** rule-based, checked by syntax and a re-scan, and optionally built and tested in a network-less Docker sandbox.
+- **Tier 2a (preview):** hybrid post-quantum key exchange (`X25519MLKEM768`) for nginx, Go and OpenSSL settings.
+- **Tier 2b (beta):** AI-written migrations of a Go service's own signatures to ML-DSA, off by default and always a separate pull request to review.
+- **`quantumpatch`** on the command line, with policy gates for CI, and a live TLS probe.
+- **`quantumpatch-mcp`** for Claude Code, Cursor and other agents, local or shared by a team over HTTP.
+- **Self-hosted web app** for a team: images for Intel/AMD and ARM, started from one file ([guide](deploy/README.md)). Findings, AI triage with your own provider, fixes and GitHub pull requests.
+- GitHub Action, GitLab CI template, and plugins for Claude Code, Codex and Antigravity (from this repository).
 
 ### Security
-- **Supply chain & CI:** least-privilege `permissions: contents: read`, 40-char SHA-pinned GitHub Actions, digest-pinned Docker base images, CodeQL, `pip-audit`, `npm audit`, full-history Gitleaks secret scanning, and report-only Trivy scans.
-- **CI integrations:** base-branch `quantumpatch.yaml` enforcement (covering `gates`, `suppressions`, and `tier2`), `--` path safety, graceful fork-PR handling, SARIF 5,000-result cap, and Markdown comment sanitization/truncation.
-- **Distribution packages:** MCP Streamable HTTP `Origin` validation, 1 MiB body-size cap (including chunked bodies), per-API-key rate limiting, no API-key logging, optional `--allowed-roots` workspace jail, CLI `fix` symlink/path-escape rejection and broken-Docker resilience, and hardened fail-open plugin post-edit hooks.
-- **Engine TLS probe:** pinned TLS connections to the DNS-validated IP addresses to prevent DNS rebinding.
+- Packages and images are built by GitHub Actions from this repository and carry signed provenance; no upload tokens exist.
+- The MCP server over HTTP needs an API key, checks the request's origin, and limits size and rate; `--allowed-roots` restricts which folders it can read.
+- The TLS probe only connects to public addresses it has checked.
 
-## [0.1.0] - 2026-12-20
-
-### Added
-- Initial open-source release of `quantumpatch-engine`, `quantumpatch`, `quantumpatch-mcp` (stdio + authenticated Streamable HTTP), multi-agent plugins (Claude Code, Codex, Antigravity), GitHub Action, and GitLab CI template (Apache-2.0).
-- Tree-sitter AST + regex PQC scanner (Python, JS/TS, Go, Java, Kotlin, C#, C/C++), Tier-1 deterministic codemods with Docker sandbox verification, Tier-2a/2b/2c migration assessments, CycloneDX 1.6 CBOM, SARIF 2.1.0, and live TLS 1.3 `X25519MLKEM768` probing.
+### Known limits
+- The web app scans public GitHub repositories only; use the command line for private code.
+- Tier 2b needs Docker next to the API, so it doesn't run inside the published web app images.
+- Only tested on Linux so far; reports from macOS and Windows are welcome.

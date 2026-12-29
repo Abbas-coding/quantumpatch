@@ -351,10 +351,10 @@ def _cli_version() -> str:
         return "0.1.0"
 
 
-@click.group()
+@click.group(epilog="\b\nStart with:  quantumpatch scan .\nGuide:       https://github.com/Abbas-coding/quantumpatch/blob/main/docs/cli.md")
 @click.version_option(version=_cli_version(), prog_name="quantumpatch")
 def cli() -> None:
-    """QuantumPatch: Post-Quantum Cryptography scanner, auto-fix verifier, CBOM & TLS probe."""
+    """Find encryption that quantum computers will break, and fix the parts that are safe to fix."""
 
 
 @cli.command("scan")
@@ -415,7 +415,7 @@ def scan_cmd(
     policy_changed_warning: str,
     repo_url: str,
 ) -> None:
-    """Run a deterministic PQC scan (full workspace or git diff) with policy gates."""
+    """List weak and quantum-breakable encryption, most urgent first."""
     root = path.resolve()
     try:
         policy = load_policy(root, config_path=config_path)
@@ -597,7 +597,7 @@ def fix_cmd(
     as_json: bool,
     sandbox: bool,
 ) -> None:
-    """Apply verified deterministic Tier-1 PQC upgrades in a local workspace."""
+    """Make the simple, safe replacements, and check each one."""
     root = path.resolve()
     try:
         policy = load_policy(root, config_path=config_path)
@@ -813,7 +813,7 @@ def cbom_cmd(
     include_noise: bool,
     validate: bool,
 ) -> None:
-    """Export and optionally validate a CycloneDX 1.6 Cryptographic Bill of Materials."""
+    """Write an inventory of your cryptography for an audit (CBOM)."""
     root = path.resolve()
     scan_res = scan_repo_detailed(root, max_candidates=10_000, per_algorithm_cap=10_000)
     raw_findings, _noise_hidden = _candidates_to_findings("cli", scan_res, include_noise=include_noise)
@@ -839,7 +839,7 @@ def cbom_cmd(
 @click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
 def deps_cmd(path: Path, as_json: bool) -> None:
-    """Audit cryptographic dependencies & lockfiles for PQC readiness."""
+    """Check whether your cryptography libraries are ready."""
     root = path.resolve()
     audit = audit_repo_dependencies("cli", str(root))
     if as_json:
@@ -863,7 +863,7 @@ def deps_cmd(path: Path, as_json: bool) -> None:
 @click.option("--no-legacy", is_flag=True, default=False, help="Exit non-zero if TLS 1.0 or TLS 1.1 is accepted.")
 @click.option("--json", "as_json", is_flag=True, default=False, help="Emit JSON output.")
 def tls_probe_cmd(domain: str, port: int, require_pqc: bool, no_legacy: bool, as_json: bool) -> None:
-    """Probe a live endpoint for TLS 1.3 + X25519MLKEM768 hybrid key exchange."""
+    """Check whether a live website uses quantum-safe encryption."""
     try:
         result = probe_tls_sync(domain=domain, port=port)
     except TLSProbeError as exc:
@@ -894,7 +894,7 @@ def tls_probe_cmd(domain: str, port: int, require_pqc: bool, no_legacy: bool, as
 @click.argument("path", default=".", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, default=False, help="Overwrite an existing quantumpatch.yaml.")
 def init_cmd(path: Path, force: bool) -> None:
-    """Create a starter `quantumpatch.yaml` policy-as-code file."""
+    """Create quantumpatch.yaml, a settings file for your rules."""
     target = path.resolve() / "quantumpatch.yaml"
     if target.exists() and not force:
         raise click.ClickException(f"{target} already exists (pass --force to overwrite)")

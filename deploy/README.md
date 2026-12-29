@@ -1,7 +1,6 @@
 # Self-hosting QuantumPatch
 
-> **Before the first release (0.1.0)** only the test version, `edge`, is published. That's why the steps below set
-> `QP_VERSION=edge`. It changes without notice.
+This page is for whoever looks after the server; [the web app guide](../docs/web-app.md) is for the people using it.
 
 Run QuantumPatch for **your own team**, from ready-made images: nothing to build, one file to download. It isn't
 hardened for hosting strangers' organizations side by side.
@@ -16,7 +15,6 @@ curl -fsSLO https://raw.githubusercontent.com/Abbas-coding/quantumpatch/main/dep
 
 (umask 077; printf 'QP_SECRET_KEY=%s\nQP_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
   "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env)
-echo "QP_VERSION=edge" >> .env
 
 docker compose up -d
 ```
@@ -40,7 +38,7 @@ Add these to `.env`, then run `docker compose up -d` again:
 |---|---|
 | `QP_SITE_ADDRESS`, `QP_PUBLIC_URL` | Your domain, e.g. `qp.example.com` and `https://qp.example.com`. Caddy then gets an HTTPS certificate by itself (ports 80 and 443 must be reachable) |
 | `QP_HTTP_PORT` | Another port if 80 is taken, e.g. `8080`. Also set `QP_PUBLIC_URL=http://localhost:8080` |
-| `QP_VERSION` | Stay on one version, e.g. `0.1.0`. Default: `latest`, the newest release |
+| `QP_VERSION` | Stay on one version, e.g. `0.1.0`. Default: `latest`, the newest release. `edge` is the unreleased test version |
 
 Sign-up is by invitation unless you set `QP_SIGNUP_MODE=open` in `settings.env` (below). Without email set up, admins
 share invite links themselves, and a forgotten password is reset on the server:
