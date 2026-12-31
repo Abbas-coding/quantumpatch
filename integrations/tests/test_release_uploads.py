@@ -46,3 +46,33 @@ def test_each_upload_takes_exactly_its_own_files(job: str, tmp_path: Path) -> No
         assert files == [f"{entry['package'].replace('-', '_')}-1.2.3-py3-none-any.whl", f"{entry['package'].replace('-', '_')}-1.2.3.tar.gz"]
         uploaded += files
     assert sorted(uploaded) == sorted(built)
+
+
+@pytest.mark.parametrize(("workflow", "job"), [("release", "verify-and-test"), ("images", "plan")])
+def test_a_release_tag_must_be_on_main(workflow: str, job: str, tmp_path: Path) -> None:
+    """Runs the workflows' own check in a real repository: publishing can't be undone."""
+    steps = yaml.safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8"))["jobs"][job]["steps"]
+    checkout, guard = steps[0], steps[1]
+    assert checkout["with"]["fetch-depth"] == 0 and guard["if"] == "${{ startsWith(github.ref, 'refs/tags/') }}"
+
+    def git(*args: str, cwd: Path) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    origin.mkdir()
+    git("init", "-q", "-b", "main", ".", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "one", cwd=origin)
+    released = git("rev-parse", "HEAD", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "two", cwd=origin)            # main moved on: still fine
+    git("switch", "-q", "-c", "feature", cwd=origin)
+    git("commit", "-q", "--allow-empty", "-m", "unreviewed", cwd=origin)
+    unreviewed = git("rev-parse", "HEAD", cwd=origin)
+    git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+
+    def run(sha: str) -> int:
+        return subprocess.run(["bash", "-e", "-c", guard["run"]], cwd=clone, env={"PATH": "/usr/bin:/bin", "GITHUB_SHA": sha},
+                              check=False, capture_output=True).returncode
+
+    assert run(released) == 0
+    assert run(unreviewed) == 1

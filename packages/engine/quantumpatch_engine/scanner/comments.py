@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import ast
 import io
+import sys
 import tokenize
+from bisect import bisect_right
 from dataclasses import dataclass
 
 Span = tuple[int, int]  # [start, end) column range on one line
@@ -41,7 +43,7 @@ SYNTAX: dict[str, _Syntax] = {
     "c": _C_LIKE,
     "cpp": _C_LIKE,
     "go": _Syntax(line=("//",), block=(("/*", "*/"),), quotes="'\"`", multiline_quotes="`"),
-    "php": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes="'\""),
+    "php": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes="'\"", multiline_quotes="'\""),
     "ruby": _Syntax(line=("#",), quotes="'\""),
     "xml": _Syntax(block=(("<!--", "-->"),)),
     "terraform": _Syntax(line=("//", "#"), block=(("/*", "*/"),), quotes='"'),
@@ -74,7 +76,11 @@ class CommentMap:
         return self._spans.get(lineno, [])
 
     def in_comment(self, lineno: int, col: int) -> bool:
-        return any(start <= col < end for start, end in self._spans.get(lineno, ()))
+        spans = self._spans.get(lineno, ())
+        if len(spans) > 50:   # they are in order: look only at those starting nearest before `col`
+            at = bisect_right(spans, (col, sys.maxsize))
+            spans = spans[max(0, at - 2):at]
+        return any(start <= col < end for start, end in spans)
 
 
 def _python_spans(text: str, lines: list[str]) -> dict[int, list[Span]]:
@@ -83,20 +89,29 @@ def _python_spans(text: str, lines: list[str]) -> dict[int, list[Span]]:
         for tok in tokenize.generate_tokens(io.StringIO(text).readline):
             if tok.type == tokenize.COMMENT:
                 spans.setdefault(tok.start[0], []).append((tok.start[1], tok.end[1]))
-    except (tokenize.TokenError, IndentationError, SyntaxError):
+    except (tokenize.TokenError, SyntaxError, RecursionError, MemoryError):
         # Can't tokenize: fall back to whole-line `#` comments.
         return {i: [(0, len(s))] for i, s in enumerate(lines, start=1) if s.lstrip().startswith("#")}
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return spans
     for node in ast.walk(tree):
         # Docstrings and other bare string statements are documentation, not code.
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            for lineno in range(node.lineno, (node.end_lineno or node.lineno) + 1):
-                if 0 < lineno <= len(lines):
-                    spans.setdefault(lineno, []).append((0, len(lines[lineno - 1])))
+            last = node.end_lineno or node.lineno
+            for lineno in range(node.lineno, last + 1):
+                if 0 < lineno <= len(lines):   # only the string itself: `"""x"""; md5(y)` still runs md5
+                    line = lines[lineno - 1]
+                    start = _column(line, node.col_offset) if lineno == node.lineno else 0
+                    end = _column(line, node.end_col_offset or 0) if lineno == last else len(line)
+                    spans.setdefault(lineno, []).append((start, end))
     return spans
+
+
+def _column(line: str, utf8_offset: int) -> int:
+    """ast counts columns in UTF-8 bytes."""
+    return utf8_offset if line.isascii() else len(line.encode("utf-8")[:utf8_offset].decode("utf-8", "ignore"))
 
 
 def _string_end(line: str, start: int, quote: str) -> int:
@@ -113,8 +128,9 @@ def _string_end(line: str, start: int, quote: str) -> int:
 
 
 def _regex_end(line: str, start: int) -> int:
-    """Index just past a JS regex literal starting at `start`, or -1 if there isn't one."""
-    before = line[:start].rstrip()
+    """Index just past a JS regex literal starting at `start`, -1 if it isn't one (a division), or -2 if it
+    never closes on this line."""
+    before = line[max(0, start - 64):start].rstrip()
     if before and before[-1] not in _REGEX_PRECEDERS:
         words = before.split()
         if not words or words[-1] not in _REGEX_KEYWORDS:
@@ -135,7 +151,7 @@ def _regex_end(line: str, start: int) -> int:
                 i += 1
             return i
         i += 1
-    return -1
+    return -2
 
 
 def _template_end(line: str, start: int) -> tuple[int, bool]:
@@ -157,6 +173,7 @@ def _template_end(line: str, start: int) -> tuple[int, bool]:
 
 def _lex(lines: list[str], syn: _Syntax, ruby: bool = False) -> dict[int, list[Span]]:
     spans: dict[int, list[Span]] = {}
+    opened_at: tuple[int, int] | None = None   # where the block comment we are in starts
     block_close: str | None = None    # inside a block comment that closes with this
     open_quote: str | None = None     # inside a multi-line string opened with this (not JS templates)
     templates = "`" if syn.regex_literals else ""
@@ -168,6 +185,7 @@ def _lex(lines: list[str], syn: _Syntax, ruby: bool = False) -> dict[int, list[S
     for lineno, line in enumerate(lines, start=1):
         out: list[Span] = []
         i, n = 0, len(line)
+        regex_possible = syn.regex_literals
 
         if ruby and (block_close is not None or line.startswith("=begin")):  # =begin ... =end
             block_close = None if line.startswith("=end") else "=end"
@@ -207,7 +225,7 @@ def _lex(lines: list[str], syn: _Syntax, ruby: bool = False) -> dict[int, list[S
                 end = line.find(opened[1], i + len(opened[0]))
                 if end < 0:
                     out.append((i, n))
-                    block_close = opened[1]
+                    block_close, opened_at = opened[1], (lineno, i)
                     break
                 out.append((i, end + len(opened[1])))
                 i = end + len(opened[1])
@@ -232,12 +250,17 @@ def _lex(lines: list[str], syn: _Syntax, ruby: bool = False) -> dict[int, list[S
                     break  # an unclosed ordinary string ends with the line
                 i = end
                 continue
-            elif ch == "/" and syn.regex_literals:
+            elif ch == "/" and regex_possible:
                 end = _regex_end(line, i)
                 if end > 0:
                     i = end
                     continue
+                regex_possible = end != -2   # nothing closes here: don't look again at every slash
             i += 1
         if out:
             spans[lineno] = out
+    if block_close is not None and opened_at is not None:
+        # Nothing closes it, so it wasn't a comment (the opener was inside a string this lexer doesn't know, such as
+        # a heredoc), or the file doesn't compile. Hiding the rest of the file would be the wrong way to be wrong.
+        spans = {no: found for no, found in spans.items() if no < opened_at[0]}
     return spans

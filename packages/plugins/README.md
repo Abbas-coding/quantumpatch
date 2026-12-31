@@ -18,10 +18,10 @@ The three coding agents share the same MCP server (`quantumpatch-mcp`) and PQC m
 
 ## Quick install
 
-First install the engine and MCP server once:
+First install the MCP server once:
 
 ```bash
-pip install "./packages/engine[parsers]" ./packages/mcp
+pipx install quantumpatch-mcp      # or: uv tool install quantumpatch-mcp
 ```
 
 Then load the plugin for your agent:

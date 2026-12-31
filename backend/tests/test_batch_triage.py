@@ -15,7 +15,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from quantumpatch_engine.llm.router import LLMConfig, LLMRouter
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app import db
 from app.db import triage_cache
@@ -234,7 +234,10 @@ async def test_an_exhausted_budget_sends_batches_to_local_heuristics(tmp_path: P
                                                                      monkeypatch) -> None:
     from app.llm_access import OrgLLM
 
-    monkeypatch.setattr(OrgLLM, "usable", lambda self, telemetry=None: False)
+    async def used_up(self, *_args) -> bool:
+        return False
+
+    monkeypatch.setattr(OrgLLM, "check", used_up)
     make_repo(tmp_path)
     _, candidates, findings = await analyse(tmp_path)
     assert ai.prompts == [] and singles == [] and len(findings) == len(candidates)
@@ -244,3 +247,20 @@ async def test_an_exhausted_budget_sends_batches_to_local_heuristics(tmp_path: P
 def test_batch_size_setting(monkeypatch, raw, size) -> None:
     monkeypatch.setenv("QP_AI_TRIAGE_BATCH", raw) if raw else monkeypatch.delenv("QP_AI_TRIAGE_BATCH", raising=False)
     assert batch_triage.batch_size() == size
+
+
+@pytest.mark.parametrize(("dismissed", "stored"), [(True, 1), (False, 2)])
+async def test_copies_the_ai_never_saw_dont_inherit_a_dismissal(tmp_path: Path, ai: ScriptedAI, singles,
+                                                                dismissed: bool, stored: int) -> None:
+    line = "import hashlib\netag = hashlib.md5(body).hexdigest()\n"
+    (tmp_path / "a.py").write_text(line)
+    (tmp_path / "b.py").write_text(line)
+    ai.answer = lambda prompt: ScriptedAI.verdict_for_every_id(prompt).replace(
+        '"is_false_positive": false', f'"is_false_positive": {json.dumps(dismissed)}')
+    await db.init_db()
+    org = await db.create_org("copies", "copies")
+    await analyse(tmp_path, org_id=org["id"])
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        rows = (await session.execute(select(TriageVerdict))).scalars().all()
+    assert len(ai.prompts) == 1 and len(rows) == stored

@@ -680,7 +680,7 @@ export const api = {
       return {
         scan_id: id,
         badge_markdown: `![QuantumPatch Readiness](https://img.shields.io/badge/QuantumPatch_PQC-${score}%2F100-e8a948)`,
-        workflow_yaml: `name: QuantumPatch PQC Readiness Gate\non:\n  pull_request:\n    branches: [ main ]\njobs:\n  pqc-audit:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n      - uses: actions/setup-python@v5\n        with:\n          python-version: "3.13"\n      - run: pip install \"quantumpatch-engine @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/engine\" \"quantumpatch @ git+https://github.com/Abbas-coding/quantumpatch.git#subdirectory=packages/cli\"\n      - run: quantumpatch scan . --format sarif --out quantumpatch-results.sarif --fail-on-tier1\n`,
+        workflow_yaml: `name: QuantumPatch PQC Readiness Gate\non:\n  pull_request:\n    branches: [ main ]\n    types: [ opened, synchronize, reopened, edited ]\njobs:\n  pqc-audit:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n        with:\n          fetch-depth: 0\n      - uses: Abbas-coding/quantumpatch/integrations/github-action@v0.1.0\n        with:\n          diff: refs/remotes/origin/\${{ github.base_ref }}...HEAD\n          fail-on-tier1: "true"\n`,
       };
     }
     return request<CIConfigResponse>(`/api/scans/${encodeURIComponent(id)}/ci-config`);

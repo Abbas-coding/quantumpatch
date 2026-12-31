@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func, select
+
 from app.db._util import new_id, now_iso
 from app.db.session import _get_sessionmaker
 from app.models import (
@@ -76,6 +78,12 @@ async def create_org(name: str, slug: str, plan: str = "free") -> dict[str, Any]
         "monthly_llm_budget_usd": org.monthly_llm_budget_usd,
         "created_at": org.created_at,
     }
+
+
+async def count_orgs() -> int:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        return int(await session.scalar(select(func.count()).select_from(Organization)) or 0)
 
 
 async def get_org(org_id: str) -> dict[str, Any] | None:

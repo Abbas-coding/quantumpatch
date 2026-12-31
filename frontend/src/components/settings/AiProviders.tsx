@@ -79,6 +79,12 @@ export function AiProviders() {
                   Fast: <code>{p.fast_model}</code> · Strong: <code>{p.strong_model}</code> ·{" "}
                   {p.has_key ? <>Key <code>{p.key_last4 ? `••••${p.key_last4}` : "••••"}</code></> : "No key"}
                 </p>
+                {p.needs_review_of && (
+                  <p role="alert" className="mt-1 text-sm text-brass">
+                    Set up by {p.needs_review_of}, who is no longer an admin here. Your code is sent to this address, so
+                    check it and the key, then choose Edit and save to confirm. Until then a server of their own isn’t used.
+                  </p>
+                )}
                 {limitsText(p) && <p className={secondary}>{limitsText(p)}</p>}
                 <p className={`mt-1 text-sm ${tones[status.tone]}`} title={p.last_test_message ?? undefined}>
                   {status.text}{p.last_test_ok === false && p.last_test_message ? `: ${p.last_test_message}` : ""}

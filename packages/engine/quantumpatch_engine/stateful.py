@@ -21,10 +21,13 @@ users' logins, an extra review costs a few minutes.
 
 from __future__ import annotations
 
+import functools
+import itertools
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from quantumpatch_engine.scanner.limits import bound_lines
 from quantumpatch_engine.scanner.rules import PASSWORD_NAME
 
 HASHES = {"MD5", "SHA-1"}
@@ -95,6 +98,7 @@ _FUNC_DEF = re.compile(
     r"|(?:[\w:*&<>]+\s+)+\**(\w+)\s*\([^;]*\)\s*\{?\s*$"                  # C / C++
     r")"
 )
+_MAX_DEF_LINE = 400   # characters; the pattern above backtracks, so longer lines aren't tried
 _KEYWORDS = {"if", "for", "while", "switch", "catch", "return", "else", "new", "sizeof", "elif", "with"}
 
 _INTEROP = re.compile(
@@ -156,7 +160,7 @@ def _block(lines: list[str], first: int, last: int) -> tuple[int, int, str | Non
     start, name = None, None
     for idx in range(first - 1, max(-1, first - 151), -1):
         text = lines[idx]
-        m = _FUNC_DEF.match(text)
+        m = _FUNC_DEF.match(text) if len(text) <= _MAX_DEF_LINE else None
         if m and _func_name(m) and (idx == first - 1 or len(text) - len(text.lstrip()) < target_indent):
             start, name = idx, _func_name(m)
             break
@@ -186,6 +190,18 @@ def _block(lines: list[str], first: int, last: int) -> tuple[int, int, str | Non
     if end <= last:  # braces inside regexes or strings ended the "function" early: use a window instead
         end = min(len(lines), last + 40)
     return start, end, name
+
+
+@functools.lru_cache(maxsize=4)
+def _lines(text: str) -> list[str]:
+    """The file's lines (don't change the list). Kept because a file is asked about once for each of its findings."""
+    return bound_lines(text).splitlines()
+
+
+@functools.lru_cache(maxsize=4)
+def _first_decrypts(text: str) -> list[int]:
+    """The first two lines (from 0) that decrypt something."""
+    return list(itertools.islice((i for i, line in enumerate(_lines(text)) if _DECRYPT.search(line)), 2))
 
 
 def _code(text: str) -> str:
@@ -257,7 +273,7 @@ def _classify(content: str, *, algorithm: str, line_start: int, line_end: int | 
               memo: dict | None = None) -> DataImpact:
     """classify_data_impact, with the repository's file texts already read (`files`, path -> text) and a
     per-scan cache of caller lookups (`memo`), for whole-repository scans."""
-    lines = content.splitlines()
+    lines = _lines(content)
     if not 0 < line_start <= len(lines):
         return DataImpact("", "the finding's line is not in the file")
     last = min(max(line_end or line_start, line_start), len(lines))
@@ -299,7 +315,7 @@ def _classify(content: str, *, algorithm: str, line_start: int, line_end: int | 
             return _stored("the hash is computed in SQL against stored rows", [ev(line_start - 1)])
     else:
         # Ciphers: anything encrypted here and decrypted later is stored (or sent) ciphertext.
-        dec = next((i for i, text in enumerate(lines) if _DECRYPT.search(text) and i != line_start - 1), None)
+        dec = next((i for i in _first_decrypts(content) if i != line_start - 1), None)
         if dec is not None:
             return _stored("data encrypted with this cipher is decrypted later: existing ciphertext needs the old "
                            "cipher", [ev(dec)], "ciphertext")
@@ -360,6 +376,8 @@ def _classify(content: str, *, algorithm: str, line_start: int, line_end: int | 
         key = (str(repo_root), func)
         if memo is not None and key in memo:
             found = memo[key]
+        elif memo is not None and len(memo) >= _MAX_CALLER_LOOKUPS:   # each one reads the repository
+            return _stored(f"too many helpers like {func}() to check who calls each one", [ev(line_start - 1)], plan)
         else:
             found = _caller_evidence(Path(repo_root), func, file_path, files)
             if memo is not None:
@@ -384,6 +402,9 @@ def _repo_texts(root: Path):
         yield path.relative_to(root).as_posix(), _read_text(path)
 
 
+_MAX_CALLER_LOOKUPS = 1_000   # per scan
+
+
 def _caller_evidence(root: Path, func: str, self_path: str,
                      files: dict[str, str] | None = None) -> tuple[str, str, str] | None:
     """The first call of `func(...)` elsewhere whose context stores or compares its result, or passes a password."""
@@ -392,10 +413,10 @@ def _caller_evidence(root: Path, func: str, self_path: str,
     for rel, text in (files.items() if files is not None else _repo_texts(root)):
         if not text or func not in text:
             continue
-        file_lines = text.splitlines()
+        file_lines = _lines(text)
         for no, line in enumerate(file_lines, start=1):
             m = call.search(line)
-            if not m or _FUNC_DEF.match(line):
+            if not m or (len(line) <= _MAX_DEF_LINE and _FUNC_DEF.match(line)):
                 continue
             checked += 1
             if any(PASSWORD_NAME.search(w) for w in re.findall(r"[A-Za-z_]\w*", line[m.end():])):

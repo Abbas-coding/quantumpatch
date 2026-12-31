@@ -83,6 +83,17 @@ def _finding_to_row(f: Finding, scan_id: str) -> FindingRow:
     )
 
 
+def _clean(row: Any) -> Any:
+    """PostgreSQL refuses NUL characters in text; scanned source and AI answers can contain them."""
+    for column in _FINDING_COLUMNS:
+        value = getattr(row, column, None)
+        if isinstance(value, str) and "\x00" in value:
+            setattr(row, column, value.replace("\x00", "\ufffd"))
+        elif isinstance(value, str) and "\\u0000" in value:
+            setattr(row, column, value.replace("\\u0000", "\ufffd"))
+    return row
+
+
 async def save_findings(scan_id: str, findings: list[Finding]) -> None:
     """Upsert findings (by id), keeping scan_id, fingerprint, and base_urgency_score current."""
     if not findings:
@@ -90,7 +101,7 @@ async def save_findings(scan_id: str, findings: list[Finding]) -> None:
     _, maker = _get_sessionmaker()
     async with maker() as session:
         for f in findings:
-            await session.merge(_finding_to_row(f, scan_id))
+            await session.merge(_clean(_finding_to_row(f, scan_id)))
         await session.commit()
 
 

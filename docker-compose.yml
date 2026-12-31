@@ -34,6 +34,9 @@ x-backend: &backend
   build:
     context: .
     dockerfile: backend/Dockerfile
+  # A scanned repository can't use up the machine. Raise both numbers for very large repositories.
+  mem_limit: ${QP_MEMORY_LIMIT:-4g}
+  pids_limit: 1024
   env_file:
     - path: backend/.env
       required: false

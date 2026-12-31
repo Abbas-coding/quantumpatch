@@ -13,11 +13,12 @@ import sys
 import uuid
 from typing import Any
 
+from quantumpatch_engine.isolated import run_isolated
+
 from app.db import create_scan, get_scan, init_db
 from app.graphs import run_fix_pipeline, run_scan_pipeline
 from app.schemas import ComplianceProfile
 from app.tls_probe import probe_tls
-from quantumpatch_engine.scanner import audit_repo_dependencies
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -102,7 +103,7 @@ async def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         scan = await get_scan(scan_id, include_findings=True)
         if not scan:
             raise ValueError(f"Scan '{scan_id}' not found")
-        return audit_repo_dependencies(scan_id, scan.repo_local_path)
+        return await run_isolated("dependencies", scan_id, scan.repo_local_path, timeout_s=120)
 
     raise ValueError(f"Unknown tool: {name}")
 

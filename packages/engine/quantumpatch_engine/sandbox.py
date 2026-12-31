@@ -24,18 +24,20 @@ volumes are removed afterwards. The Go image follows go.mod (`go` / `toolchain`)
 
 from __future__ import annotations
 
-import io
 import os
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+
+from quantumpatch_engine.gitcmd import safe_git
 
 PYTHON_IMAGE = os.environ.get("QP_SANDBOX_PYTHON_IMAGE", "python:3.12-slim")
 MAX_TEST_PACKAGES = 12  # Go packages tested one by one (each with its own before/after comparison)
@@ -114,7 +116,7 @@ def docker_command(check: SandboxCheck, root: Path, name: str) -> list[str]:
     """The locked-down `docker run` for one check (exposed for review and tests)."""
     env = [("HOME", "/tmp"), *check.env]
     return [
-        "docker", "run", "--rm", "--name", name,
+        "docker", "run", "--rm", "--name", name, "--log-driver", "none",
         "--network", "bridge" if check.network and check.kind == "prefetch" else "none",   # checks: never
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--read-only", "--tmpfs", f"/tmp:rw,exec,nosuid,nodev,size={check.tmpfs}",
@@ -130,15 +132,33 @@ def docker_command(check: SandboxCheck, root: Path, name: str) -> list[str]:
     ]
 
 
+MAX_RUN_FACTOR = 4          # all checks of one patch together, in units of the limit for one check
+GO_CACHE_SIZE = "2g"
+
+
 def docker_runner(check: SandboxCheck, root: Path, timeout_s: int) -> tuple[int | None, str]:
     name = f"qp-sandbox-{uuid.uuid4().hex[:12]}"
+    proc = subprocess.Popen(docker_command(check, root, name), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    tail = bytearray()
+
+    def read() -> None:   # keeps only the end: a test can print gigabytes
+        assert proc.stdout is not None
+        while chunk := proc.stdout.read1(65_536):
+            tail.extend(chunk)
+            del tail[:-4 * OUTPUT_CAP]
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
     try:
-        proc = subprocess.run(docker_command(check, root, name), capture_output=True, text=True,
-                              timeout=timeout_s, errors="replace", check=False)
+        proc.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
         subprocess.run(["docker", "kill", name], capture_output=True, timeout=30, check=False)
+        proc.kill()
+        proc.wait()
         return None, f"timed out after {timeout_s}s"
-    return proc.returncode, (proc.stdout + proc.stderr)[-OUTPUT_CAP:]
+    reader.join(timeout=10)
+    return proc.returncode, bytes(tail).decode("utf-8", "replace")[-OUTPUT_CAP:]
 
 
 # ----------------------------------------------------------------------------- planning
@@ -196,7 +216,7 @@ def go_image(module_dir: Path) -> str:
     except OSError:
         return GO_IMAGE
     found = [tuple(int(x) for x in m.groups()) for m in
-             re.finditer(r"(?m)^\s*(?:go|toolchain\s+go)\s*(\d+)\.(\d+)", text)]
+             re.finditer(r"(?m)^[ \t]*(?:go|toolchain[ \t]+go)[ \t]*(\d+)\.(\d+)", text)]
     return f"golang:{max(found)[0]}.{max(found)[1]}" if found else GO_IMAGE
 
 
@@ -233,21 +253,39 @@ def _patched_copy(repo_root: Path, dest: Path) -> None:
     shutil.copytree(repo_root, dest, ignore=_COPY_IGNORE, symlinks=True)
 
 
+MAX_BASELINE_BYTES = 1024 ** 3
+
+
 def _baseline_copy(repo_root: Path, dest: Path, ref: str) -> bool:
     """The repository at `ref` (default HEAD), from `git archive`: False when it isn't a git repository."""
     if not hasattr(tarfile, "data_filter"):
         return False  # Python < 3.11.4 can't extract safely: no baseline rather than an unsafe one
     try:
-        proc = subprocess.run(["git", "-C", str(repo_root), "archive", "--format=tar", ref], capture_output=True,
-                              timeout=120, check=False)
-    except (OSError, subprocess.TimeoutExpired):
+        proc = subprocess.Popen([*safe_git(repo_root), "archive", "--format=tar", ref], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+    except OSError:
         return False
-    if proc.returncode != 0:
-        return False
+    timer = threading.Timer(120, proc.kill)
+    timer.start()
     dest.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
-        tar.extractall(dest, filter="data")  # no links outside, no device files, no absolute paths
-    return True
+    total = 0
+    try:
+        # Read as a stream with a limit: placeholders (`export-subst`) can make the archive far larger than the repository.
+        with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+            for member in tar:
+                total += member.size
+                if total > MAX_BASELINE_BYTES:
+                    return False
+                tar.extract(member, dest, filter="data")  # no links outside, no device files, no absolute paths
+        proc.stdout.read()   # the padding after the last file, so git can finish
+        return proc.wait() == 0
+    except (tarfile.TarError, OSError):
+        return False
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.stdout.close()
+        proc.wait()
 
 
 def _world_readable(root: Path) -> None:
@@ -303,7 +341,9 @@ def _with_go_volumes(checks: list[SandboxCheck], managed: bool) -> tuple[list[Sa
     if managed:
         image = next(c.image for c in checks if c.name.startswith("go-"))
         for vol in (mods, cache):
-            subprocess.run(["docker", "volume", "create", vol], capture_output=True, timeout=60, check=False)
+            # Held in memory with a size limit: the project's own code writes here and could fill the disk
+            subprocess.run(["docker", "volume", "create", "--driver", "local", "--opt", "type=tmpfs", "--opt",
+                            "device=tmpfs", "--opt", f"o=size={GO_CACHE_SIZE},uid=65534,gid=65534", vol], capture_output=True, timeout=60, check=False)
             subprocess.run(["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN",
                             "--volume", f"{vol}:/v", "--pull", "missing", image, "chown", "65534:65534", "/v"],
                            capture_output=True, timeout=600, check=False)
@@ -327,8 +367,13 @@ def _run_checks(root: Path, checks: list[SandboxCheck], changed: list[str], runn
         _world_readable(Path(tmp))
         os.chmod(tmp, 0o755)
         runs: list[CheckRun] = []
+        stop_at = time.monotonic() + MAX_RUN_FACTOR * timeout_s
         for check in checks:
             start = time.monotonic()
+            if start > stop_at:
+                runs.append(CheckRun(check.name, check.kind, "inconclusive", None,
+                                     "not run: the sandbox used up its time for this patch"))
+                continue
             code, out = runner(check, patched, timeout_s)
             if check.kind == "prefetch":     # not a verdict on the patch: offline checks may still decide
                 runs.append(CheckRun(check.name, check.kind, "passed" if code == 0 else "inconclusive", code,

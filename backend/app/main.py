@@ -28,6 +28,7 @@ from app.event_broker import event_broker
 from app.security.config import allowed_origins, check_security_config
 from app.services.bootstrap import bootstrap_admin_from_env
 from app.services.jobs import shutdown_background_tasks
+from app.services.suppressions import lift_expired_forever
 from app.worker import run_worker
 
 logger = logging.getLogger("quantumpatch")
@@ -56,8 +57,13 @@ async def lifespan(_app: FastAPI):
         worker_task = asyncio.create_task(run_worker(stop_worker))
         logger.info("Embedded job worker started (QP_MODE=all)")
 
+    lift_task = asyncio.create_task(lift_expired_forever())
+
     yield
 
+    lift_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await lift_task
     if worker_task is not None:
         stop_worker.set()
         try:

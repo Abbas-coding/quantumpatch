@@ -4,17 +4,31 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import AsyncGenerator
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app import db
 from app.api.deps import get_scan_or_404
-from app.auth import AuthContext, require_permission
+from app.auth import AuthContext, get_auth_context, require_permission
 from app.schemas import ScanStatus, TraceEvent, TraceEventType
+from app.security.permissions import has_permission
 
 router = APIRouter()
+
+
+RECHECK_SECONDS = 60
+
+
+async def _still_allowed(request: Request, org_id: str) -> bool:
+    """A stream can stay open for hours: end it when the session, key or membership behind it is gone."""
+    try:
+        ctx = await get_auth_context(request)
+    except HTTPException:
+        return False
+    return ctx.org_id == org_id and has_permission(ctx.role, "org:read")
 
 
 def _format_sse(event: TraceEvent) -> str:
@@ -45,6 +59,7 @@ async def stream_scan_events(
         queue = db.subscribe(scan_id)
         seen_ids: set[int] = set()
         terminal_seen = False
+        checked_at = time.monotonic()
         try:
             # Flush SSE headers immediately through reverse proxies / cloudflared
             yield ": connected\n\n"
@@ -74,6 +89,10 @@ async def stream_scan_events(
                 if await request.is_disconnected():
                     break
                 try:
+                    if time.monotonic() - checked_at > RECHECK_SECONDS:   # also while events keep coming
+                        if not await _still_allowed(request, ctx.org_id):
+                            break
+                        checked_at = time.monotonic()
                     evt = await asyncio.wait_for(queue.get(), timeout=15.0)
                 except asyncio.TimeoutError:
                     # Keepalive comment keeps cloudflared/ngrok tunnels alive

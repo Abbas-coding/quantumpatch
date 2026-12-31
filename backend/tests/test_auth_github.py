@@ -284,7 +284,7 @@ async def test_next_only_allows_paths_on_this_site(instance, github, monkeypatch
 
 
 async def _link(c: httpx.AsyncClient, github: FakeGitHub, user: GitHubUser) -> httpx.Response:
-    r = await c.post("/api/auth/github/start", json={"intent": "link"},
+    r = await c.post("/api/auth/github/start", json={"intent": "link", "current_password": PASSWORD},
                      headers={"X-CSRF-Token": c.cookies.get("qp_csrf") or ""})
     assert r.status_code == 200, r.text
     return await c.get(github.approve(r.json()["authorize_url"], user))
@@ -325,7 +325,7 @@ async def test_a_github_account_links_to_one_account_only(instance, github) -> N
 async def test_linking_needs_the_same_signed_in_user_at_the_end(instance, github) -> None:
     await sign_in_new_user("alice@example.com", db.DEFAULT_ORG_ID)
     async with _signed_in_browser("alice@example.com") as c:
-        r = await c.post("/api/auth/github/start", json={"intent": "link"},
+        r = await c.post("/api/auth/github/start", json={"intent": "link", "current_password": PASSWORD},
                          headers={"X-CSRF-Token": c.cookies["qp_csrf"]})
         await c.post("/api/auth/logout", headers={"X-CSRF-Token": c.cookies["qp_csrf"]})
         result = await c.get(github.approve(r.json()["authorize_url"], octocat()))

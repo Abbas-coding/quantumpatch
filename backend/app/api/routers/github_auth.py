@@ -20,9 +20,10 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
+from starlette.background import BackgroundTask
 
 from app import db
-from app.api.auth_common import start_session
+from app.api.auth_common import require_fresh_proof, start_session
 from app.api.errors import api_error
 from app.auth import (
     SESSION_COOKIE,
@@ -33,6 +34,7 @@ from app.auth import (
 )
 from app.security.config import cookies_secure, signup_mode
 from app.security.signed import sign, unsign
+from app.services import email as mail
 from app.services import github_oauth
 from app.services.email import public_url
 
@@ -50,6 +52,7 @@ class StartRequest(BaseModel):
     intent: str = Field(..., pattern="^(link|invite)$")
     invite_token: str = Field(default="", max_length=200)
     next: str = Field(default="", max_length=500)
+    current_password: str = Field(default="", max_length=1024)
 
 
 def _safe_next(path: str | None, default: str = "/") -> str:
@@ -113,6 +116,10 @@ async def start_github_link_or_invite(body: StartRequest, request: Request) -> J
     reject_foreign_origin(request)
     if body.intent == "link":
         ctx = await require_session(await get_identity(request))  # session + CSRF token
+        if (user := await db.get_user(ctx.user_id)) is None:
+            raise api_error(status.HTTP_401_UNAUTHORIZED, "Your session has expired. Please sign in again.",
+                            "SESSION_EXPIRED")
+        await require_fresh_proof(request, user, ctx.session_id, body.current_password)
         payload = {"intent": "link", "user_id": ctx.user_id, "next": _safe_next(body.next, "/settings/account")}
     else:
         if await db.get_pending_invite(body.invite_token) is None:
@@ -167,7 +174,11 @@ async def _link(request: Request, flow: dict, identity: db.NewIdentity) -> Redir
         return _fail("github_linked_elsewhere", page)
     await db.record_auth_event("identity_linked", True, user_id=session.user_id, ip_address=client_ip(request),
                                detail=f"github:{identity.login}")
-    return _go(f"{page}?linked=github")
+    response = _go(f"{page}?linked=github")
+    if user := await db.get_user(session.user_id):
+        response.background = BackgroundTask(mail.send_security_notice, user.email,
+                                             f"The GitHub account @{identity.login} was connected as a way to sign in.")
+    return response
 
 
 async def _sign_in(request: Request, flow: dict, profile: github_oauth.GitHubProfile,

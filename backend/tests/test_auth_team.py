@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from app import cli, db
+from app.api import auth_common
 from app.api.routers import password as password_router
 from app.db import auth_tokens, invites
 from app.main import app
@@ -156,7 +157,8 @@ async def test_invite_link_creates_an_account_and_joins(org) -> None:
     async with _client() as c:
         r = await c.post("/api/invites/accept", json={"token": token, "name": "Newt", "password": PASSWORD})
         assert r.status_code == 200, r.text
-        assert r.json()["new_account"] is True and r.json()["user"]["email_verified"] is True
+        assert r.json()["new_account"] is True
+        assert r.json()["user"]["email_verified"] is False   # the admin has seen the link too
         assert (await c.get("/api/orgs/current")).json()["actor"]["role"] == "developer"
 
     again = await call("POST", "/api/invites/accept", json={"token": token, "password": PASSWORD})
@@ -317,7 +319,7 @@ async def test_changing_password_needs_the_current_one_and_signs_out_other_brows
 async def test_guessing_the_current_password_is_throttled(org) -> None:
     user = await sign_in_new_user("user@example.com", org["id"])
     body = {"current_password": "not my password at all", "new_password": NEW_PASSWORD}
-    for _ in range(password_router.MAX_PASSWORD_CHANGE_FAILURES):
+    for _ in range(auth_common.MAX_PASSWORD_CHECK_FAILURES):
         assert (await call("POST", "/api/auth/password/change", user, json=body)).status_code == 400
     r = await call("POST", "/api/auth/password/change", user, json={**body, "current_password": PASSWORD})
     assert r.status_code == 429

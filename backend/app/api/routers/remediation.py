@@ -21,6 +21,7 @@ from app.schemas import (
     GitHubPRRequest,
     GitHubPRResponse,
     RefineFindingRequest,
+    ScanDetail,
     ScanStatus,
     TraceEventType,
 )
@@ -29,6 +30,13 @@ from app.services.jobs import dispatch_fix, is_fix_running
 logger = logging.getLogger("quantumpatch")
 
 router = APIRouter()
+
+
+def _refuse_while_fixing(scan: ScanDetail) -> None:
+    """A running fix writes patches before it checks them: nothing else may read or change those files meanwhile."""
+    if is_fix_running(scan.id) or scan.status == ScanStatus.FIXING:
+        raise api_error(status.HTTP_409_CONFLICT, "A fix is running for this scan. Wait for it to finish.",
+                        "FIX_ALREADY_RUNNING")
 
 
 @router.post(
@@ -59,6 +67,10 @@ async def fix_scan(
             "SCAN_NOT_READY",
         )
 
+    if scan.status == ScanStatus.ERROR and scan.before_score is None:   # it failed before it had results
+        raise api_error(status.HTTP_409_CONFLICT, "This scan failed, so there is nothing to fix. Scan again.",
+                        "SCAN_NOT_READY")
+
     prev_status = scan.status
     await db.update_scan(scan_id, status=ScanStatus.FIXING)
     await dispatch_fix(scan_id, prev_status)
@@ -77,6 +89,7 @@ async def open_scan_pr(
 ) -> GitHubPRResponse:
     """Open a real GitHub Pull Request with verified Tier-1 patches + CBOM summary."""
     scan = await get_scan_or_404(scan_id, ctx)
+    _refuse_while_fixing(scan)
     req_title = body.title if body else None
     include_patches = body.include_tier_1_patches if body else True
     await db.emit_event(
@@ -176,6 +189,7 @@ async def refine_finding(
 ) -> Finding:
     """Interactive AI Patch Refiner: updates a single finding's unified diff from user prompt."""
     scan = await get_scan_or_404(scan_id, ctx)
+    _refuse_while_fixing(scan)
     if not scan.repo_local_path:
         raise api_error(status.HTTP_400_BAD_REQUEST, "Repository local path unavailable", "REPO_NOT_AVAILABLE")
 

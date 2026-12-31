@@ -44,6 +44,12 @@ class FakeNet:
             def close(self) -> None:
                 net.closed += 1
 
+            def dup(self):
+                return FakeSocket()
+
+            def shutdown(self, how) -> None:
+                pass
+
             def sendall(self, data) -> None:
                 pass
 

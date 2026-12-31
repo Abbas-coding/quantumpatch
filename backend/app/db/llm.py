@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
 
 from app.db._util import new_id
 from app.db.session import _get_sessionmaker
-from app.models import LLMProvider, LLMUsage, Organization
+from app.models import LLMProvider, LLMUsage, Membership, Organization, User
 from app.security import as_utc, secretbox, utcnow
 
 ROLES = ("primary", "fallback")
@@ -22,6 +24,19 @@ EDITABLE = ("preset", "label", "base_url", "fast_model", "strong_model", *COST_F
 
 def _context(org_id: str, provider_id: str) -> str:
     return f"llm_provider:{org_id}:{provider_id}"
+
+
+async def _need_review(session, org_id: str, rows) -> dict[str, str]:
+    """Provider id -> who set it up, for those set up by a person who can't manage providers here any more."""
+    people = {r.created_by_user_id for r in rows if r.created_by_user_id}
+    if not people:
+        return {}
+    still = set(await session.scalars(select(Membership.user_id).join(User, User.id == Membership.user_id).where(
+        Membership.org_id == org_id, Membership.user_id.in_(people), Membership.role.in_(("owner", "admin")),
+        User.is_active.is_(True))))
+    emails = dict((await session.execute(select(User.id, User.email).where(User.id.in_(people - still)))).all())
+    return {r.id: emails.get(r.created_by_user_id, "a deleted account") for r in rows
+            if r.created_by_user_id and r.created_by_user_id not in still}
 
 
 def _public(row: LLMProvider) -> dict[str, Any]:
@@ -62,6 +77,7 @@ class ProviderSecret:
     strong_model: str
     costs: tuple[float, float, float, float]
     limits: tuple[int, int, int] = (0, 0, 0)  # requests/min, tokens/min, calls at once
+    needs_review: bool = False   # set up by someone who isn't an admin here any more
 
     def __repr__(self) -> str:  # keep the key out of logs and tracebacks
         return f"ProviderSecret(id={self.id!r}, role={self.role!r}, base_url={self.base_url!r}, api_key='***')"
@@ -71,7 +87,8 @@ async def list_providers(org_id: str) -> list[dict[str, Any]]:
     _, maker = _get_sessionmaker()
     async with maker() as session:
         rows = (await session.execute(select(LLMProvider).where(LLMProvider.org_id == org_id))).scalars().all()
-    return [_public(r) for r in sorted(rows, key=lambda r: ROLES.index(r.role) if r.role in ROLES else 9)]
+        review = await _need_review(session, org_id, rows)
+    return [{**_public(r), "needs_review_of": review.get(r.id)} for r in sorted(rows, key=lambda r: ROLES.index(r.role) if r.role in ROLES else 9)]
 
 
 async def load_provider_secrets(org_id: str) -> dict[str, ProviderSecret]:
@@ -79,12 +96,14 @@ async def load_provider_secrets(org_id: str) -> dict[str, ProviderSecret]:
     _, maker = _get_sessionmaker()
     async with maker() as session:
         rows = (await session.execute(select(LLMProvider).where(LLMProvider.org_id == org_id))).scalars().all()
+        review = await _need_review(session, org_id, rows)
     out: dict[str, ProviderSecret] = {}
     for r in rows:
         key = secretbox.decrypt(r.encrypted_key, _context(org_id, r.id)) if r.encrypted_key else ""
         out[r.role] = ProviderSecret(r.id, r.role, r.base_url, key, r.fast_model, r.strong_model,
                                      tuple(float(getattr(r, f)) for f in COST_FIELDS),  # type: ignore[arg-type]
-                                     tuple(int(getattr(r, f) or 0) for f in LIMIT_FIELDS))  # type: ignore[arg-type]
+                                     tuple(int(getattr(r, f) or 0) for f in LIMIT_FIELDS),  # type: ignore[arg-type]
+                                     r.id in review)
     return out
 
 
@@ -118,17 +137,32 @@ async def create_provider(org_id: str, role: str, fields: dict[str, Any], api_ke
         return _public(row)
 
 
+class KeyNeededError(ValueError):
+    """The provider's address moved to another server, so its key must be entered again."""
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url.strip())
+    return parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(parts.scheme.lower())
+
+
 async def update_provider(org_id: str, provider_id: str, fields: dict[str, Any],
-                          api_key: str | None) -> dict[str, Any] | None:
-    """`api_key` None keeps the stored key, "" removes it, anything else replaces it."""
+                          api_key: str | None, changed_by_user_id: str | None = None) -> dict[str, Any] | None:
+    """`api_key` None keeps the stored key, "" removes it, anything else replaces it. Whoever saves a provider
+    answers for it from then on (`changed_by_user_id`)."""
     _, maker = _get_sessionmaker()
     async with maker() as session:
         row = await session.scalar(select(LLMProvider).where(LLMProvider.org_id == org_id,
                                                              LLMProvider.id == provider_id))
         if row is None:
             return None
+        if api_key is None and row.encrypted_key and "base_url" in fields \
+                and _origin(fields["base_url"]) != _origin(row.base_url):
+            raise KeyNeededError   # the stored key was given for the old server, not for this one
         changed_endpoint = any(k in fields and fields[k] != getattr(row, k)
                                for k in ("base_url", "fast_model", "strong_model"))
+        if changed_by_user_id:
+            row.created_by_user_id = changed_by_user_id
         for k in EDITABLE:
             if k in fields:
                 setattr(row, k, fields[k])
@@ -169,6 +203,8 @@ def _month_start(now: datetime) -> datetime:
 
 async def record_llm_usage(org_id: str, cost_usd: float, *, source: str, purpose: str,
                            scan_id: str | None = None) -> None:
+    if not math.isfinite(cost_usd):
+        raise ValueError("The cost of an AI call must be a number")
     if cost_usd <= 0:
         return
     _, maker = _get_sessionmaker()

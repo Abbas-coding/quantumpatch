@@ -11,7 +11,7 @@ from app.db._util import _JSON_COLUMNS, _dump, _enum_value, _load, new_id, now_i
 from app.db.findings import list_findings
 from app.db.orgs import DEFAULT_ORG_ID
 from app.db.session import _get_sessionmaker
-from app.models import ScanRow
+from app.models import FindingRow, ScanRow
 from app.schemas import (
     ScanDetail,
     ScanStatus,
@@ -77,6 +77,22 @@ async def create_scan(
 
 
 ACTIVE_SCAN_STATUSES = ("queued", "scanning", "analyzing", "fixing")
+
+
+async def superseded_webhook_clones(scan_id: str) -> list[tuple[str, str]]:
+    """(scan id, folder) of finished webhook scans of the same repository, older than this one and without fixes:
+    every push makes a scan, and their clones would fill the disk."""
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        scan = await session.get(ScanRow, scan_id)
+        if scan is None or scan.repo_id is None or not scan.trigger_type.startswith("github_"):
+            return []
+        fixed = select(FindingRow.id).where(FindingRow.scan_id == ScanRow.id, FindingRow.patch_diff != "").exists()
+        rows = await session.execute(select(ScanRow.id, ScanRow.repo_local_path).where(
+            ScanRow.repo_id == scan.repo_id, ScanRow.org_id == scan.org_id, ScanRow.id != scan_id,
+            ScanRow.trigger_type.startswith("github_"), ScanRow.created_at <= scan.created_at,
+            ScanRow.status.in_(("done", "error")), ScanRow.repo_local_path.is_not(None), ~fixed))
+        return [(r[0], r[1]) for r in rows]
 
 
 async def count_active_scans(org_id: str, *, stale_after: timedelta = timedelta(hours=2)) -> int:

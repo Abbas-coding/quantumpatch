@@ -1,43 +1,56 @@
 # QuantumPatch
 
-**Find and fix quantum-vulnerable cryptography in your code — before "harvest now, decrypt later" makes it a breach.**
+**Find the encryption in your code that quantum computers will break, and fix the parts that are safe to fix.**
 
-QuantumPatch scans a codebase for cryptography that quantum computers will break (RSA, ECDH/ECDSA, DH, Ed25519)
-and classical cryptography that is already weak (MD5, SHA-1, DES/3DES, RC4, AES-ECB, legacy TLS,
-non-cryptographic randomness). It combines AST analysis (Python `ast`; optional Tree-sitter for JS/TS,
-Java/Kotlin, Go, C#, and C/C++), regex rules (PHP, Ruby, and other languages), structured config parsers
-(nginx, Terraform/HCL, Kubernetes/Helm YAML), PEM/SSH key and certificate inspection, and manifest/dependency
-auditing.
+Someone can record your encrypted traffic today, keep it, and read it years from now when quantum computers can break
+it. If your data still matters by then, it is already at risk. NIST, whose standards most of the industry follows, says
+RSA and elliptic-curve cryptography should be on the way out after 2030, and gone after 2035
+([NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final)).
 
-Each finding is scored by harvest-now-decrypt-later risk, grouped into migration waves, exported to a
-full-inventory CycloneDX 1.6 cryptographic bill of materials (CBOM) and SARIF, and mapped to a fix tier. It
-also includes a live TLS 1.3 and hybrid key-exchange (`X25519MLKEM768`) endpoint probe.
+The hard part is knowing where you use it. It hides in login tokens, server settings, old helper functions and
+libraries. QuantumPatch finds it, tells you what to worry about first, and shows you what to do about it.
 
-- **Tier 1 (auto-fix)** — safe drop-in upgrades (e.g. MD5 → SHA-256, legacy TLS floor → 1.3) applied
-  codemod-first (with optional AI fallback), verified by syntax checks, re-scan, and an optional
-  network-less Docker sandbox before opening a PR.
-- **Tier 2a (hybrid config, preview)** — explicit TLS key-exchange group upgrades (`X25519MLKEM768` ahead of
-  classical groups in nginx, Go `CurvePreferences`, and OpenSSL configs), gated by runtime and policy
-  preconditions (`tier2.auto_pr: true`, off by default) and opened in a separate PR.
-- **Tier 2b (in-repo migration, beta)** — accept-both post-quantum migrations (starting with Go stdlib
-  `crypto/mldsa`) behind an off-by-default signing switch, verified in a sandbox and opened in a separate PR.
-  **An AI writes these changes:** review them as carefully as a colleague's code before merging.
-- **Tier 2c (data & cross-boundary)** — findings where stored data, keys/certificates, or external verifiers
-  depend on the algorithm. Never auto-applied; surfaced with a migration plan and review diff.
+![The findings list: each problem with its risk, where it is, and what can be done about it (sample data)](docs/images/findings.png)
 
-> **Status: early alpha (0.x).** APIs, rules and output formats may change between releases.
-> The **self-hosted web app** is the primary way to run QuantumPatch today (including a built-in read-only
-> `/demo` view with sample data). The CLI, MCP server, CI integrations, and agent plugins live in this
-> repository in pre-release form and are **not yet published** to PyPI, the GitHub Marketplace, or MCP
-> registries.
->
-> Tried a Tier 2 change? [Tell us how it went](https://github.com/Abbas-coding/quantumpatch/issues/new?template=tier2_feedback.yml),
-> especially if it didn't work.
+## Try it on your code
 
-## Quickstart
+One command, about a minute. No account, no AI, and your code never leaves your computer. You need
+[uv](https://docs.astral.sh/uv/getting-started/installation/) (or run `pipx install quantumpatch`):
 
-Run the self-hosted web app from ready-made images (Intel/AMD and ARM). You need Docker with Compose 2.23.1 or
-newer, and nothing to build:
+```bash
+uvx quantumpatch scan .
+```
+
+You get a list, most urgent first, with the file and line. In a small shop project, for example:
+
+| Where | What it found | What you can do |
+|---|---|---|
+| `src/auth.py`, line 10 | An outdated fingerprint (MD5) | `quantumpatch fix .` replaces it for you |
+| `src/session.js`, line 3 | Login tokens that quantum computers could forge (RSA) | Plan the move; it names the replacement |
+| `deploy/nginx.conf`, line 4 | A website whose traffic can be recorded now and read later | Change one setting; older visitors still connect |
+| `src/auth.py`, line 6 | Passwords stored with a weak method (SHA-1) | Follow the migration plan it gives you |
+
+It won't touch that last one by itself: a quick swap would lock every user out.
+
+## What it can do for you
+
+| You want to… | Use | Guide |
+|---|---|---|
+| Know if your project is affected | `quantumpatch scan .` | [Command line](docs/cli.md) |
+| Fix the easy problems now | `quantumpatch fix .` | [Command line](docs/cli.md#fix-the-easy-ones) |
+| Check whether your website is ready | `quantumpatch tls-probe example.com` | [Command line](docs/cli.md#check-a-live-website) |
+| Stop new weak encryption in pull requests | GitHub Action, GitLab template, or any CI | [In your CI](docs/ci.md) |
+| Hand an auditor a full inventory | `quantumpatch cbom . --out cbom.json` | [Command line](docs/cli.md#make-an-inventory-for-an-audit) |
+| Work through it as a team, with pull requests | The web app, on your own server | [Web app](docs/web-app.md) |
+| Ask Claude Code, Cursor or another assistant to do it | The MCP server | [AI assistants](packages/mcp/README.md) |
+
+Not sure what a result means? Read [Understanding your results](docs/results.md). It assumes no cryptography knowledge.
+
+## The web app
+
+For a team: one list across your repositories, AI that explains findings and filters out false alarms (with your own AI
+provider), and fixes that arrive as pull requests. It runs on your own machine or server. You need Docker with Compose
+2.23.1 or newer:
 
 ```bash
 mkdir quantumpatch && cd quantumpatch
@@ -46,80 +59,52 @@ curl -fsSLO https://raw.githubusercontent.com/Abbas-coding/quantumpatch/main/dep
 # Your instance's secrets. Run this once, and keep a copy of .env somewhere safe
 (umask 077; printf 'QP_SECRET_KEY=%s\nQP_MASTER_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
   "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" "$(openssl rand -hex 24)" > .env)
-echo "QP_VERSION=edge" >> .env    # the test version, until the first release (0.1.0)
 
 docker compose up -d
 ```
 
-Open <http://localhost> and create the admin account. New users then join by invitation.
+Open <http://localhost> and create your account, or look around first at <http://localhost/demo>. For now the web app
+scans **public GitHub repositories**; use the command line for private code.
 
-- **Scanning needs no AI and no API key:** scans, CBOM, SARIF, TLS probing and `/demo` all work without one. AI triage
-  and AI-written fixes use **your own provider** (Gemini, OpenAI, Anthropic, Groq, OpenRouter, Mistral or Ollama), added
-  under **Settings → AI providers** and stored encrypted.
-- **For your own team:** it isn't hardened for hosting strangers' organizations side by side.
-- **Tier 2b doesn't run inside these images.** It needs Docker to test each change, and the containers deliberately have
-  no access to it. Everything else works.
+## Will it break my code?
 
-**[The self-hosting guide](deploy/README.md)** covers your own domain with HTTPS, email, the GitHub App, updates, and
-backups.
+That is the question we built it around.
 
-### From source
+- **It never changes anything unless you ask.** Scanning only reads.
+- **Simple fixes are rule-based, not AI.** Each one is checked, and undone if it fails.
+- **It says no.** If stored data or another system depends on the old algorithm, it refuses to swap it and gives you a
+  migration plan.
+- **Bigger changes always arrive as a pull request** for you to review, and are off until you turn them on. AI-written
+  ones are in beta: read them as carefully as a colleague's code.
 
-To run your own changes, build the same setup from a checkout:
+QuantumPatch is **early (0.x)**: commands and output can still change, and no scanner finds everything. A clean result
+is a good sign, not a guarantee.
 
-```bash
-git clone https://github.com/Abbas-coding/quantumpatch.git && cd quantumpatch
-echo "QP_SECRET_KEY=$(openssl rand -hex 32)" > .env      # required: signs sessions and CSRF tokens
-echo "QP_MASTER_KEY=$(openssl rand -base64 32)" >> .env  # recommended: encrypts stored AI keys
-cp backend/.env.example backend/.env                     # optional: fallback LLM keys, GitHub OAuth/App, SMTP
-docker compose up --build                                # http://localhost
-```
+<details>
+<summary><b>For the technically curious</b></summary>
 
-For local development without Docker (the web app's dev server forwards `/api` to a local API), see
-[`frontend/README.md`](frontend/README.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Finds:** quantum-vulnerable algorithms (RSA, ECDH, ECDSA, Ed25519, DH, DSA) and ones already weak today (MD5, SHA-1,
+  DES, 3DES, RC4, AES-ECB, old TLS versions, predictable random numbers).
+- **Reads:** Python, JavaScript/TypeScript, Go, Java, Kotlin, C# and C/C++ as syntax trees; PHP and Ruby by pattern;
+  nginx, Terraform and Kubernetes settings; keys and certificates; dependency files.
+- **Accuracy:** 97% of known problems found on our [public benchmark](packages/engine/benchmarks/README.md), and 78% of
+  what it shows is real.
+- **Fix tiers:** 1 is automatic; 2a is hybrid key exchange (`X25519MLKEM768`, preview); 2b is AI-written signature
+  migration to ML-DSA for Go (beta); 2c needs a data migration and is never automatic.
+  [What the tiers mean](docs/results.md#what-can-be-fixed-automatically).
+- **Exports:** CycloneDX 1.6 CBOM and SARIF 2.1.0.
+- **Under the hood:** a [Python engine](packages/engine/README.md) shared by the command line, the MCP server, the CI
+  integrations and the web app (FastAPI, Next.js, PostgreSQL). Published packages and images carry signed build records.
 
-## Other surfaces (from source — not yet published)
+</details>
 
-These packages and integrations are developed in this repository and are **not yet published** to PyPI, the
-GitHub Marketplace, or MCP registries. Follow each directory's README if you want to run them from a source
-checkout:
+## Help and contributing
 
-| Surface | Path | Notes |
-|---|---|---|
-| **Engine library** | [`packages/engine/README.md`](packages/engine/README.md) | Python scanning, scoring, CBOM, SARIF, policy, verifier, TLS probe, and Tier-2 analysis API |
-| **CLI** | [`packages/cli/README.md`](packages/cli/README.md) | Local scans, CBOM/SARIF export, diff gates, and TLS probing from source |
-| **MCP server** | [`packages/mcp/README.md`](packages/mcp/README.md) | Editor/agent integration (stdio and streamable HTTP) |
-| **Agent plugins** | [`packages/plugins/README.md`](packages/plugins/README.md) | Skills and hooks for Claude Code, Codex, and Antigravity |
-| **GitHub Action** | [`integrations/github-action/README.md`](integrations/github-action/README.md) | PR gates, SARIF upload, and sticky PR summary |
-| **GitLab CI template** | [`integrations/gitlab-ci/README.md`](integrations/gitlab-ci/README.md) | Reusable GitLab merge-request template |
+- **[All guides](docs/README.md)**
+- Something wrong or missing? [Open an issue](https://github.com/Abbas-coding/quantumpatch/issues/new/choose). False
+  alarms and missed problems are especially useful to hear about.
+- Found a security problem in QuantumPatch? [Report it privately](SECURITY.md).
+- Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## Repository layout
-
-```text
-packages/engine/     core library: scanner, scoring, CBOM, SARIF, policy, verifier, TLS probe, LLM router
-packages/cli/        quantumpatch CLI (source-only, unpublished)
-packages/mcp/        MCP server (source-only, unpublished)
-packages/plugins/    agent plugins for Claude Code, Codex, and Antigravity (source-only, unpublished)
-integrations/        GitHub Action and GitLab CI template (source-only, unpublished)
-backend/             FastAPI server + background worker (scan & fix pipelines, GitHub PRs, multi-tenant API)
-frontend/            Next.js web app (workspace, findings, BYOK settings, /demo)
-deploy/              Caddyfile for the Docker Compose front door
-```
-
-## Policy as code
-
-A `quantumpatch.yaml` at the root of a repository controls the compliance profile (`NIST_PQC`, `CNSA_2_0`,
-`EU_PQC`), per-path data shelf life, blocked algorithms, CI fail gates, time-boxed suppressions, and opt-in
-`tier2:` settings (including `tier2.auto_pr`, which is off by default).
-
-## Contributing
-
-Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
-
-## License
-
-Licensed per directory — see [LICENSE](LICENSE):
-
-- `packages/*` and `integrations/` — **Apache-2.0**
-- `backend/` and `frontend/` — **AGPL-3.0-only**
+**License:** `packages/` and `integrations/` are Apache-2.0; `backend/` and `frontend/` are AGPL-3.0-only. See
+[LICENSE](LICENSE).

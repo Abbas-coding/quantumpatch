@@ -9,7 +9,13 @@ from __future__ import annotations
 import sys
 import time
 
-from app.scanner.clone import CloneError, _cache_dir, clone_repo_sync, parse_github_url, remove_clone
+from app.scanner.clone import (
+    CloneError,
+    _cache_dir,
+    clone_repo_sync,
+    parse_github_url,
+    remove_clone,
+)
 
 # The landing page's sample repositories (frontend/src/lib/mockData.ts PRESET_REPOS), plus DVNA.
 # Upstream OWASP projects, so they don't disappear with someone's fork.

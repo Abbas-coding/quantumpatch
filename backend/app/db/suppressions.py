@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.db._util import new_id, now_iso
 from app.db.session import _get_sessionmaker
 from app.models import (
+    FindingRow,
+    ScanRow,
     SuppressionRow,
     compute_finding_fingerprint,
 )
@@ -85,7 +87,10 @@ async def list_suppressions(org_id: str, repo_id: str | None = None) -> list[dic
 
 
 def _norm_repo_path(p: str) -> str:
-    return p.replace("\\", "/").lstrip("./").strip().lower()
+    p = p.replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    return p.lstrip("/").lower()
 
 
 async def list_active_suppressions(org_id: str, repo_id: str | None = None) -> list[dict[str, Any]]:
@@ -103,6 +108,48 @@ async def list_active_suppressions(org_id: str, repo_id: str | None = None) -> l
             continue
         active.append(s)
     return active
+
+
+def _note(sup: dict[str, Any]) -> str:
+    """What a suppression writes in front of the reasoning of each finding it dismisses."""
+    reason = str(sup.get("reason") or "Matched workspace suppression rule.").strip()
+    return f"[Suppressed · {sup.get('kind', 'risk_accepted')}] {reason}"
+
+
+async def scans_dismissed_by(org_id: str, sup: dict[str, Any]) -> list[str]:
+    """Scans that hold findings which this suppression dismissed."""
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        stmt = select(ScanRow.id).where(
+            ScanRow.org_id == org_id, ScanRow.id.in_(select(FindingRow.scan_id).where(
+                FindingRow.is_false_positive == 1, FindingRow.algorithm.ilike(sup["algorithm"], escape="\\"),
+                FindingRow.ai_reasoning.startswith(_note(sup), autoescape=True))))
+        if sup.get("repo_id"):
+            stmt = stmt.where(or_(ScanRow.repo_id == sup["repo_id"], ScanRow.repo_id.is_(None)))
+        return list(await session.scalars(stmt))
+
+
+async def expired_suppressions() -> list[dict[str, Any]]:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        orgs = await session.scalars(select(SuppressionRow.org_id).where(
+            SuppressionRow.expires_at.is_not(None), SuppressionRow.expires_at < now_iso()).distinct())
+        orgs = list(orgs)
+    now = now_iso()
+    return [s for org_id in orgs for s in await list_suppressions(org_id) if s["expires_at"] and s["expires_at"] < now]
+
+
+def lift_suppression_from_findings(findings: list[Finding], sup: dict[str, Any]) -> tuple[list[Finding], int]:
+    """Undo apply_suppressions_to_findings() for one suppression."""
+    note, out, lifted = _note(sup), [], 0
+    for f in findings:
+        rest = f.ai_reasoning.removeprefix(note)
+        if f.is_false_positive and rest != f.ai_reasoning and (not rest or rest.startswith(" — ")):
+            plain = f.model_copy(update={"is_false_positive": False, "ai_reasoning": rest.removeprefix(" — ")})
+            if apply_suppressions_to_findings([plain], [sup])[1]:   # really this one, not another with the same reason
+                f, lifted = plain, lifted + 1
+        out.append(f)
+    return out, lifted
 
 
 def apply_suppressions_to_findings(
@@ -143,8 +190,7 @@ def apply_suppressions_to_findings(
             updated.append(f)
             continue
         matched += 1
-        reason_note = str(sup.get("reason") or "Matched workspace suppression rule.").strip()
-        prefix = f"[Suppressed · {sup.get('kind', 'risk_accepted')}] {reason_note}"
+        prefix = _note(sup)
         new_reasoning = (
             f.ai_reasoning
             if f.ai_reasoning.startswith("[Suppressed")

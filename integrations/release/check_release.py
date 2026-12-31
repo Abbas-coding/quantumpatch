@@ -5,7 +5,9 @@ Checks:
    the exact same ``project.version`` in ``pyproject.toml``.
 2. Tag parity (when ``--tag`` is supplied): ``vX.Y.Z`` matches the unified package version.
 3. ``CHANGELOG.md`` exists and mentions the current version (or ``Unreleased``).
-4. Built wheel hygiene (when ``--dist-dir`` is supplied): all three wheels exist for the
+4. The CI templates and their docs name this release, and the GitLab job runs in the same pinned Python image as
+   ``backend/Dockerfile`` (Dependabot updates only that one).
+5. Built wheel hygiene (when ``--dist-dir`` is supplied): all three wheels exist for the
    unified version and contain zero ``tests/``, ``fixtures/keys/``, or ``.env`` files.
 """
 
@@ -39,6 +41,26 @@ def read_package_versions(repo_root: Path = REPO_ROOT) -> dict[str, str]:
             raise ValueError(f"Missing project.version in {pyproject}")
         versions[dist_name] = version
     return versions
+
+
+CI_FILES = ("docs/ci.md", "integrations/github-action/README.md", "integrations/gitlab-ci/README.md",
+            "integrations/gitlab-ci/quantumpatch.gitlab-ci.yml", "backend/app/api/routers/scan_reports.py",
+            "frontend/src/lib/api.ts")
+_CI_REF = re.compile(r"""integrations/github-action@([\w.\-]+)|quantumpatch/([\w.\-]+)/integrations/gitlab-ci"""
+                     r"""|QP_REF: "([^"]+)"|`QP_REF` \| `([^`]+)`""")
+_PYTHON_IMAGE = re.compile(r"python:[\w.\-]+@sha256:[0-9a-f]{64}")
+
+
+def verify_ci_templates(version: str, repo_root: Path = REPO_ROOT) -> None:
+    """People copy these: they must install this release, not whatever a branch holds that day."""
+    for name in CI_FILES:
+        refs = {next(filter(None, m.groups())) for m in _CI_REF.finditer((repo_root / name).read_text(encoding="utf-8"))}
+        if refs != {f"v{version}"}:
+            raise ValueError(f"{name} must use v{version}, found: {', '.join(sorted(refs)) or 'nothing'}")
+    images = [_PYTHON_IMAGE.search((repo_root / name).read_text(encoding="utf-8"))
+              for name in ("backend/Dockerfile", "integrations/gitlab-ci/quantumpatch.gitlab-ci.yml")]
+    if not all(images) or images[0][0] != images[1][0]:
+        raise ValueError("quantumpatch.gitlab-ci.yml must use the pinned Python image of backend/Dockerfile")
 
 
 def verify_unified_version(repo_root: Path = REPO_ROOT, tag: str | None = None) -> str:
@@ -115,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         version = verify_unified_version(REPO_ROOT, tag=args.tag or None)
+        verify_ci_templates(version)
         print(f"Unified package version verified: {version} (engine, cli, mcp)")
         if args.dist_dir:
             checked = verify_wheels(Path(args.dist_dir), expected_version=version)

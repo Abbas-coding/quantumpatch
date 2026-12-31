@@ -15,16 +15,21 @@ X25519MLKEM768 first and keeps every existing group as the fallback for peers wi
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
+from functools import lru_cache
+
+from quantumpatch_engine.scanner.limits import bound_lines
 
 HYBRID_GROUP = "X25519MLKEM768"
+_MAX_LIST = 4096   # characters of a Go group list
 
-_NGINX_CURVE = re.compile(r"^(?P<indent>[ \t]*)ssl_ecdh_curve[ \t]+(?P<list>[^;#\n]+?)[ \t]*;", re.MULTILINE)
+_NGINX_CURVE = re.compile(r"^(?P<indent>[ \t]*)ssl_ecdh_curve[ \t]+(?P<list>[^;#\s](?:[^;#\n]*[^;#\s])?)[ \t]*;", re.MULTILINE)
 _NGINX_CONF_CMD = re.compile(
-    r"^(?P<indent>[ \t]*)ssl_conf_command[ \t]+(?:Groups|Curves)[ \t]+(?P<list>[^;#\n]+?)[ \t]*;", re.MULTILINE | re.IGNORECASE)
-_OPENSSL_GROUPS = re.compile(r"^(?P<indent>[ \t]*)(?:Groups|Curves)[ \t]*=[ \t]*(?P<list>[^#\n]+?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+    r"^(?P<indent>[ \t]*)ssl_conf_command[ \t]+(?:Groups|Curves)[ \t]+(?P<list>[^;#\s](?:[^;#\n]*[^;#\s])?)[ \t]*;", re.MULTILINE | re.IGNORECASE)
+_OPENSSL_GROUPS = re.compile(r"^(?P<indent>[ \t]*)(?:Groups|Curves)[ \t]*=[ \t]*(?P<list>[^#\s](?:[^#\n]*[^#\s])?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
 _GO_PREFS = re.compile(r"CurvePreferences\s*(?::|=)\s*\[\](?:(?P<pkg>\w+)\.)?CurveID\s*\{")
-_NGINX_PROTOCOLS = re.compile(r"^[ \t]*ssl_protocols[ \t]+([^;#\n]+);", re.MULTILINE)
+_NGINX_PROTOCOLS = re.compile(r"^[ \t]*ssl_protocols[ \t]([^;#\n]+);", re.MULTILINE)
 _GO_MAX12 = re.compile(r"MaxVersion\s*:\s*(?:\w+\.)?Version(?:TLS1[0-2]|SSL30)\b")
 _OPENSSL_MAX = re.compile(r"^[ \t]*MaxProtocol[ \t]*=[ \t]*(\S+)", re.MULTILINE | re.IGNORECASE)
 
@@ -50,13 +55,24 @@ class KexSetting:
         return bool(self.groups) and not self.has_pq and [g.lower() for g in self.groups] != ["auto"]
 
 
+@lru_cache(maxsize=4)
+def _newlines(text: str) -> list[int]:
+    return [m.start() for m in re.finditer("\n", text)]
+
+
 def _line_of(text: str, offset: int) -> int:
-    return text.count("\n", 0, offset) + 1
+    return bisect_left(_newlines(text), offset) + 1
 
 
 def find_kex_settings(text: str, language: str, path: str = "") -> list[KexSetting]:
+    return list(_find_kex_settings(text, language, path))
+
+
+@lru_cache(maxsize=4)   # asked for again by every finding of the file
+def _find_kex_settings(text: str, language: str, path: str) -> list[KexSetting]:
     """Every explicit TLS key-exchange group list in the file (commented-out lines aren't matched)."""
     out: list[KexSetting] = []
+    text = bound_lines(text)   # same length, so the offsets fit the original
     lower = path.lower()
     if language == "nginx" or (language in {"config", "unknown"} and lower.endswith(".conf")):
         for rx in (_NGINX_CURVE, _NGINX_CONF_CMD):
@@ -71,12 +87,14 @@ def find_kex_settings(text: str, language: str, path: str = "") -> list[KexSetti
                                   tuple(g.strip() for g in re.split(r"[:,]", raw) if g.strip()),
                                   m.start("list"), m.end("list"), ":"))
     if language == "go":
+        past = 0
         for m in _GO_PREFS.finditer(text):
-            if _go_commented(text, m.start()):
+            if m.start() < past or _go_commented(text, m.start()):
                 continue
-            close = text.find("}", m.end())
+            close = text.find("}", m.end(), m.end() + _MAX_LIST)
             if close < 0:
                 continue
+            past = close
             body = text[m.end():close]
             groups = tuple(g.strip() for g in body.replace("\n", ",").split(",") if g.strip())
             out.append(KexSetting("go", _line_of(text, m.start()), _line_of(text, close), groups, m.end(), close,
@@ -91,18 +109,29 @@ def _go_commented(text: str, offset: int) -> bool:
 
 def setting_at(text: str, language: str, path: str, line: int) -> KexSetting | None:
     """The group list a finding on `line` refers to."""
-    for s in find_kex_settings(text, language, path):
+    for s in _find_kex_settings(text, language, path):
         if s.line <= line <= s.end_line:
             return s
     return None
 
 
+@lru_cache(maxsize=4)
+def _ssl_protocols(text: str) -> list[str]:
+    return _NGINX_PROTOCOLS.findall(text)
+
+
+@lru_cache(maxsize=4)
+def _max_protocol(text: str) -> str:
+    m = _OPENSSL_MAX.search(text)
+    return m.group(1).strip() if m else ""
+
+
 def tls13_allowed(text: str, setting: KexSetting) -> tuple[bool, str]:
     """X25519MLKEM768 is a TLS 1.3 group: (allowed?, what says so)."""
     if setting.kind == "nginx":
-        protocols = _NGINX_PROTOCOLS.findall(text)
+        protocols = _ssl_protocols(text)
         if protocols and not any("TLSv1.3" in p for p in protocols):
-            return False, f"ssl_protocols allows only {protocols[-1].strip()}"
+            return False, f"ssl_protocols allows only {protocols[-1].strip()[:100]}"
         return True, "TLS 1.3 isn't excluded by ssl_protocols" if protocols else "no ssl_protocols limit in this file"
     if setting.kind == "go":
         # The tls.Config literal around the list: from its opening to a little past the list.
@@ -111,9 +140,9 @@ def tls13_allowed(text: str, setting: KexSetting) -> tuple[bool, str]:
         if _GO_MAX12.search(region):
             return False, "MaxVersion is below TLS 1.3"
         return True, "MaxVersion doesn't exclude TLS 1.3"
-    m = _OPENSSL_MAX.search(text)
-    if m and m.group(1).strip() not in {"TLSv1.3", "None"}:
-        return False, f"MaxProtocol = {m.group(1).strip()}"
+    highest = _max_protocol(text)
+    if highest and highest not in {"TLSv1.3", "None"}:
+        return False, f"MaxProtocol = {highest[:100]}"
     return True, "MaxProtocol doesn't exclude TLS 1.3"
 
 

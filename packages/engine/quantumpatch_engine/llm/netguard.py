@@ -10,7 +10,6 @@ uses the host name, so certificates are verified as usual.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import socket
 import typing
 
@@ -18,14 +17,11 @@ import httpcore
 import httpx
 from httpcore import AsyncNetworkBackend, AsyncNetworkStream
 
+from quantumpatch_engine.netcheck import is_public_ip
+
 
 class NonPublicAddressError(httpcore.ConnectError):
     """The host name resolved to a private, loopback, link-local or otherwise non-public address."""
-
-
-def is_public_ip(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%")[0])
-    return ip.is_global and not ip.is_multicast
 
 
 class PublicOnlyBackend(AsyncNetworkBackend):
@@ -69,6 +65,35 @@ class PublicOnlyBackend(AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_SECONDS = 300.0
+
+
+class _BoundedStream(httpx.AsyncByteStream):
+    """A response body with a size limit and a total deadline (httpx timeouts only limit each read)."""
+
+    def __init__(self, inner: httpx.AsyncByteStream, deadline: float) -> None:
+        self._inner, self._deadline = inner, deadline
+
+    async def __aiter__(self) -> typing.AsyncIterator[bytes]:
+        size, chunks = 0, self._inner.__aiter__()
+        while True:
+            try:
+                async with asyncio.timeout_at(self._deadline):
+                    chunk = await anext(chunks)
+            except StopAsyncIteration:
+                return
+            except TimeoutError as exc:
+                raise httpx.ReadTimeout(f"The AI provider took longer than {MAX_REQUEST_SECONDS:.0f} seconds") from exc
+            size += len(chunk)
+            if size > MAX_RESPONSE_BYTES:
+                raise httpx.ReadError("The AI provider's answer is too large")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 class PublicOnlyTransport(httpx.AsyncHTTPTransport):
     """httpx transport whose connections go through PublicOnlyBackend. Never uses a proxy (a proxy
     would make the connection, so its address checks wouldn't apply)."""
@@ -84,6 +109,20 @@ class PublicOnlyTransport(httpx.AsyncHTTPTransport):
             keepalive_expiry=limits.keepalive_expiry,
             network_backend=PublicOnlyBackend(backend),
         )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        deadline = asyncio.get_running_loop().time() + MAX_REQUEST_SECONDS
+        request.headers["Accept-Encoding"] = "identity"   # a small compressed body can unpack to gigabytes
+        try:
+            async with asyncio.timeout_at(deadline):
+                response = await super().handle_async_request(request)
+        except TimeoutError as exc:
+            raise httpx.ReadTimeout(f"The AI provider took longer than {MAX_REQUEST_SECONDS:.0f} seconds") from exc
+        if response.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+            await response.aclose()
+            raise httpx.ReadError("The AI provider sent a compressed answer, which isn't accepted")
+        response.stream = _BoundedStream(typing.cast(httpx.AsyncByteStream, response.stream), deadline)
+        return response
 
 
 def public_only_async_client(timeout: float, **kwargs: typing.Any) -> httpx.AsyncClient:

@@ -19,7 +19,8 @@ private and http URLs with QP_ALLOW_PRIVATE_LLM_URLS=true.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
+import json
+import math
 import os
 import socket
 import time
@@ -31,6 +32,7 @@ from quantumpatch_engine.llm import CostTelemetry, LLMRouter
 from quantumpatch_engine.llm.netguard import public_only_async_client
 from quantumpatch_engine.llm.pacing import RateLimits
 from quantumpatch_engine.llm.router import LLMConfig
+from quantumpatch_engine.netcheck import is_public_ip
 
 from app import db
 from app.db.llm import ProviderSecret
@@ -93,8 +95,7 @@ async def check_base_url(url: str) -> str | None:
         return f"Can't resolve {parts.hostname}."
     if not allow_private:
         for a in addrs:
-            ip = ipaddress.ip_address(a.split("%")[0])
-            if not ip.is_global or ip.is_multicast:
+            if not is_public_ip(a):
                 where = (f"{parts.hostname} is a private or reserved address" if a == parts.hostname
                          else f"{parts.hostname} resolves to a private or reserved address ({a})")
                 return f"{where}. A self-hosted model server needs the server setting QP_ALLOW_PRIVATE_LLM_URLS=true."
@@ -152,6 +153,7 @@ class OrgLLM:
     budget_usd: float | None = None  # the cap that applies; None = no cap
     spent_usd: float = 0.0          # this month, before this run
     _recorded: dict[int, float] = field(default_factory=dict)
+    _checking: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     @property
     def is_configured(self) -> bool:
@@ -166,7 +168,8 @@ class OrgLLM:
 
     def over_budget(self, run_cost_usd: float = 0.0) -> bool:
         """True once this month's spend plus this run's reaches the cap: stop starting AI calls."""
-        return self.budget_usd is not None and self.spent_usd + run_cost_usd >= self.budget_usd
+        spent = self.spent_usd + run_cost_usd
+        return self.budget_usd is not None and not (math.isfinite(spent) and spent < self.budget_usd)
 
     def _pending(self, telemetry: CostTelemetry) -> float:
         """What `telemetry` spent that isn't in spent_usd yet (record() moves it there)."""
@@ -174,6 +177,16 @@ class OrgLLM:
 
     def usable(self, telemetry: CostTelemetry | None = None) -> bool:
         return self.is_configured and not self.over_budget(self._pending(telemetry) if telemetry else 0.0)
+
+    async def check(self, telemetry: CostTelemetry, purpose: str, scan_id: str | None = None) -> bool:
+        """usable(), counting what the organization's other runs have spent by now too. Asked before each AI call."""
+        if not self.is_configured:
+            return False
+        async with self._checking:   # a total read before another call's cost was stored must not replace a newer one
+            await self.record(telemetry, purpose, scan_id)
+            if self.org_id and self.budget_usd is not None:
+                self.spent_usd = await db.month_llm_spend(self.org_id)
+            return not self.over_budget()
 
     async def record(self, telemetry: CostTelemetry, purpose: str, scan_id: str | None = None) -> None:
         """Add what `telemetry` spent since the last record to the organization's usage."""
@@ -192,6 +205,11 @@ def _none(reason: str, org_id: str | None = None) -> OrgLLM:
     return OrgLLM(router=_disabled(), source="none", reason=reason, org_id=org_id)
 
 
+def _well_known(url: str) -> bool:
+    host = urlsplit(url).hostname
+    return bool(host) and urlsplit(url).scheme == "https" and host in {urlsplit(p["base_url"]).hostname for p in PRESETS.values()}
+
+
 async def llm_for_org(org_id: str | None) -> OrgLLM:
     org_id = org_id or db.DEFAULT_ORG_ID
     org = await db.get_org(org_id)
@@ -207,6 +225,10 @@ async def llm_for_org(org_id: str | None) -> OrgLLM:
         for p in (primary, providers.get("fallback")):
             if p is not None and (err := await check_base_url(p.base_url)):
                 return _none(f"AI provider URL not allowed: {err}", org_id)
+            # The code goes to this server. A well-known service is safe to keep using, someone's own server isn't.
+            if p is not None and p.needs_review and not _well_known(p.base_url):
+                return _none("the AI provider was set up by someone who is no longer an admin here: an admin has to check "
+                             "and save it in the settings", org_id)
         cap = org_budget if org_budget > 0 else None
         llm = OrgLLM(router=LLMRouter(config_from(primary, providers.get("fallback"))), source="org", reason="",
                      org_id=org_id, budget_usd=cap, spent_usd=spent)
@@ -241,8 +263,30 @@ def _test_client() -> httpx.AsyncClient:
     return public_only_async_client(TEST_TIMEOUT_S)
 
 
+_MAX_TEST_REPLY = 64 * 1024   # a one-word answer is far smaller
+
+
+async def _post_bounded(client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict) -> tuple[int, str]:
+    """(status, text), reading at most _MAX_TEST_REPLY: the address is the organization's choice, not ours."""
+    async with client.stream("POST", url, headers={**headers, "Accept-Encoding": "identity"}, json=body) as resp:
+        data = bytearray()
+        async for chunk in resp.aiter_bytes(8192):
+            data += chunk
+            if len(data) > _MAX_TEST_REPLY:
+                raise httpx.DecodingError("reply too large")
+        return resp.status_code, data.decode("utf-8", "replace")
+
+
 async def test_provider(p: ProviderSecret) -> tuple[bool, str]:
     """Send a one-word request to the fast and the strong model. (ok, message for the user)."""
+    try:
+        async with asyncio.timeout(TEST_TIMEOUT_S * 3):
+            return await _test_provider(p)
+    except TimeoutError:
+        return False, f"{p.base_url} took too long to answer"
+
+
+async def _test_provider(p: ProviderSecret) -> tuple[bool, str]:
     if err := await check_base_url(p.base_url):
         return False, err
     url = p.base_url.rstrip("/") + "/chat/completions"
@@ -254,17 +298,17 @@ async def test_provider(p: ProviderSecret) -> tuple[bool, str]:
                 continue
             t0 = time.perf_counter()
             try:
-                resp = await client.post(url, headers=headers, json={
+                status, text = await _post_bounded(client, url, headers, {
                     "model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Reply with OK."}]})
             except httpx.HTTPError as exc:
                 return False, _redact(f"{tier} model {model}: can't reach {p.base_url} ({type(exc).__name__})", p.api_key)
             ms = int((time.perf_counter() - t0) * 1000)
-            if resp.status_code != 200:
-                detail = resp.text[:200].replace("\n", " ")
-                return False, _redact(f"{tier} model {model}: HTTP {resp.status_code} {detail}", p.api_key)
+            if status != 200:
+                detail = text[:200].replace("\n", " ")
+                return False, _redact(f"{tier} model {model}: HTTP {status} {detail}", p.api_key)
             try:
-                resp.json()["choices"][0]
-            except (ValueError, KeyError, IndexError, TypeError):
+                json.loads(text)["choices"][0]
+            except (ValueError, KeyError, IndexError, TypeError, RecursionError):
                 return False, f"{tier} model {model}: the reply isn't an OpenAI-style chat completion"
             results.append(f"{tier} {model} {ms} ms")
     return True, "OK: " + ", ".join(results)

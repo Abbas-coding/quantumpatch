@@ -14,6 +14,14 @@ PROFILE_DEADLINES: dict[str, int] = {
 }
 
 
+def md_cell(value: object) -> str:
+    """Text from the scanned repository for a Markdown table: no line breaks, columns, code spans, HTML or links."""
+    text = " ".join(str(value or "").split())
+    for char, safe in (("\\", "/"), ("|", "\\|"), ("`", "'"), ("<", "&lt;"), (">", "&gt;"), ("[", "("), ("]", ")")):
+        text = text.replace(char, safe)
+    return text
+
+
 def build_executive_report(scan: ScanDetail, dep_audit: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build structured Mosca HNDL risk assessment + downloadable Markdown executive report."""
     now_year = datetime.now(timezone.utc).year
@@ -77,8 +85,8 @@ def build_executive_report(scan: ScanDetail, dep_audit: dict[str, Any] | None = 
     ]
     for f in active:
         lines.append(
-            f"| Wave {f.migration_wave} | `{f.fix_tier.value}` | {f.algorithm} | `{f.file_path}:{f.line_start}` | "
-            f"{f.risk_score:.1f} | {f.recommended_target} |"
+            f"| Wave {f.migration_wave} | `{f.fix_tier.value}` | {md_cell(f.algorithm)} | `{md_cell(f.file_path)}:{f.line_start}` | "
+            f"{f.risk_score:.1f} | {md_cell(f.recommended_target)} |"
         )
 
     if dep_audit and dep_audit.get("dependencies"):
@@ -96,7 +104,8 @@ def build_executive_report(scan: ScanDetail, dep_audit: dict[str, Any] | None = 
         ]
         for d in dep_audit["dependencies"][:20]:
             lines.append(
-                f"| `{d['name']}` | `{d['version']}` | `{d['manifest_file']}` | `{d['pqc_status']}` | {d['recommended_upgrade']} |"
+                f"| `{md_cell(d['name'])}` | `{md_cell(d['version'])}` | `{md_cell(d['manifest_file'])}` | "
+                f"`{md_cell(d['pqc_status'])}` | {md_cell(d['recommended_upgrade'])} |"
             )
 
     if scan.pr_url:

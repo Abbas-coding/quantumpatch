@@ -15,7 +15,16 @@ from __future__ import annotations
 import functools
 import importlib
 import os
+import time
 from typing import Any
+
+MAX_PARSE_SECONDS = 10.0       # CPU time; ordinary files take well under a second
+_CHUNK = 64 * 1024
+
+
+class ParseTooSlow(Exception):
+    """Some malformed files make Tree-sitter's error recovery take minutes. The scanner then uses its regex rules."""
+
 
 # grammar name -> (module, function returning the language pointer)
 _GRAMMARS = {
@@ -75,7 +84,7 @@ def parse(grammar: str, source: bytes) -> Any | None:
     """A syntax tree for `source`, or None if the grammar isn't installed or parsers are off.
 
     Tree-sitter always returns a tree: code with syntax errors gets ERROR nodes around the parts it
-    couldn't read, and the rest is still usable.
+    couldn't read, and the rest is still usable. Raises ParseTooSlow after MAX_PARSE_SECONDS.
     """
     if not parsers_enabled():
         return None
@@ -84,7 +93,21 @@ def parse(grammar: str, source: bytes) -> Any | None:
         return None
     import tree_sitter
 
-    return tree_sitter.Parser(lang).parse(source)
+    end = time.thread_time() + MAX_PARSE_SECONDS
+    stopped = False
+
+    def too_slow(*_: Any) -> bool:
+        nonlocal stopped
+        stopped = time.thread_time() > end
+        return stopped
+
+    # The callback form, because Tree-sitter ignores progress_callback when it is given bytes.
+    try:
+        return tree_sitter.Parser(lang).parse(lambda at, _point: source[at:at + _CHUNK], progress_callback=too_slow)
+    except ValueError:
+        if stopped:
+            raise ParseTooSlow(f"parsing took over {MAX_PARSE_SECONDS:.0f} seconds") from None
+        raise
 
 
 def installed() -> dict[str, bool]:

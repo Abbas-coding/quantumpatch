@@ -15,6 +15,7 @@ Run a deterministic, read-only PQC audit using the bundled `quantumpatch` MCP se
 2. **Audit manifests and lockfiles**:
    - Call `audit_crypto_dependencies(workspace_path=<repo_root>)`.
 3. **Structure output for terminal review**:
+   - If the result reports hidden hits (`noise_hidden_count` above zero) or skipped files, say so in the report. They were left out because they are in tests, comments or unreadable files, and a change can declare its own folders to be tests.
    - Top summary: readiness score, compliance profile, policy gate result, files scanned, confirmed Tier-1, Tier-2, and Tier-2c (`tier2c_count`) counts, suppressed count.
    - Compact table per wave:
      - **Wave 1 (`TIER_1_AUTO`)**: safe drop-in classical upgrades (`data_impact` is `none`/empty: MD5, SHA-1, DES/3DES, RC4, AES-ECB, weak PRNG, TLS <= 1.2).

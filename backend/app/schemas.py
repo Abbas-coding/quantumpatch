@@ -6,10 +6,9 @@ HTTP request/response DTOs stay in the backend API layer.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-
 from quantumpatch_engine.schemas import (
     ComplianceProfile,
     Finding,
@@ -25,6 +24,9 @@ from quantumpatch_engine.schemas import (
     VerificationResult,
 )
 
+# Only these reach the database and the generated CI workflow, where the value is part of a shell command.
+ComplianceProfileName = Literal["NIST_PQC", "CNSA_2_0", "EU_PQC"]
+
 
 class APIError(BaseModel):
     """Consistent non-2xx error payload for frontend sonner toasts."""
@@ -35,7 +37,7 @@ class APIError(BaseModel):
 
 class ScanCreateRequest(BaseModel):
     repo_url: str = Field(..., description="Public GitHub repository URL to shallow-clone and scan")
-    compliance_profile: str = Field(default=ComplianceProfile.NIST_PQC.value)
+    compliance_profile: ComplianceProfileName = Field(default=ComplianceProfile.NIST_PQC.value)
     data_shelf_life_years: int = Field(default=10, ge=1, le=50)
 
 
@@ -77,7 +79,7 @@ class GitHubPRResponse(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
-    compliance_profile: str
+    compliance_profile: ComplianceProfileName
     data_shelf_life_years: int = Field(ge=1, le=50)
 
 

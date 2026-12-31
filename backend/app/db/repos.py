@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.db._util import new_id, now_iso
 from app.db.session import _get_sessionmaker
-from app.models import Repository
+from app.models import RemovedRepository, Repository
 
 
 async def count_org_repositories(org_id: str) -> int:
@@ -26,15 +26,17 @@ async def upsert_repository(
     repo_url: str,
     default_branch: str = "main",
     is_private: bool = False,
-    compliance_profile: str = "NIST_PQC",
-    data_shelf_life_years: int = 10,
+    compliance_profile: str | None = None,
+    data_shelf_life_years: int | None = None,
     vcs_installation_id: str | None = None,
 ) -> dict[str, Any]:
     _, maker = _get_sessionmaker()
     ts = now_iso()
     async with maker() as session:
         res = await session.execute(
-            select(Repository).where(Repository.org_id == org_id, Repository.full_name == full_name)
+            select(Repository).where(Repository.org_id == org_id,
+                                     func.lower(Repository.full_name) == full_name.lower())   # as on GitHub
+            .order_by(Repository.created_at).limit(1)
         )
         repo = res.scalar_one_or_none()
         if repo is None:
@@ -46,8 +48,8 @@ async def upsert_repository(
                 repo_url=repo_url,
                 default_branch=default_branch,
                 is_private=is_private,
-                compliance_profile=compliance_profile,
-                data_shelf_life_years=data_shelf_life_years,
+                compliance_profile=compliance_profile or "NIST_PQC",
+                data_shelf_life_years=data_shelf_life_years or 10,
                 created_at=ts,
                 updated_at=ts,
             )
@@ -56,8 +58,9 @@ async def upsert_repository(
             repo.repo_url = repo_url
             repo.default_branch = default_branch
             repo.is_private = is_private
-            repo.compliance_profile = compliance_profile
-            repo.data_shelf_life_years = data_shelf_life_years
+            # None (a webhook) keeps what the organization chose
+            repo.compliance_profile = compliance_profile or repo.compliance_profile
+            repo.data_shelf_life_years = data_shelf_life_years or repo.data_shelf_life_years
             if vcs_installation_id:
                 repo.vcs_installation_id = vcs_installation_id
             repo.updated_at = ts
@@ -74,6 +77,20 @@ async def upsert_repository(
             "created_at": repo.created_at,
             "updated_at": repo.updated_at,
         }
+
+
+async def is_repository_removed(org_id: str, full_name: str) -> bool:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        return await session.get(RemovedRepository, (org_id, full_name.lower())) is not None
+
+
+async def forget_repository_removal(org_id: str, full_name: str) -> None:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        await session.execute(delete(RemovedRepository).where(
+            RemovedRepository.org_id == org_id, RemovedRepository.full_name == full_name.lower()))
+        await session.commit()
 
 
 async def list_repositories(org_id: str) -> list[dict[str, Any]]:
@@ -112,6 +129,7 @@ async def delete_repository(org_id: str, repo_id: str) -> bool:
         repo = res.scalar_one_or_none()
         if repo is None:
             return False
+        await session.merge(RemovedRepository(org_id=org_id, full_name=repo.full_name.lower(), removed_at=now_iso()))
         await session.delete(repo)
         await session.commit()
         return True

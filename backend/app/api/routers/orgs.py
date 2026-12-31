@@ -7,8 +7,13 @@ from pydantic import BaseModel, Field
 
 from app import db
 from app.api.errors import api_error
-from app.auth import AuthContext, require_permission, require_session
-from app.quotas import get_plan_limits, list_plans
+from app.auth import (
+    AuthContext,
+    require_full_access,
+    require_permission,
+    require_session,
+)
+from app.quotas import get_plan_limits, list_plans, max_owned_orgs
 from app.security.permissions import (
     DEFAULT_KEY_SCOPES,
     SCOPES,
@@ -68,7 +73,8 @@ async def get_current_org(ctx: AuthContext = Depends(require_permission("org:rea
         "organization": org,
         "limits": get_plan_limits(str(org["plan"])),
         "monthly_spend_usd": spend,
-        "actor": {"role": ctx.role, "auth_method": ctx.auth_method, "actor_id": ctx.actor_id},
+        "actor": {"role": ctx.role, "auth_method": ctx.auth_method, "actor_id": ctx.actor_id,
+                  "scopes": list(ctx.scopes)},
     }
 
 
@@ -95,8 +101,13 @@ async def create_organization(
     caller instead gets an initial owner API key for it (returned once)."""
     if body.plan not in ("free", "pro", "team", "enterprise"):
         raise api_error(status.HTTP_400_BAD_REQUEST, "Unsupported workspace plan", "INVALID_PLAN")
+    require_full_access(ctx)
     if body.plan != "free":
         await _require_plan_admin(ctx, body.plan)
+    if ctx.responsible_user_id and await db.count_owned_orgs(ctx.responsible_user_id) >= max_owned_orgs():
+        # Each organization brings its own scan allowance and AI budget
+        raise api_error(status.HTTP_403_FORBIDDEN, f"You already own {max_owned_orgs()} organizations, the most this "
+                        "server allows (QP_MAX_ORGS_PER_USER).", "TOO_MANY_ORGANIZATIONS")
     try:
         org = await db.create_org(name=body.name.strip(), slug=body.slug.strip(), plan=body.plan)
     except Exception as exc:
@@ -107,14 +118,16 @@ async def create_organization(
         plan=body.plan,
         monthly_llm_budget_usd=float(limits["monthly_llm_budget_usd"]),
     ) or org
+    if ctx.responsible_user_id:
+        await db.add_membership(str(org["id"]), ctx.responsible_user_id, "owner")
     if ctx.user_id:
-        await db.add_membership(str(org["id"]), ctx.user_id, "owner")
         return {"organization": org, "limits": limits, "api_key": None}
     bootstrap_key = await db.create_api_key(
         org_id=str(org["id"]),
         name="Initial Owner Key",
         role="owner",
         scopes=["*"],
+        created_by_user_id=ctx.responsible_user_id,
     )
     return {"organization": org, "limits": limits, "api_key": bootstrap_key}
 
@@ -162,21 +175,26 @@ async def create_org_api_key(
                                                  (SCOPES if scopes == ["*"] else scopes)):
         raise api_error(status.HTTP_403_FORBIDDEN, "A key can't create another key with scopes it doesn't have.",
                         "SCOPE_TOO_HIGH")
-    limits = get_plan_limits(ctx.plan)
-    existing_keys = [k for k in await db.list_api_keys(ctx.org_id) if not k.get("revoked_at")]
-    if len(existing_keys) >= int(limits["api_keys_limit"]):
-        raise api_error(
-            status.HTTP_403_FORBIDDEN,
-            f"Active API key limit ({limits['api_keys_limit']}) reached for current plan.",
-            "QUOTA_EXCEEDED",
+    async with db.org_lock(ctx.org_id):
+        limits = get_plan_limits(ctx.plan)
+        existing_keys = [k for k in await db.list_api_keys(ctx.org_id) if not k.get("revoked_at")]
+        if len(existing_keys) >= int(limits["api_keys_limit"]):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                f"Active API key limit ({limits['api_keys_limit']}) reached for current plan.",
+                "QUOTA_EXCEEDED",
+            )
+        created = await db.create_api_key(
+            org_id=ctx.org_id,
+            name=body.name.strip(),
+            role=body.role,
+            scopes=scopes,
+            created_by_user_id=ctx.responsible_user_id,
+            created_by_key_id=ctx.actor_id if ctx.auth_method == "api_key" else None,
         )
-    return await db.create_api_key(
-        org_id=ctx.org_id,
-        name=body.name.strip(),
-        role=body.role,
-        scopes=scopes,
-        created_by_user_id=ctx.user_id,
-    )
+    if created is None:
+        raise api_error(status.HTTP_401_UNAUTHORIZED, "This API key was revoked.", "INVALID_API_KEY")
+    return created
 
 
 @router.delete("/api/api-keys/{key_id}")
@@ -184,8 +202,11 @@ async def revoke_org_api_key(
     key_id: str,
     ctx: AuthContext = Depends(require_permission("api_keys:manage")),
 ) -> dict[str, object]:
-    """Revoke an organization API key."""
+    """Revoke an organization API key, and the keys that were made with it."""
+    role = await db.get_api_key_role(ctx.org_id, key_id)
+    if role is not None and not can_grant(ctx.role, role):
+        raise api_error(status.HTTP_403_FORBIDDEN, f"Your role ({ctx.role}) can't revoke {role} keys.", "ROLE_TOO_HIGH")
     revoked = await db.revoke_api_key(ctx.org_id, key_id)
     if not revoked:
         raise api_error(status.HTTP_404_NOT_FOUND, "API key not found", "API_KEY_NOT_FOUND")
-    return {"ok": True, "id": key_id}
+    return {"ok": True, "id": key_id, "revoked": revoked}

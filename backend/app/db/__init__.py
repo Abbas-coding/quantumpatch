@@ -10,7 +10,9 @@ from app.db._util import new_id, now_iso
 from app.db.api_keys import (
     authenticate_api_key,
     create_api_key,
+    get_api_key_role,
     list_api_keys,
+    active_keys_made_by,
     revoke_api_key,
 )
 from app.db.auth_sessions import (
@@ -53,10 +55,12 @@ from app.db.invites import (
     InviteRecord,
     accept_invite,
     accept_invite_as_new_user,
+    count_recent_invites,
     create_invite,
     get_pending_invite,
     list_pending_invites,
     revoke_invite,
+    revoke_invites_by,
 )
 from app.db.jobs import (
     ClaimedJob,
@@ -69,6 +73,8 @@ from app.db.jobs import (
     reap_expired_jobs,
 )
 from app.db.llm import (
+    COST_FIELDS as LLM_COST_FIELDS,
+    KeyNeededError,
     ProviderSecret,
     create_provider,
     delete_provider,
@@ -81,8 +87,10 @@ from app.db.llm import (
     set_org_llm_budget,
     update_provider,
 )
+from app.db.locks import named_lock, org_lock
 from app.db.orgs import (
     DEFAULT_ORG_ID,
+    count_orgs,
     create_org,
     ensure_default_org,
     get_org,
@@ -93,6 +101,8 @@ from app.db.portfolio import get_portfolio_summary
 from app.db.repos import (
     count_org_repositories,
     delete_repository,
+    forget_repository_removal,
+    is_repository_removed,
     list_repositories,
     upsert_repository,
 )
@@ -102,6 +112,7 @@ from app.db.scans import (
     get_scan,
     get_scan_tenant_meta,
     list_scans,
+    superseded_webhook_clones,
     update_scan,
 )
 from app.db.schema import init_db
@@ -110,6 +121,9 @@ from app.db.suppressions import (
     apply_suppressions_to_findings,
     create_suppression,
     delete_suppression,
+    expired_suppressions,
+    lift_suppression_from_findings,
+    scans_dismissed_by,
     list_active_suppressions,
     list_suppressions,
 )
@@ -128,6 +142,7 @@ from app.db.users import (
     UserRecord,
     add_membership,
     change_membership,
+    count_owned_orgs,
     count_users,
     create_first_admin,
     create_user,
@@ -139,6 +154,7 @@ from app.db.users import (
     list_memberships,
     mark_email_verified,
     record_login,
+    set_password,
     update_user,
 )
 from app.db.vcs import (
@@ -160,6 +176,9 @@ __all__ = [
     "record_llm_usage",
     "record_provider_test",
     "set_org_llm_budget",
+    "KeyNeededError",
+    "count_owned_orgs",
+    "get_api_key_role",
     "update_provider",
     "IdentityRecord",
     "get_identity_owner",
@@ -178,11 +197,13 @@ __all__ = [
     "consume_auth_token",
     "create_auth_token",
     "peek_auth_token",
+    "count_recent_invites",
     "create_invite",
     "get_pending_invite",
     "list_members",
     "list_pending_invites",
     "revoke_invite",
+    "revoke_invites_by",
     "SessionRecord",
     "count_recent_events",
     "count_recent_failures",
@@ -224,16 +245,27 @@ __all__ = [
     "count_org_repositories",
     "create_api_key",
     "create_org",
+    "LLM_COST_FIELDS",
     "count_active_scans",
+    "set_password",
+    "superseded_webhook_clones",
     "create_scan",
     "create_suppression",
     "delete_repository",
+    "forget_repository_removal",
+    "is_repository_removed",
+    "scans_dismissed_by",
+    "expired_suppressions",
+    "lift_suppression_from_findings",
     "delete_suppression",
     "delete_tls_endpoint",
     "emit_event",
     "ensure_default_org",
     "get_finding",
     "get_installation_by_github_id",
+    "count_orgs",
+    "named_lock",
+    "org_lock",
     "get_org",
     "get_org_monthly_spend_usd",
     "get_portfolio_summary",
@@ -255,6 +287,7 @@ __all__ = [
     "remove_vcs_installation",
     "new_id",
     "now_iso",
+    "active_keys_made_by",
     "revoke_api_key",
     "save_findings",
     "save_tls_probe",

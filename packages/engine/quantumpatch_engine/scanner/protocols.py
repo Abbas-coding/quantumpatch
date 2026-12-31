@@ -18,20 +18,24 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from quantumpatch_engine.scanner.comments import CommentMap
+from quantumpatch_engine.scanner.limits import bound_lines
+
+MAX_GO_FILE_BYTES = 512 * 1024   # as in the scanner
 
 # Finding algorithm names (the scanner's) for each signature family.
 FAMILY_ALGORITHM = {"EdDSA": "Ed25519", "RSA": "RSA", "ECDSA": "ECDSA"}
 
-_JWT_IMPORT = re.compile(r'^\s*(?:import\s+)?(\w+\s+)?"github\.com/(?:golang-jwt/jwt|dgrijalva/jwt-go|form3tech-oss/jwt-go)'
+_JWT_IMPORT = re.compile(r'^[ \t]*(?:import[ \t]+)?(\w+[ \t]+)?"github\.com/(?:golang-jwt/jwt|dgrijalva/jwt-go|form3tech-oss/jwt-go)'
                          r'(?:/v\d+)?"', re.MULTILINE)
 _JWX_IMPORT = re.compile(r'"github\.com/lestrrat-go/jwx(?:/v\d+)?/(jwt|jws|jwa)"')
 _METHOD = re.compile(r"\bSigningMethod(EdDSA|Ed25519|RS(?:256|384|512)|ES(?:256|384|512)|PS(?:256|384|512)|RSA|ECDSA|RSAPSS)\b")
-_ALIAS_DEF = re.compile(r"^\s*(?:var\s+)?(\w+)\s*(?:[\w.*]+\s*)?=\s*&?\s*\w+\.SigningMethod(\w+)", re.MULTILINE)
+_ALIAS_DEF = re.compile(r"^[ \t]*(?:var[ \t]+)?(\w+)[ \t]*(?:[\w.*]+[ \t]*)?=[ \t]*&?[ \t]*\w+\.SigningMethod(\w+)", re.MULTILINE)
 _PACKAGE = re.compile(r"^package\s+(\w+)", re.MULTILINE)
-_VALID_METHODS = re.compile(r'WithValidMethods\(\s*\[\]string\{([^}]*)\}')
+_VALID_METHODS = re.compile(r'WithValidMethods\(\s*\[\]string\{([^}]{0,2000})\}')
 _JWA = re.compile(r"\bjwa\.(EdDSA|Ed25519|RS(?:256|384|512)|ES(?:256|384|512)|PS(?:256|384|512))\b")
 _RAW = [
     (re.compile(r"\bed25519\.Sign\("), "sign", "EdDSA"),
@@ -105,12 +109,12 @@ class Protocol:
     certificates: list[str] = field(default_factory=list)   # site files that build or parse certificates
     expiring: list[Site] = field(default_factory=list)      # signing sites that set an expiry
 
-    @property
+    @cached_property   # read for every finding, once the map is complete
     def short_lived(self) -> bool:
         """Every signing site gives what it signs an expiry (so old signatures stop mattering)."""
-        return bool(self.signs) and all(s in self.expiring for s in self.signs)
+        return bool(self.signs) and set(self.signs) <= set(self.expiring)
 
-    @property
+    @cached_property
     def files(self) -> set[str]:
         return {s.file for s in (*self.signs, *self.verifies, *self.methods)}
 
@@ -161,8 +165,15 @@ def _go_files(root: Path):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS and not d.startswith("."))
         for fn in sorted(filenames):
-            if fn.endswith(".go"):
-                yield Path(dirpath) / fn
+            path = Path(dirpath) / fn
+            if not fn.endswith(".go") or path.is_symlink():
+                continue
+            try:
+                if path.stat().st_size > MAX_GO_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            yield path
 
 
 def analyze_protocols(root: str | Path, is_test: Callable[[str], bool] | None = None) -> ProtocolMap:
@@ -174,7 +185,7 @@ def analyze_protocols(root: str | Path, is_test: Callable[[str], bool] | None = 
     for path in _go_files(root):
         rel = path.relative_to(root).as_posix()
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = bound_lines(path.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
         if rel.endswith("_test.go") or (is_test is not None and is_test(rel)):

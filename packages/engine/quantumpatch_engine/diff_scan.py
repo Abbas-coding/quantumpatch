@@ -9,6 +9,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from quantumpatch_engine.gitcmd import safe_git
 from quantumpatch_engine.scanner.engine import (
     MAX_FILE_BYTES,
     SKIP_DIRS,
@@ -16,15 +17,21 @@ from quantumpatch_engine.scanner.engine import (
     Candidate,
     ScanResult,
     _read_text,
+    analysis_failures,
     detect_language,
     scan_text,
+    skip_reason,
 )
-from quantumpatch_engine.scanner.layout import detect_test_layout
+from quantumpatch_engine.scanner.layout import (
+    TestLayout,
+    detect_test_layout,
+    is_layout_file,
+)
 
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # The output format must not depend on the user's git config: diff.mnemonicPrefix / diff.noprefix change
 # the a/ b/ prefixes, color.diff=always adds escape codes, core.quotePath quotes non-ASCII names.
-_GIT = ["git", "-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
+_FORMAT = ["-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
         "-c", "color.ui=never"]
 _C_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
 
@@ -51,63 +58,93 @@ def _unquote(path: str) -> str:
     return out.decode("utf-8", errors="replace")
 
 
+def check_diff_ref(diff_ref: str) -> str:
+    """The ref or range to compare with. Refuses anything git would read as an option: `--output=<path>`
+    would write a file anywhere."""
+    ref = diff_ref.strip()
+    if ref.startswith("-") or any(c.isspace() or ord(c) < 32 for c in ref):
+        raise ValueError(f"Invalid diff ref {diff_ref!r}: expected a branch, tag, commit or range (main...HEAD)")
+    return ref
+
+
 def get_git_diff_changed_lines(repo_root: str | Path, diff_ref: str = "HEAD") -> dict[str, set[int]]:
-    """Return {posix_rel_path: set_of_1_based_added_or_modified_lines} for `git diff`."""
+    """Return {posix path relative to repo_root: set_of_1_based_added_or_modified_lines} for `git diff`."""
     root = Path(repo_root).resolve()
-    cmd = [*_GIT, "-C", str(root), "diff", "--unified=0", "--no-color", "--no-ext-diff",
-           "--src-prefix=a/", "--dst-prefix=b/"]
-    if diff_ref.strip():
-        cmd.append(diff_ref.strip())
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    ref = check_diff_ref(diff_ref)
+    # --text and --no-textconv: a .gitattributes in the scanned code must not hide a file as "binary".
+    # --relative: paths relative to the scanned folder, which may be a subfolder of the repository.
+    cmd = [*safe_git(root), *_FORMAT, "diff", "--unified=0", "--no-color", "--no-ext-diff", "--text", "--no-textconv", "--no-renames",
+           "--relative", "--src-prefix=a/", "--dst-prefix=b/"]
+    if ref:
+        cmd += ["--end-of-options", ref]
+    proc = subprocess.run([*cmd, "--"], capture_output=True, timeout=60)
     if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout).strip() or f"git diff exited with code {proc.returncode}"
-        raise RuntimeError(f"git diff failed: {err}")
+        err = (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()
+        raise RuntimeError(f"git diff failed: {err or f'git diff exited with code {proc.returncode}'}")
 
     changed: dict[str, set[int]] = {}
     current_file: str | None = None
+    body = 0   # lines of the current hunk still to come: their text is code, whatever it looks like
 
-    for line in proc.stdout.splitlines():
+    for line in proc.stdout.decode("utf-8", "replace").split("\n"):
+        if body > 0:
+            if not line.startswith("\\"):   # "\ No newline at end of file" isn't counted
+                body -= 1
+            continue
         if line.startswith("+++ "):
-            target = _unquote(line[4:].rstrip("\n").rstrip("\t"))
+            target = _unquote(line[4:].rstrip("\t"))
             if target == "/dev/null":
                 current_file = None
             else:
                 current_file = target.removeprefix("b/")
                 changed.setdefault(current_file, set())
             continue
-
-        if current_file is None:
-            continue
-
         m = _HUNK_RE.match(line)
         if m:
-            start = int(m.group(1))
-            count = int(m.group(2)) if m.group(2) is not None else 1
-            if count > 0:
-                changed[current_file].update(range(start, start + count))
+            old, start, new = int(m.group(1) or 1), int(m.group(2)), int(m.group(3) or 1)
+            body = old + new
+            if new > 0 and current_file is not None:
+                changed[current_file].update(range(start, start + new))
 
     # Also cover untracked non-ignored files when diffing working tree against HEAD
-    if diff_ref.strip() in ("", "HEAD"):
+    if ref in ("", "HEAD"):
         untracked = subprocess.run(
-            [*_GIT, "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard"],
+            [*safe_git(root), *_FORMAT, "ls-files", "-z", "--others", "--exclude-standard"],
             capture_output=True,
-            text=True,
             timeout=20,
         )
         if untracked.returncode == 0:
-            for rel_raw in untracked.stdout.split("\0"):
-                rel = rel_raw.strip().replace("\\", "/")
+            for rel in untracked.stdout.decode("utf-8", "replace").split("\0"):
                 if not rel or rel in changed:
                     continue
                 fpath = root / rel
                 try:
-                    if fpath.is_file() and fpath.stat().st_size <= MAX_FILE_BYTES:
-                        line_count = len(fpath.read_text(encoding="utf-8", errors="replace").splitlines())
+                    if fpath.is_file() and fpath.stat().st_size > MAX_FILE_BYTES:
+                        changed[rel] = {1}   # reported as skipped
+                    elif fpath.is_file():
+                        data = fpath.read_bytes()
+                        line_count = data.count(b"\n") + (not data.endswith(b"\n"))
                         changed[rel] = set(range(1, max(1, line_count) + 1))
                 except OSError:
                     continue
 
     return {path: lines for path, lines in changed.items() if lines}
+
+
+def _scanner_lines(text: str, git_lines: set[int]) -> set[int]:
+    """git ends a line at "\\n" only; the scanner also at form feeds and other separators. The scanner's line
+    numbers for these git lines, so that a form feed can't move a finding out of the changed lines."""
+    parts = text.split("\n")
+    if len(text.splitlines()) in (len(parts), len(parts) - 1):
+        return git_lines
+    out: set[int] = set()
+    at = 1
+    for no, part in enumerate(parts, start=1):
+        count = max(1, len((part + "\n").splitlines()))
+        if no in git_lines:
+            out.update(range(at, at + count))
+        at += count
+    return out
 
 
 def scan_git_diff(
@@ -124,7 +161,10 @@ def scan_git_diff(
     all_cands: list[Candidate] = []
     langs: Counter[str] = Counter()
     files_scanned = 0
-    layout = detect_test_layout(root)
+    # A change that also edits the project's own test setup can't be trusted to say which folders are tests
+    layout = TestLayout() if any(is_layout_file(rel) for rel in changed) else detect_test_layout(root)
+    skipped: dict[str, str] = {}
+    analysis_failures.set(skipped)
 
     for rel, changed_lines in sorted(changed.items()):
         parts = rel.split("/")
@@ -140,17 +180,15 @@ def scan_git_diff(
         lang = detect_language(fpath)
         if lang is None:
             continue
-        try:
-            if fpath.stat().st_size > MAX_FILE_BYTES:
-                continue
-        except OSError:
-            continue
-        text = _read_text(fpath)
+        reason = skip_reason(fpath)
+        text = None if reason else _read_text(fpath)
         if text is None:
+            skipped[rel] = reason or "can't be read"
             continue
 
         files_scanned += 1
         langs[lang] += 1
+        changed_lines = _scanner_lines(text, changed_lines)
         for cand in scan_text(rel, text, lang, test_layout=layout):
             span = range(cand.line_start, max(cand.line_start, cand.line_end) + 1)
             if any(ln in changed_lines for ln in span):
@@ -161,7 +199,7 @@ def scan_git_diff(
         c.model_copy(update={"id": hashlib.sha256(f"{salt}:{c.id}".encode()).hexdigest()[:12]})
         for c in all_cands
     ]
-    ranked = sorted(all_cands, key=lambda c: (-c.rank_score, c.file_path, c.line_start))
+    ranked = sorted(all_cands, key=lambda c: (c.likely_noise, -c.rank_score, c.file_path, c.line_start))
 
     top: list[Candidate] = []
     per_algo: defaultdict[str, int] = defaultdict(int)
@@ -181,6 +219,7 @@ def scan_git_diff(
         all_candidates=ranked,
         total_candidates=len(all_cands),
         files_scanned=files_scanned,
+        skipped_files=skipped,
         test_paths=layout.reasons(),
         languages=dict(langs),
         algorithms=dict(Counter(c.algorithm for c in all_cands)),
@@ -188,4 +227,4 @@ def scan_git_diff(
     )
 
 
-__all__ = ["get_git_diff_changed_lines", "scan_git_diff"]
+__all__ = ["check_diff_ref", "get_git_diff_changed_lines", "scan_git_diff"]

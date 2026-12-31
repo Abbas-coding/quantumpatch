@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from quantumpatch_engine.tls import TLSProbeError
 
 from app import db
 from app.api.errors import api_error
@@ -13,7 +16,19 @@ from app.rate_limit import limit_requests
 from app.schemas import TLSCheckRequest, TLSProbeResult
 from app.tls_probe import probe_tls
 
+logger = logging.getLogger("quantumpatch")
+
 router = APIRouter()
+
+
+def _probe_error(exc: TLSProbeError) -> HTTPException:
+    """The same answer for a name that doesn't resolve and one that resolves to an internal address: the difference
+    would tell the caller which host names exist on this server's network."""
+    if exc.code in ("DNS_ERROR", "FORBIDDEN_TARGET"):
+        logger.info("TLS probe refused (%s): %s", exc.code, exc)
+        return api_error(status.HTTP_502_BAD_GATEWAY, "TLS probe failed: this name doesn't lead to a public server.",
+                         "TLS_PROBE_ERROR")
+    return api_error(status.HTTP_502_BAD_GATEWAY, f"TLS probe failed: {exc}", "TLS_PROBE_ERROR")
 
 
 @router.post(
@@ -31,6 +46,8 @@ async def tls_check(
         return TLSProbeResult(**result)
     except NotImplementedError as exc:
         raise api_error(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), "TLS_PROBE_NOT_READY") from exc
+    except TLSProbeError as exc:
+        raise _probe_error(exc) from exc
     except Exception as exc:
         raise api_error(status.HTTP_502_BAD_GATEWAY, f"TLS probe failed: {exc}", "TLS_PROBE_ERROR") from exc
 
@@ -61,17 +78,18 @@ async def add_org_tls_endpoint(
     ctx: AuthContext = Depends(require_permission("tls:manage")),
 ) -> dict[str, object]:
     """Register a TLS domain endpoint for ongoing PQC readiness monitoring."""
-    limits = get_plan_limits(ctx.plan)
-    existing = await db.list_tls_endpoints(ctx.org_id)
-    clean_domain = body.domain.strip().lower()
-    already_exists = any(e["domain"] == clean_domain and int(e["port"]) == body.port for e in existing)
-    if not already_exists and len(existing) >= int(limits["tls_endpoints_limit"]):
-        raise api_error(
-            status.HTTP_403_FORBIDDEN,
-            f"Monitored TLS endpoint limit ({limits['tls_endpoints_limit']}) reached for current plan.",
-            "QUOTA_EXCEEDED",
-        )
-    return await db.upsert_tls_endpoint(ctx.org_id, clean_domain, body.port)
+    async with db.org_lock(ctx.org_id):
+        limits = get_plan_limits(ctx.plan)
+        existing = await db.list_tls_endpoints(ctx.org_id)
+        clean_domain = body.domain.strip().lower()
+        already_exists = any(e["domain"] == clean_domain and int(e["port"]) == body.port for e in existing)
+        if not already_exists and len(existing) >= int(limits["tls_endpoints_limit"]):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                f"Monitored TLS endpoint limit ({limits['tls_endpoints_limit']}) reached for current plan.",
+                "QUOTA_EXCEEDED",
+            )
+        return await db.upsert_tls_endpoint(ctx.org_id, clean_domain, body.port)
 
 
 @router.delete("/api/tls-endpoints/{endpoint_id}")

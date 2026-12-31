@@ -1,4 +1,6 @@
-name: Release Packages (Dry Run)
+# A tag vX.Y.Z on main tests, builds and publishes quantumpatch, quantumpatch-engine and quantumpatch-mcp to PyPI.
+# "Run workflow" only rehearses: it builds, and uploads to TestPyPI if you tick the box.
+name: Release Packages
 
 on:
   push:
@@ -22,6 +24,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0      # the whole history, to see whether a tag is on main
+      - name: A release must come from main
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::This tag points to a commit that isn't on main. Delete the tag, merge first, then tag main."; exit 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
@@ -152,11 +163,9 @@ jobs:
   publish-pypi:
     name: PyPI (${{ matrix.package }})
     needs: [ build-packages, build-cli-docker ]
-    # OFF until the TestPyPI trial has worked. To turn it on:
-    #   1. On https://pypi.org/manage/account/publishing/ add one pending publisher per package, with the environment
-    #      names below (pypi-quantumpatch-engine, pypi-quantumpatch-mcp, pypi-quantumpatch).
-    #   2. Replace `false` below with: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
-    if: ${{ false }}
+    # A version tag on main (vX.Y.Z) publishes for real, for good: a version can't be replaced on PyPI.
+    # Pre-releases (v0.2.0-rc1) don't go to PyPI.
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:

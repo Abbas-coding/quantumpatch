@@ -13,9 +13,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -54,6 +56,12 @@ def _context(repo_local_path: str, candidate: dict[str, Any]) -> str:
     if not text.strip():
         text = str(candidate.get("code_snippet") or "")
     return text[:MAX_CONTEXT_CHARS]
+
+
+def _context_hash(repo_local_path: str, candidate: dict[str, Any]) -> str:
+    """What the AI saw, without the line numbers."""
+    text = re.sub(r"(?m)^(?:File: .*|\s*\d+:)", "", _context(repo_local_path, candidate))
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8", "replace")).hexdigest()[:20]
 
 
 def batch_prompt(repo_local_path: str, batch: list[dict[str, Any]], compliance_profile: str,
@@ -115,10 +123,16 @@ def _remembered(scan_id: str, candidate: dict[str, Any], verdict: dict[str, Any]
                                       "fingerprint": candidate.get("fingerprint", "")})
 
 
+def _source(router: LLMRouter) -> str:
+    """The AI that judges: a verdict isn't reused once the organization has switched to another one."""
+    c = router.config
+    return "|".join((c.base_url, c.fast_model, c.strong_model))
+
+
 async def triage_patterns(*, scan_id: str, org_id: str | None, repo_url: str, repo_local_path: str,
                           patterns: list[dict[str, Any]], ai_limit: int, compliance_profile: str,
                           data_shelf_life_years: int, router: LLMRouter, telemetry: CostTelemetry,
-                          budget_ok: Callable[[], bool],
+                          budget_ok: Callable[[], Awaitable[bool]],
                           copies: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Finding]:
     """A verdict for every pattern (one representative per distinct code), by candidate id. `copies` (other hits
     with the same code, by representative id) are remembered with their representative's verdict, so a later
@@ -126,9 +140,12 @@ async def triage_patterns(*, scan_id: str, org_id: str | None, repo_url: str, re
     results: dict[str, Finding] = {}
     by_fp = {str(c.get("fingerprint") or ""): c for c in patterns if c.get("fingerprint")}
     remembered = await cached_verdicts(org_id, repo_url, list(by_fp), compliance_profile=compliance_profile,
-                                       data_shelf_life_years=data_shelf_life_years) if org_id else {}
+                                       data_shelf_life_years=data_shelf_life_years,
+                                       source=_source(router)) if org_id and router.is_configured else {}
     for fp, verdict in remembered.items():
         c = by_fp[fp]
+        if verdict.get("context_hash") != _context_hash(repo_local_path, c):
+            continue   # the code around it changed, which can turn a harmless use into a harmful one
         try:
             results[str(c["id"])] = _remembered(scan_id, c, verdict)
         except Exception:  # noqa: BLE001 - an unusable old verdict just means asking again
@@ -155,7 +172,7 @@ async def triage_patterns(*, scan_id: str, org_id: str | None, repo_url: str, re
 
         async def run(batch: list[dict[str, Any]]) -> None:
             async with sem:
-                if not budget_ok():
+                if not await budget_ok():
                     local.extend(batch)
                     return
                 t0 = time.perf_counter()
@@ -211,10 +228,12 @@ async def triage_patterns(*, scan_id: str, org_id: str | None, repo_url: str, re
         for cid, verdict in fresh.items():
             if cid not in ids:
                 continue
-            for c in [ids[cid], *(copies or {}).get(cid, [])]:
+            # The AI saw only the representative: a dismissal isn't carried over to copies it never looked at
+            unseen = [] if verdict.get("is_false_positive", True) else (copies or {}).get(cid, [])
+            for c in [ids[cid], *unseen]:
                 if c.get("fingerprint"):
-                    by_fingerprint[str(c["fingerprint"])] = verdict
+                    by_fingerprint[str(c["fingerprint"])] = {**verdict, "context_hash": _context_hash(repo_local_path, c)}
         await remember_verdicts(org_id, repo_url, by_fingerprint,
                                 compliance_profile=compliance_profile, data_shelf_life_years=data_shelf_life_years,
-                                scan_id=scan_id)
+                                scan_id=scan_id, source=_source(router))
     return results

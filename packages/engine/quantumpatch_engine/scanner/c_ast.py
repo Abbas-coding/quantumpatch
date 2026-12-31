@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from quantumpatch_engine.scanner import parsers
+from quantumpatch_engine.scanner.limits import QuietLookup, bounded_eval
 from quantumpatch_engine.scanner.rules import (
     MIN_KDF_ITERATIONS,
     NOT_PASSWORD_NAME,
@@ -234,19 +235,11 @@ def _is_password_expr(text: str) -> bool:
 # ----------------------------------------------------------------------------- analysis
 
 @dataclass
-class CAnalysis:
+class CAnalysis(QuietLookup):
     hits: list[tuple[int, int, str, str, str]] = field(default_factory=list)
     quiet: list[tuple[int, int, frozenset[str] | None, str]] = field(default_factory=list)
     line_starts: list[int] = field(default_factory=list)
 
-    def quiet_reason(self, line: int, col: int, line_text: str, algorithm: str) -> str | None:
-        if not self.quiet or not 0 < line <= len(self.line_starts):
-            return None
-        pos = self.line_starts[line - 1] + len(line_text[:col].encode("utf-8", "replace"))
-        for start, end, algos, why in self.quiet:
-            if start <= pos < end and (algos is None or algorithm in algos):
-                return why
-        return None
 
 
 def analyze(text: str, path: str, language: str) -> CAnalysis | None:
@@ -360,6 +353,7 @@ class _Analyzer:
                 return _UNKNOWN
         return _UNKNOWN
 
+    @bounded_eval(_UNKNOWN)
     def value(self, node: Any, depth: int = 0) -> Any:
         if node is None or depth > _MAX_DEPTH:
             return _UNKNOWN
@@ -436,7 +430,7 @@ class _Analyzer:
 
     def run(self) -> CAnalysis:
         calls: list[Any] = []
-        idents: list[Any] = []
+        idents: list[tuple[Any, Any]] = []
         self._walk(self.tree.root_node, calls, idents)
 
         # Pre-pass: mark safe contexts (HMAC(EVP_sha1()), PKCS5_PBKDF2_HMAC(..., EVP_sha1()),
@@ -446,13 +440,14 @@ class _Analyzer:
 
         for call in calls:
             self._on_call(call)
-        for ident in idents:
-            self._on_ident(ident)
+        for ident, parent in idents:
+            self._on_ident(ident, parent)
 
         self.out.hits.sort()
         return self.out
 
-    def _walk(self, node: Any, calls: list[Any], idents: list[Any]) -> None:
+    def _walk(self, node: Any, calls: list[Any], idents: list[tuple[Any, Any]], parent: Any = None) -> None:
+        # `parent` is handed down because node.parent searches from the root, which is slow in long flat code.
         t = node.type
         if t == "comment":
             return
@@ -516,16 +511,15 @@ class _Analyzer:
             calls.append(node)
         elif t in {"identifier", "qualified_identifier"}:
             # Skip identifiers inside type-only nodes already quieted, and skip callees handled by calls.
-            parent = node.parent
             if parent is not None and parent.type == "call_expression" and parent.child_by_field_name("function") == node:
                 pass
             elif parent is not None and parent.type == "qualified_identifier":
                 pass
             else:
-                idents.append(node)
+                idents.append((node, parent))
 
         for c in node.children:
-            self._walk(c, calls, idents)
+            self._walk(c, calls, idents, node)
 
     def _direct_init(self, param: Any) -> bool:
         """C++'s most vexing parse: `Digest d(EVP_md5());` or `bssl::UniquePtr<EC_KEY> k(EC_KEY_new_by_curve_name(nid));`
@@ -738,7 +732,7 @@ class _Analyzer:
                 self.add(call, algo, "c.api", call)
                 return
 
-    def _on_ident(self, node: Any) -> None:
+    def _on_ident(self, node: Any, parent: Any) -> None:
         if node.start_byte in self.quiet_nodes:
             return
         name = self.text(node)
@@ -746,7 +740,6 @@ class _Analyzer:
             self.quiet(node, "disables a legacy TLS/SSL protocol", frozenset({"TLS-Legacy"}))
             return
         # Don't flag enum/macro definitions themselves (`enum { JWT_ALG_RS256 = ... }` or `#define ...`)
-        parent = node.parent
         if parent is not None and parent.type in {"enumerator", "preproc_def", "preproc_ifdef", "preproc_defined"}:
             return
         for pat, algo in _IDENT_PATTERNS:

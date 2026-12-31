@@ -32,6 +32,7 @@ PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.
 class FakeGitHub:
     def __init__(self, installed: bool = True, app_status: int = 200) -> None:
         self.installed, self.app_status = installed, app_status
+        self.account_type, self.member = "User", (404, {})
         self.upstream: dict[str, str] = {}      # files on the default branch (contents API)
         self.calls: list[tuple[str, str, str, dict]] = []   # (method, path, bearer, json body)
 
@@ -48,9 +49,11 @@ class FakeGitHub:
         if path == "/repos/o/r/installation":
             if not self.installed:
                 return httpx.Response(404, json={"message": "Not Found"})
-            return httpx.Response(200, json={"id": INSTALLATION, "account": {"login": "o", "type": "User"}})
+            return httpx.Response(200, json={"id": INSTALLATION, "account": {"login": "o", "type": self.account_type}})
         if path == f"/app/installations/{INSTALLATION}/access_tokens":
             return httpx.Response(201, json={"token": "ghs_installation"})
+        if path == "/orgs/o/memberships/alice":
+            return httpx.Response(self.member[0], json=self.member[1])
         routes = {
             # the App token never forks even when GitHub doesn't report push access
             ("GET", "/repos/o/r"): {"full_name": "o/r", "default_branch": "main",
@@ -102,9 +105,9 @@ async def make_scan(tmp_path: Path) -> object:
     return await db.get_scan(scan_id)
 
 
-async def link(org_id: str) -> None:
+async def link(org_id: str, by: str | None = None) -> None:
     await db.upsert_vcs_installation(installation_id=INSTALLATION, account_login="o", account_type="User",
-                                     org_id=org_id)
+                                     org_id=org_id, linked_by_login=by)
 
 
 async def test_app_token_is_narrowed_to_the_repo_and_never_forks(tmp_path: Path, fake: FakeGitHub) -> None:
@@ -139,6 +142,25 @@ async def test_installation_of_another_org_is_refused(tmp_path: Path, fake: Fake
         await github_pr.create_pull_request(scan)
     assert err.value.code == "GITHUB_APP_NOT_LINKED" and err.value.status_code == 403
     assert not any(p.endswith("/access_tokens") or p.startswith("/repos/o/r/git") for p in fake.paths())
+
+
+@pytest.mark.parametrize(("member", "code"), [
+    ((200, {"state": "active", "role": "admin"}), None),
+    ((200, {"state": "active", "role": "member"}), "GITHUB_APP_LINK_EXPIRED"),
+    ((200, {"state": "pending", "role": "admin"}), "GITHUB_APP_LINK_EXPIRED"),
+    ((404, {}), "GITHUB_APP_LINK_EXPIRED"),
+    ((403, {}), "GITHUB_APP_AUTH_FAILED")])
+async def test_a_former_github_owners_connection_opens_nothing(tmp_path: Path, fake: FakeGitHub, member, code) -> None:
+    fake.account_type, fake.member = "Organization", member
+    scan = await make_scan(tmp_path)
+    await link((await db.get_scan_tenant_meta(scan.id))["org_id"], by="alice")
+    if code is None:
+        assert (await github_pr.create_pull_request(scan)).pr_url
+        return
+    with pytest.raises(github_pr.GitHubPRError) as err:
+        await github_pr.create_pull_request(scan)
+    assert err.value.code == code
+    assert not any("contents" in c[3].get("permissions", {}) for c in fake.calls)     # no write token was made
 
 
 async def test_rejected_app_credentials_are_reported(tmp_path: Path, fake: FakeGitHub) -> None:

@@ -52,8 +52,13 @@ async def create_session(
     active_org_id: str | None,
     ip_address: str | None = None,
     user_agent: str | None = None,
-) -> tuple[str, SessionRecord]:
-    """Start a session. Returns (token for the cookie, session). The token is never stored."""
+    *,
+    password_hash: str | None = None,
+) -> tuple[str, SessionRecord] | None:
+    """Start a session. Returns (token for the cookie, session). The token is never stored.
+
+    `password_hash` is the one that was just checked: None is returned if the account has another password by now.
+    """
     token = new_token()
     now = utcnow()
     row = SessionRow(
@@ -70,6 +75,12 @@ async def create_session(
     )
     _, maker = _get_sessionmaker()
     async with maker() as session:
+        if password_hash is not None:
+            # Locks the user's row until the session is stored, so a password reset sees and ends it
+            same = await session.execute(update(User).where(User.id == user_id, User.password_hash == password_hash)
+                                         .values(last_login_at=now))
+            if same.rowcount != 1:
+                return None
         session.add(row)
         await session.commit()
     return token, _to_record(row)

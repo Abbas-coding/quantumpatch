@@ -7,6 +7,7 @@ import hmac
 import os
 import time
 from typing import Any, Protocol
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -127,6 +128,22 @@ class GitHubAppProvider:
         if resp.status_code != 201:
             raise GitHubAppError(f"GitHub refused an installation token (HTTP {resp.status_code})")
         return resp.json().get("token")
+
+    async def is_org_owner(self, installation_id: int, org_login: str, login: str) -> bool:
+        """Is this GitHub user an owner of the organization right now? Asked as the App (Members: read)."""
+        token = await self.get_installation_token(installation_id, permissions={"members": "read"})
+        async with _http() as client:
+            resp = await client.get(f"{API}/orgs/{quote(org_login, safe='')}/memberships/{quote(login, safe='')}",
+                                    headers={"Authorization": f"Bearer {token}", "User-Agent": "QuantumPatch",
+                                             "Accept": "application/vnd.github+json",
+                                             "X-GitHub-Api-Version": "2022-11-28"})
+        if resp.status_code == 404:
+            return False
+        if resp.status_code != 200:
+            raise GitHubAppError(f"GitHub refused the membership check (HTTP {resp.status_code}); the App needs the "
+                                 "Organization > Members: read permission")
+        data = resp.json()
+        return data.get("state") == "active" and data.get("role") == "admin"
 
     def build_check_run_payload(
         self,
@@ -293,8 +310,8 @@ async def revoke_user_token(token: str) -> None:
 
 
 async def check_user_controls_installation(token: str, installation_id: int) -> dict[str, Any]:
-    """The installation ({id, account: {login, type, id}}) if the token's user controls its account,
-    else InstallationNotAllowed."""
+    """The installation ({id, account: {login, type, id}, checked_login}) if the token's user (checked_login)
+    controls its account, else InstallationNotAllowed."""
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "QuantumPatch"}
     async with _http() as client:
@@ -315,6 +332,7 @@ async def check_user_controls_installation(token: str, installation_id: int) -> 
         if found is None:
             raise InstallationNotAllowed("GITHUB_APP_NOT_YOURS",
                                          "Your GitHub account can't see that installation of the App.")
+        found = {**found, "checked_login": str(user.get("login") or "")}
         account = found.get("account") or {}
         if str(account.get("type")) == "User":
             if int(account.get("id", -1)) != int(user.get("id", -2)):

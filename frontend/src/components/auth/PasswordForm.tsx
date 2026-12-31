@@ -91,6 +91,13 @@ export function PasswordForm({ entry }: { entry: AuthEntry }) {
               </label>
             </>
           )}
+          {entry === "/setup" && options?.setup_token_required && (
+            <label className="block">
+              Setup token
+              <input className={field} name="setup_token" type="password" autoComplete="off" maxLength={500} required />
+              <span className="mt-1 block font-normal text-mist">The value of QP_SETUP_TOKEN in the server’s settings.</span>
+            </label>
+          )}
           <EmailField />
           <PasswordField
             creating={creating}

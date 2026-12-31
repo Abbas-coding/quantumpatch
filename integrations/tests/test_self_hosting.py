@@ -55,13 +55,17 @@ def test_caddy_config_is_the_repository_one() -> None:
 
 
 def test_images_are_tested_before_they_are_pushed_and_never_from_a_pull_request() -> None:
-    steps = WORKFLOW["jobs"]["build"]["steps"]
+    jobs = WORKFLOW["jobs"]
+    steps = jobs["build"]["steps"]
     runs = [s.get("run", "") for s in steps]
     test = next(i for i, r in enumerate(runs) if "smoke_test.py" in r)
-    push = next(i for i, r in enumerate(runs) if "docker push" in r)
-    assert test < push and "if" not in steps[test]
+    keep = next(i for i, r in enumerate(runs) if "docker save" in r)
+    assert test < keep and "if" not in steps[test]
+    # The job that runs a pull request's code can't publish; the one that can never runs for a pull request
+    assert [name for name, job in jobs.items() if "write" in str(job.get("permissions"))] == ["push", "publish"]
+    assert "docker push" not in "".join(runs) and "build" in jobs["push"]["needs"]
     only_when_publishing = "needs.plan.outputs.publish == 'true'"
-    assert only_when_publishing in steps[push]["if"] and only_when_publishing in WORKFLOW["jobs"]["publish"]["if"]
+    assert only_when_publishing in jobs["push"]["if"] and only_when_publishing in WORKFLOW["jobs"]["publish"]["if"]
     assert WORKFLOW["permissions"] == {"contents": "read"}
     for job in WORKFLOW["jobs"].values():
         for step in job["steps"]:
@@ -71,23 +75,26 @@ def test_images_are_tested_before_they_are_pushed_and_never_from_a_pull_request(
 @pytest.mark.parametrize(("failures", "code"), [(0, 0), (2, 0), (4, 1)])
 def test_a_dropped_upload_is_retried_but_not_forever(tmp_path: Path, failures: int, code: int) -> None:
     """Runs the workflow's own push step with a fake docker whose first `failures` pushes break."""
-    step = next(s for s in WORKFLOW["jobs"]["build"]["steps"] if "docker push" in s.get("run", ""))
-    fakes = {"docker": 'echo "$@" >> "$LOG"; [ "$1" != push ] || [ "$(grep -c ^push "$LOG")" -gt "$FAILURES" ]', "sleep": ":"}
+    step = next(s for s in WORKFLOW["jobs"]["push"]["steps"] if "docker push" in s.get("run", ""))
+    fakes = {"docker": 'echo "$@" >> "$LOG"; if [ "$1" = image ]; then echo "${3%%:*}@sha256:abc"; fi; [ "$1" != push ] || [ "$(grep -c ^push "$LOG")" -gt "$FAILURES" ]', "sleep": ":"}
     for name, body in fakes.items():
         (tmp_path / name).write_text(f"#!/bin/bash\n{body}\n")
         (tmp_path / name).chmod(0o755)
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "FAILURES": str(failures), "TOKEN": "t",
-           "ACTOR": "a", "PREFIX": "ghcr.io/o/quantumpatch", "VERSION": "1.2.3", "ARCH": "arm64"}
+           "ACTOR": "a", "PREFIX": "ghcr.io/o/quantumpatch", "VERSION": "1.2.3", "ARCH": "arm64",
+           "GITHUB_OUTPUT": str(tmp_path / "out")}
     # GitHub runs `shell: bash`-less steps with -e
     assert subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=False, capture_output=True).returncode == code
+    if code == 0:   # what was tested, by content, for the publish job
+        assert (tmp_path / "out").read_text() == "backend-arm64=sha256:abc\nfrontend-arm64=sha256:abc\n"
     pushes = [ln.split()[1] for ln in (tmp_path / "log").read_text().splitlines() if ln.startswith("push")]
     wanted = ["ghcr.io/o/quantumpatch-backend:1.2.3-arm64", "ghcr.io/o/quantumpatch-frontend:1.2.3-arm64"]
     assert pushes == ([wanted[0]] * 4 if code else [wanted[0]] * (failures + 1) + [wanted[1]])
 
 
 def test_one_failing_architecture_does_not_cancel_the_other() -> None:
-    assert all(WORKFLOW["jobs"][j]["strategy"]["fail-fast"] is False for j in ("build", "publish"))
-    assert set(WORKFLOW["jobs"]["publish"]["needs"]) == {"plan", "build"}      # and nothing is published unless both pass
+    assert all(WORKFLOW["jobs"][j]["strategy"]["fail-fast"] is False for j in ("build", "push", "publish"))
+    assert set(WORKFLOW["jobs"]["publish"]["needs"]) == {"plan", "push"}      # and nothing is published unless both pass
 
 
 INDEX, OTHER = '{"manifests": ["a", "b"]}', '{"manifests": ["c", "d"]}'
@@ -117,6 +124,7 @@ esac
         (tmp_path / name).chmod(0o755)
     env = {"PATH": f"{tmp_path}:/usr/local/bin:/usr/bin:/bin", "LOG": str(tmp_path / "log"), "PUBLISHED": published, "TOKEN": "t",
            "ACTOR": "a", "SOURCE": "s", "NAME": "ghcr.io/o/quantumpatch-backend", "VERSION": version, "LATEST": "true",
+           "AMD64": "sha256:a1", "ARM64": "sha256:a2",
            "GITHUB_OUTPUT": str(tmp_path / "out")}
     ran = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=False, capture_output=True, text=True)
     assert ran.returncode == code, ran.stdout + ran.stderr
@@ -124,3 +132,4 @@ esac
     assert (tmp_path / "out").exists() == (code == 0)
     if code == 0:
         assert (tmp_path / "out").read_text() == "digest=sha256:abc\n"
+        assert "quantumpatch-backend@sha256:a1 ghcr.io/o/quantumpatch-backend@sha256:a2" in (tmp_path / "log").read_text()

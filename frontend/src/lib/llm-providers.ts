@@ -30,6 +30,7 @@ export interface Provider {
   last_tested_at: string | null;
   last_test_ok: boolean | null;
   last_test_message: string | null;
+  needs_review_of?: string | null;   // who set it up, when they are no longer an admin here
 }
 
 export interface LlmSettings {

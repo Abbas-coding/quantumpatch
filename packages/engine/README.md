@@ -60,9 +60,8 @@ CBOM as each occurrence's `bom-ref`.
 - **JS/TS, Java/Kotlin, Go, C#, C/C++, PHP, Ruby:** regex rules for the same families, plus WebAuthn/passkey
   algorithm lists (COSE identifiers), XML Signature / XML Encryption algorithm URIs (SAML) and
   PBKDF2 iteration counts.
-- **Installing the parsers:** not on PyPI yet, so install from a checkout of this repository:
-  `pip install "./packages/engine[parsers]"`. (Installing `quantumpatch-engine` by name from PyPI
-  would fetch whatever someone else registered under that name.)
+- **Installing the parsers:** `pip install "quantumpatch-engine[parsers]"`, or from a checkout
+  `pip install "./packages/engine[parsers]"`. The CLI and the MCP server bring them along.
 - **JS/TS with the parsers installed** (the `parsers` extra): each file is
   also read as a Tree-sitter syntax tree. That follows imports and aliases
   (`import { createHash as h } from "node:crypto"`) and constants (`const ALG = "md5"`, enum members,
@@ -144,7 +143,7 @@ compiles, that is a Maven/Gradle `main` source directory, that is a production `
 is a CMake `src/`/`include/`/`lib/` folder is never counted as tests. `scan_repo_detailed` and `scan_git_diff` use it and list
 what they found in `ScanResult.test_paths` (path -> reason); for a single file, pass
 `scan_text(..., test_layout=...)`. How well this works on real code is measured in
-[benchmarks/](benchmarks/README.md).
+[benchmarks/](https://github.com/Abbas-coding/quantumpatch/blob/main/packages/engine/benchmarks/README.md).
 
 ## Fixing Tier-1 findings: codemods first
 
@@ -180,7 +179,7 @@ Scans set `Candidate.data_impact`, `data_impact_reason` and `data_impact_plan`, 
 that is `"stored"` or `"external"` becomes `tier_2_review` (Tier 2c: never auto-patched).
 `codemod_fix` declines it with the reason and returns the plan in `CodemodResult.migration_plan`.
 SARIF carries the three fields as result properties. Accuracy is measured by
-`benchmarks/data_impact.py` (see [benchmarks/](benchmarks/README.md)).
+`benchmarks/data_impact.py` (see [benchmarks/](https://github.com/Abbas-coding/quantumpatch/blob/main/packages/engine/benchmarks/README.md)).
 
 ## Tier 2: which migrations can become automatic (2a / 2b / 2c)
 

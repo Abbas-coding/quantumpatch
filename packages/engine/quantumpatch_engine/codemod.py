@@ -23,7 +23,9 @@ from __future__ import annotations
 import ast
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +39,7 @@ from quantumpatch_engine.scanner.engine import (
     scan_text,
 )
 from quantumpatch_engine.scanner.layout import detect_test_layout
+from quantumpatch_engine.scanner.limits import MAX_LINE, bound_lines
 from quantumpatch_engine.scanner.rules import PASSWORD_NAME
 from quantumpatch_engine.stateful import PLANS, classify_data_impact
 
@@ -208,8 +211,9 @@ _FUNC_DEF = re.compile(
     r"^\s*(?:export\s+)?(?:async\s+)?(?:def|function)\s+(\w+)\s*\("                           # def f( / function f(
     r"|^\s*func\s+(?:\([^)]*\)\s*)?(\w+)\s*\("                                                # Go func f( / func (s *S) f(
     r"|^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|\w+\s*=>)"  # const f = (..) =>
-    r"|^(?!\s*(?:return|new|throw|else)\b)\s*[\w<>\[\],\s]+\s+(\w+)\s*\([^;]*\)\s*(?:throws [\w., ]+)?\{\s*$"  # Java/C#
+    r"|^(?!\s*(?:return|new|throw|else)\b)\s*[\w<>\[\],][\w<>\[\],\s]*\s(\w+)\s*\([^;]*\)\s*(?:throws [\w., ]+)?\{\s*$"  # Java/C#
 )
+_MAX_DEF_LINE = 400   # characters; the pattern above backtracks, so longer lines aren't tried
 _CALLER_LANGS = {"python": {"python"}, "javascript": {"javascript", "typescript"},
                  "typescript": {"javascript", "typescript"}, "java": JVM, "kotlin": JVM,
                  "go": {"go"}, "csharp": {"csharp"}, "c": {"c", "cpp"}, "cpp": {"c", "cpp"},
@@ -221,16 +225,34 @@ def _enclosing_function(lines: list[str], line_no: int) -> str | None:
     target_indent = len(lines[line_no - 1]) - len(lines[line_no - 1].lstrip())
     for idx in range(line_no - 1, max(-1, line_no - 31), -1):
         text = lines[idx]
-        m = _FUNC_DEF.match(text)
+        m = _FUNC_DEF.match(text) if len(text) <= _MAX_DEF_LINE else None
         if m and (idx == line_no - 1 or len(text) - len(text.lstrip()) < target_indent):
             name = next(g for g in m.groups() if g)
             return None if name in {"if", "for", "while", "switch", "catch", "return"} else name
     return None
 
 
-def _password_caller(repo_root: Path, language: str, func: str) -> str | None:
-    """"path:line" of a call to `func` that passes a password-named value (product code before tests)."""
-    call = re.compile(rf"\b{re.escape(func)}\s*\(([^\n]*)")
+# {(folder, language): {function: "path:line"}} while a run of many fixes on one repository is going on.
+_caller_cache: ContextVar[dict | None] = ContextVar("password_callers", default=None)
+
+
+@contextmanager
+def shared_caller_index() -> Iterator[None]:
+    """Read the repository for password callers once for all codemod_fix() calls inside, not once per finding."""
+    token = _caller_cache.set({})
+    try:
+        yield
+    finally:
+        _caller_cache.reset(token)
+
+
+_ANY_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+
+
+def _password_callers(repo_root: Path, language: str) -> dict[str, str]:
+    """For each function that is called with a password-named value: "path:line" of the first such call (product code
+    before tests)."""
+    found: dict[str, str] = {}
     layout = detect_test_layout(repo_root)
     files = sorted(iter_source_files(repo_root),
                    key=lambda f: is_test_path(f[0].relative_to(repo_root).as_posix(), layout))
@@ -238,14 +260,26 @@ def _password_caller(repo_root: Path, language: str, func: str) -> str | None:
         if lang not in _CALLER_LANGS.get(language, {language}):
             continue
         text = _read_text(path)
-        if not text or func not in text:
+        if not text:
             continue
         rel = path.relative_to(repo_root).as_posix()
-        for no, line in enumerate(text.splitlines(), start=1):
-            for m in call.finditer(line):
-                if any(PASSWORD_NAME.search(w) for w in re.findall(r"[A-Za-z_]\w*", m.group(1))):
-                    return f"{rel}:{no}"
-    return None
+        for no, line in enumerate(bound_lines(text).splitlines(), start=1):
+            last = max((w.start() for w in re.finditer(r"[A-Za-z_]\w*", line) if PASSWORD_NAME.search(w.group())),
+                       default=-1)
+            for m in _ANY_CALL.finditer(line, 0, last + 1):
+                found.setdefault(m.group(1), f"{rel}:{no}")
+    return found
+
+
+def _password_caller(repo_root: Path, language: str, func: str) -> str | None:
+    """"path:line" of a call to `func` that passes a password-named value."""
+    cache = _caller_cache.get()
+    key = (str(repo_root), language)
+    if cache is None:
+        return _password_callers(repo_root, language).get(func)
+    if key not in cache:
+        cache[key] = _password_callers(repo_root, language)
+    return cache[key].get(func)
 
 
 def _decline(content: str, reason: str, plan: str = "") -> CodemodResult:
@@ -280,7 +314,7 @@ def _go_code_lines(content: str) -> list[str]:
     """Each line with comments and string contents blanked, columns unchanged (so spans still line up)."""
     comments = CommentMap(content, "go")
     out = []
-    for idx, line in enumerate(content.splitlines(), start=1):
+    for idx, line in enumerate(bound_lines(content).splitlines(), start=1):
         chars = list(line)
         for s, e in comments.spans(idx):
             for i in range(s, min(e, len(chars))):
@@ -474,6 +508,8 @@ def codemod_fix(content: str, *, algorithm: str, language: str | None, line_star
     lines = content.splitlines(keepends=True)
     first = target.line_start
     last = min(len(lines), first + max(0, (line_end or line_start) - line_start))
+    if any(len(line) > MAX_LINE + 2 for line in lines[first - 1:last]):
+        return _decline(content, "the line is too long to rewrite safely (minified code?)")
     flagged = "".join(lines[first - 1:last])
     window = "".join(lines[max(0, first - 1 - _PASSWORD_WINDOW):last + _PASSWORD_WINDOW])
 

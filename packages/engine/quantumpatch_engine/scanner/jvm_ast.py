@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from quantumpatch_engine.scanner import parsers
+from quantumpatch_engine.scanner.limits import QuietLookup, bounded_eval
 from quantumpatch_engine.scanner.rules import (
     MIN_KDF_ITERATIONS,
     NOT_PASSWORD_NAME,
@@ -400,19 +401,11 @@ def _is_password_expr(text: str) -> bool:
 # ----------------------------------------------------------------------------- analysis
 
 @dataclass
-class JvmAnalysis:
+class JvmAnalysis(QuietLookup):
     hits: list[tuple[int, int, str, str, str]] = field(default_factory=list)
     quiet: list[tuple[int, int, frozenset[str] | None, str]] = field(default_factory=list)
     line_starts: list[int] = field(default_factory=list)
 
-    def quiet_reason(self, line: int, col: int, line_text: str, algorithm: str) -> str | None:
-        if not self.quiet or not 0 < line <= len(self.line_starts):
-            return None
-        pos = self.line_starts[line - 1] + len(line_text[:col].encode("utf-8", "replace"))
-        for start, end, algos, why in self.quiet:
-            if start <= pos < end and (algos is None or algorithm in algos):
-                return why
-        return None
 
 
 def analyze(text: str, path: str, language: str) -> JvmAnalysis | None:
@@ -649,6 +642,7 @@ class _Analyzer:
         op = node.child_by_field_name("operator")
         return self.text(op).strip() if op is not None else ""
 
+    @bounded_eval(_UNKNOWN)
     def value(self, node: Any, depth: int = 0) -> Any:
         if node is None or depth > _MAX_DEPTH:
             return _UNKNOWN

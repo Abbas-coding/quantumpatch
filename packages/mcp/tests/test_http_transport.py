@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import tempfile
 import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,13 +21,14 @@ from quantumpatch_mcp.http_auth import (
     APIKeyPrincipal,
     AuthFailure,
     BackendAPIKeyVerifier,
+    TOOL_SCOPES,
     SlidingWindowRateLimiter,
     extract_api_key_from_headers,
     is_origin_allowed,
     redact_api_keys,
     validate_http_config,
 )
-from quantumpatch_mcp.server import build_streamable_http_app, main, mcp, parse_args
+from quantumpatch_mcp.server import build_streamable_http_app, main, mcp, parse_args, set_allowed_roots
 
 
 @contextlib.asynccontextmanager
@@ -50,6 +52,12 @@ async def _run_uvicorn_app(app: Any):
         sock.close()
 
 
+@pytest.fixture(autouse=True)
+def _reset_allowed_roots():
+    yield
+    set_allowed_roots(None)
+
+
 class _FakeKeyBackend:
     """In-memory key store matching backend GET /api/orgs/current behavior (valid, revoked, expired)."""
 
@@ -66,8 +74,10 @@ class _FakeKeyBackend:
         key_id: str = "key_1",
         revoked: bool = False,
         expires_at: datetime | None = None,
+        scopes: tuple[str, ...] = ("read", "scan", "fix"),
     ) -> None:
         self.keys[raw_key] = {
+            "scopes": list(scopes),
             "org_id": org_id,
             "role": role,
             "key_id": key_id,
@@ -103,6 +113,7 @@ class _FakeKeyBackend:
                         "role": record["role"],
                         "auth_method": "api_key",
                         "actor_id": record["key_id"],
+                        "scopes": record["scopes"],
                     },
                 },
             )
@@ -185,7 +196,7 @@ async def test_backend_verifier_valid_revoked_expired_and_invalid() -> None:
     try:
         # Valid key succeeds
         principal = await verifier.verify("qp_valid_key")
-        assert principal == APIKeyPrincipal(org_id="org_42", role="admin", actor_id="key_42")
+        assert principal == APIKeyPrincipal(org_id="org_42", role="admin", actor_id="key_42", scopes=("read", "scan", "fix"))
 
         # Invalid / unknown, revoked, and expired keys all fail closed with 401
         for bad_key in ("qp_unknown_key", "qp_revoked_key", "qp_expired_key"):
@@ -261,6 +272,8 @@ async def test_streamable_http_auth_enforcement_and_mcp_tool_roundtrip(tmp_path:
         streamable_http_path="/mcp",
         stateless_http=True,
         verifier=verifier,
+        allowed_roots=[tempfile.gettempdir()],
+        org_id="*",
     )
 
     try:
@@ -407,6 +420,8 @@ async def test_origin_header_enforced_in_authenticated_and_local_modes() -> None
         stateless_http=True,
         allowed_origins=["https://trusted.example.com"],
         verifier=verifier,
+        allowed_roots=[tempfile.gettempdir()],
+        org_id="*",
     )
     try:
         async with _run_uvicorn_app(app) as base_url:
@@ -432,6 +447,8 @@ async def test_request_body_size_limit_content_length_and_chunked() -> None:
         stateless_http=True,
         max_body_bytes=256,
         verifier=verifier,
+        allowed_roots=[tempfile.gettempdir()],
+        org_id="*",
     )
     try:
         async with _run_uvicorn_app(app) as base_url:
@@ -482,6 +499,8 @@ async def test_per_api_key_rate_limiting_returns_429_and_retry_after() -> None:
         rate_limit_rpm=2,
         rate_limit_clock=_clock,
         verifier=verifier,
+        allowed_roots=[tempfile.gettempdir()],
+        org_id="*",
     )
     try:
         async with _run_uvicorn_app(app) as base_url:
@@ -543,6 +562,8 @@ async def test_api_keys_are_never_logged_or_leaked_in_errors(caplog) -> None:
         stateless_http=True,
         max_body_bytes=128,
         verifier=verifier,
+        allowed_roots=[tempfile.gettempdir()],
+        org_id="*",
     )
     try:
         async with _run_uvicorn_app(app) as base_url:
@@ -577,3 +598,79 @@ def test_rate_limiter_never_exceeds_max_buckets() -> None:
         ok, retry = limiter.check(f"actor_{i}")
         assert ok is True and retry == 0
     assert len(limiter._buckets) == 3
+
+
+# ---------------------------------------------------------------------------
+# Shared mode: which organization, which folders, which tools
+# ---------------------------------------------------------------------------
+
+
+def test_shared_mode_needs_allowed_roots_and_an_organization(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("QP_MCP_ALLOWED_ROOTS", raising=False)
+    with pytest.raises(ValueError, match="--allowed-roots"):
+        build_streamable_http_app(backend_url="https://qp.example.com", org_id="org_1")
+    with pytest.raises(ValueError, match="--org-id"):
+        build_streamable_http_app(backend_url="https://qp.example.com", allowed_roots=[str(tmp_path)])
+    build_streamable_http_app(backend_url="https://qp.example.com", allowed_roots=[str(tmp_path)], org_id="org_1")
+
+
+def test_every_tool_has_a_scope() -> None:
+    import asyncio
+
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == set(TOOL_SCOPES)
+
+
+async def _post(http, url, key, method="tools/call", tool="scan_workspace", session="", batch=False):
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {"name": tool, "arguments": {}}}
+    headers = {"X-API-Key": key, "Accept": "application/json, text/event-stream"}
+    if session:
+        headers["Mcp-Session-Id"] = session
+    r = await http.post(f"{url}/mcp", headers=headers, json=[message] if batch else message)
+    return r.status_code, (r.json().get("code") if r.headers.get("content-type", "").startswith("application/json") else None)
+
+
+async def test_a_key_is_limited_to_its_organization_role_and_scopes(tmp_path) -> None:
+    backend = _FakeKeyBackend()
+    backend.add_key("qp_other_org", org_id="org_2", key_id="k0")
+    backend.add_key("qp_read_only", key_id="k1", scopes=("read",))
+    backend.add_key("qp_scan_only", key_id="k2", scopes=("scan",))
+    backend.add_key("qp_viewer", key_id="k3", role="viewer", scopes=("*",))
+    backend.add_key("qp_full", key_id="k4", scopes=("*",))
+    client = httpx2.AsyncClient(transport=backend.make_transport())
+    app = build_streamable_http_app(
+        stateless_http=True, verifier=BackendAPIKeyVerifier("http://backend.local", client=client),
+        allowed_roots=[str(tmp_path)], org_id="org_1")
+    refused = (403, "INSUFFICIENT_SCOPE")
+    try:
+        async with _run_uvicorn_app(app) as url, httpx2.AsyncClient() as http:
+            assert await _post(http, url, "qp_other_org") == (403, "WRONG_ORGANIZATION")
+            for key in ("qp_read_only", "qp_viewer"):
+                assert await _post(http, url, key) == refused
+                assert await _post(http, url, key, batch=True) == refused
+                assert (await _post(http, url, key, method="tools/list"))[1] != "INSUFFICIENT_SCOPE"
+            assert (await _post(http, url, "qp_scan_only"))[1] != "INSUFFICIENT_SCOPE"
+            assert await _post(http, url, "qp_scan_only", tool="suggest_and_verify_fix") == refused
+            assert (await _post(http, url, "qp_full", tool="suggest_and_verify_fix"))[1] != "INSUFFICIENT_SCOPE"
+            assert await _post(http, url, "qp_scan_only", tool="a_new_tool") == refused
+    finally:
+        await client.aclose()
+
+
+async def test_a_session_belongs_to_the_key_that_opened_it(tmp_path) -> None:
+    backend = _FakeKeyBackend()
+    backend.add_key("qp_a", key_id="ka")
+    backend.add_key("qp_b", key_id="kb")
+    client = httpx2.AsyncClient(transport=backend.make_transport())
+    app = build_streamable_http_app(
+        verifier=BackendAPIKeyVerifier("http://backend.local", client=client), allowed_roots=[str(tmp_path)], org_id="org_1")
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    try:
+        async with _run_uvicorn_app(app) as url, httpx2.AsyncClient() as http:
+            r = await http.post(f"{url}/mcp", json=init, headers={
+                "X-API-Key": "qp_a", "Accept": "application/json, text/event-stream"})
+            session = r.headers["mcp-session-id"]
+            assert await _post(http, url, "qp_b", method="tools/list", session=session) == (404, "SESSION_NOT_FOUND")
+            assert (await _post(http, url, "qp_a", method="tools/list", session=session))[1] != "SESSION_NOT_FOUND"
+    finally:
+        await client.aclose()

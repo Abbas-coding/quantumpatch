@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.db._util import new_id, now_iso
 from app.db.session import _get_sessionmaker
@@ -47,6 +47,13 @@ def _invite_record(row: Invite, org_name: str) -> InviteRecord:
     return InviteRecord(id=row.id, org_id=row.org_id, org_name=org_name, email=row.email, role=row.role,
                         invited_by_user_id=row.invited_by_user_id, created_at=as_utc(row.created_at),
                         expires_at=as_utc(row.expires_at))
+
+
+async def count_recent_invites(org_id: str, *, within: timedelta) -> int:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        return int(await session.scalar(select(func.count()).select_from(Invite).where(
+            Invite.org_id == org_id, Invite.created_at >= utcnow() - within)) or 0)
 
 
 async def create_invite(org_id: str, email: str, role: str, invited_by_user_id: str | None) -> tuple[str, InviteRecord]:
@@ -93,6 +100,17 @@ async def revoke_invite(org_id: str, invite_id: str) -> bool:
         return res.rowcount == 1
 
 
+async def revoke_invites_by(user_id: str) -> int:
+    """Withdraw every open invitation this person made, in all their organizations."""
+    now = utcnow()
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        res = await session.execute(update(Invite).where(Invite.invited_by_user_id == user_id, *_pending(now))
+                                    .values(revoked_at=now))
+        await session.commit()
+        return res.rowcount
+
+
 async def get_pending_invite(token: str) -> InviteRecord | None:
     """The invite behind a link, if it can still be accepted."""
     if not token:
@@ -107,6 +125,13 @@ async def get_pending_invite(token: str) -> InviteRecord | None:
             )
         ).first()
     return _invite_record(*found) if found else None
+
+
+async def _close_others(session, invite: InviteRecord) -> None:
+    """Another open invitation for the same person would still work after they are removed."""
+    now = utcnow()
+    await session.execute(update(Invite).where(Invite.org_id == invite.org_id, Invite.email == invite.email,
+                                               *_pending(now)).values(revoked_at=now))
 
 
 async def _claim(session, invite_id: str) -> bool:
@@ -131,6 +156,7 @@ async def accept_invite(invite: InviteRecord, user_id: str) -> bool:
         if not await _claim(session, invite.id):
             return False
         await _ensure_membership(session, invite.org_id, user_id, invite.role)
+        await _close_others(session, invite)
         await session.commit()
     return True
 
@@ -141,16 +167,18 @@ async def accept_invite_as_new_user(
     """Create the invited person's account and membership in one step (with `identity`, signing in
     through e.g. GitHub instead of a password). None if the invite is no longer pending. Raises
     IntegrityError if the account or identity exists (nothing is changed). The email counts as
-    verified: the invite link reached it."""
+    verified only with an `identity` (GitHub has checked the same address): the admin who invites also gets the link, so
+    opening it doesn't prove that the inbox is theirs."""
     _, maker = _get_sessionmaker()
     async with maker() as session:
         if not await _claim(session, invite.id):
             return None
-        row = _new_user_row(invite.email, name, password_hash, email_verified=True)
+        row = _new_user_row(invite.email, name, password_hash, email_verified=identity is not None)
         _apply_identity_profile(row, identity)
         session.add(row)
         await session.flush()
         await _ensure_membership(session, invite.org_id, row.id, invite.role)
+        await _close_others(session, invite)
         if identity is not None:
             session.add(_identity_row(row.id, identity))
         await session.commit()

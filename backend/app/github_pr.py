@@ -26,8 +26,12 @@ import re
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
+from quantumpatch_engine.gitcmd import safe_git
+from quantumpatch_engine.report import md_cell
+from quantumpatch_engine.scoring import is_finding_verified_fixed
 from quantumpatch_engine.tier2 import TIER2_FEEDBACK_URL
 
 from app.cbom import build_cbom
@@ -54,6 +58,24 @@ def _token() -> str:
     return token
 
 
+async def _check_bot_token_allowed(scan: ScanDetail, owner: str, repo: str) -> None:
+    """GITHUB_BOT_TOKEN acts as the server owner's GitHub account, on any repository it can reach. With several
+    organizations on the server, QP_BOT_TOKEN_REPOS says which may use it, and where: `slug:owner/repo` or
+    `slug:owner/*`, separated by commas."""
+    from app import db
+
+    if await db.count_orgs() <= 1:
+        return
+    meta = await db.get_scan_tenant_meta(scan.id)
+    org = await db.get_org(meta["org_id"]) if meta else None
+    wanted = {f"{org['slug']}:{owner}/{repo}".lower(), f"{org['slug']}:{owner}/*".lower()} if org else set()
+    allowed = {part.strip().lower() for part in os.getenv("QP_BOT_TOKEN_REPOS", "").split(",")}
+    if not wanted & allowed:
+        raise GitHubPRError(f"This organization may not open pull requests on {owner}/{repo} with the server's bot "
+                            "token. Whoever runs the server can allow it (QP_BOT_TOKEN_REPOS) or set up the GitHub App.",
+                            "GITHUB_REPO_NOT_ALLOWED", 403)
+
+
 async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, str]:
     """(token, mode): mode "app" (installation token for this repo only) or "token" (GITHUB_BOT_TOKEN)."""
     app = GitHubAppProvider()
@@ -62,6 +84,7 @@ async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, st
             missing = "GITHUB_APP_PRIVATE_KEY" if app.app_id else "GITHUB_APP_ID"
             raise GitHubPRError(f"The GitHub App is half configured: {missing} is not set.",
                                 "GITHUB_APP_AUTH_FAILED", 500)
+        await _check_bot_token_allowed(scan, owner, repo)
         return _token(), "token"
     from app import db
 
@@ -76,6 +99,13 @@ async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, st
             raise GitHubPRError(f"The GitHub App installation on {owner} isn't connected to this organization. "
                                 "Connect it in Settings > GitHub (an owner of that GitHub account does this).",
                                 "GITHUB_APP_NOT_LINKED", 403)
+        # Ownership was proven when connecting; it can end on GitHub without us hearing about it.
+        account, login = inst.get("account") or {}, linked["linked_by_login"]
+        if login and account.get("type") == "Organization" \
+                and not await app.is_org_owner(int(inst["id"]), str(account.get("login") or owner), login):
+            raise GitHubPRError(f"{login} connected GitHub to this organization but is no longer an owner of {owner} "
+                                "there. A current owner has to connect it again in Settings > GitHub.",
+                                "GITHUB_APP_LINK_EXPIRED", 403)
         token = await app.get_installation_token(int(inst["id"]), repositories=[repo], permissions=PR_PERMISSIONS)
     except GitHubAppError as exc:
         raise GitHubPRError(str(exc), "GITHUB_APP_AUTH_FAILED", 502) from exc
@@ -161,15 +191,15 @@ def build_migration_plan(scan: ScanDetail) -> str:
             continue
         lines += [f"## Wave {wave}", "", "| | Algorithm | Location | Risk | Target | Tier |", "|---|---|---|---|---|---|"]
         for f in sorted(wf, key=lambda x: -x.risk_score):
-            lines.append(f"| {_risk_badge(f)} | {f.algorithm} | `{f.file_path}:{f.line_start}` | {f.risk_score:.0f} "
-                         f"| {f.recommended_target} | {f.fix_tier.value} |")
+            lines.append(f"| {_risk_badge(f)} | {md_cell(f.algorithm)} | `{md_cell(f.file_path)}:{f.line_start}` | {f.risk_score:.0f} "
+                         f"| {md_cell(f.recommended_target)} | {f.fix_tier.value} |")
         lines.append("")
     tier2 = [f for f in active if f.fix_tier.value == "tier_2_review" and f.patch_diff]
     if tier2:
         lines += ["## Tier-2 proposed patches (human review required — NOT applied)", ""]
         for f in tier2:
-            lines += [f"### {f.algorithm} → {f.recommended_target} (`{f.file_path}:{f.line_start}`)", "",
-                      f.ai_reasoning.strip() or "", "", *_fenced_diff(f.patch_diff.rstrip().splitlines()), ""]
+            lines += [f"### {md_cell(f.algorithm)} → {md_cell(f.recommended_target)} (`{md_cell(f.file_path)}:{f.line_start}`)", "",
+                      _plain(f.ai_reasoning), "", *_fenced_diff(f.patch_diff.rstrip().splitlines()), ""]
     return "\n".join(lines)
 
 
@@ -192,12 +222,12 @@ def build_pr_body(scan: ScanDetail, applied: list[Finding], note: str) -> str:
         body += ["### ✅ Applied fixes", "", "| Algorithm | File | Target | Syntax | Re-scan |", "|---|---|---|---|---|"]
         for f in applied:
             v = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
-            body.append(f"| {f.algorithm} | `{f.file_path}:{f.line_start}` | {f.recommended_target} | "
+            body.append(f"| {md_cell(f.algorithm)} | `{md_cell(f.file_path)}:{f.line_start}` | {md_cell(f.recommended_target)} | "
                         f"{'✓' if v.get('syntax_ok') else '✗'} | {'✓' if v.get('rescan_clean') else '✗'} |")
         body.append("")
     if tier2:
         body += ["### 🔍 Needs review (Tier-2)", ""]
-        body += [f"- {_risk_badge(f)} **{f.algorithm}** at `{f.file_path}:{f.line_start}` → {f.recommended_target}"
+        body += [f"- {_risk_badge(f)} **{md_cell(f.algorithm)}** at `{md_cell(f.file_path)}:{f.line_start}` → {md_cell(f.recommended_target)}"
                  for f in tier2[:15]]
         body.append("")
     body += ["---", f"<sub>Generated by QuantumPatch · scan `{scan.id}` · {note}</sub>"]
@@ -207,9 +237,8 @@ def build_pr_body(scan: ScanDetail, applied: list[Finding], note: str) -> str:
 def _applied_findings(scan: ScanDetail) -> list[Finding]:
     out = []
     for f in scan.findings:
-        v = f.verification_json if isinstance(f.verification_json, dict) else f.verification_json.model_dump()
         if not f.is_false_positive and f.fix_tier.value == "tier_1_auto" and f.patch_diff \
-                and v.get("syntax_ok") and v.get("rescan_clean"):
+                and is_finding_verified_fixed(f):
             out.append(f)
     return out
 
@@ -271,11 +300,11 @@ def _diff_block(diff: str, max_lines: int = 25) -> list[str]:
 
 def _review_comment_body(f: Finding) -> str:
     sev = f.severity.value.upper()
-    parts = [f"{_risk_badge(f)} **{sev}** · **{f.algorithm}** → **{f.recommended_target or 'PQC alternative'}**"]
+    parts = [f"{_risk_badge(f)} **{sev}** · **{md_cell(f.algorithm)}** → **{md_cell(f.recommended_target) or 'PQC alternative'}**"]
     if f.standard_ref:
-        parts.append(f"<sub>📘 {f.standard_ref}</sub>")
+        parts.append(f"<sub>📘 {md_cell(f.standard_ref)}</sub>")
     if f.ai_reasoning.strip():
-        parts += ["", _short(f.ai_reasoning)]
+        parts += ["", _short(_plain(f.ai_reasoning))]
     parts += ["", _TIER2_NOTE]
     parts += _diff_block(f.patch_diff)
     return "\n".join(parts)
@@ -285,17 +314,17 @@ def _tier2_summary_md(findings: list[Finding], full_name: str, ref_sha: str, hea
     """Markdown table + per-finding details with clickable permalinks to the exact lines."""
     rows = [header, "", "| | Severity | Algorithm | Location | Recommended | Standard |", "|---|---|---|---|---|---|"]
     for f in findings:
-        url = f"https://github.com/{full_name}/blob/{ref_sha}/{f.file_path}#L{f.line_start}"
-        rows.append(f"| {_risk_badge(f)} | {f.severity.value} | {f.algorithm} | [`{f.file_path}:{f.line_start}`]({url}) "
-                    f"| {f.recommended_target or '—'} | {f.standard_ref or '—'} |")
+        url = f"https://github.com/{full_name}/blob/{ref_sha}/{quote(f.file_path)}#L{f.line_start}"
+        rows.append(f"| {_risk_badge(f)} | {f.severity.value} | {md_cell(f.algorithm)} | [`{md_cell(f.file_path)}:{f.line_start}`]({url}) "
+                    f"| {md_cell(f.recommended_target) or '—'} | {md_cell(f.standard_ref) or '—'} |")
     rows += ["", _TIER2_NOTE, ""]
     for f in findings:
         if not (f.ai_reasoning.strip() or f.patch_diff.strip()):
             continue
-        rows += [(f"<details><summary>{_risk_badge(f)} <b>{f.algorithm}</b> at <code>{f.file_path}:{f.line_start}</code>"
+        rows += [(f"<details><summary>{_risk_badge(f)} <b>{md_cell(f.algorithm)}</b> at <code>{md_cell(f.file_path)}:{f.line_start}</code>"
                  "</summary>"), ""]
         if f.ai_reasoning.strip():
-            rows += [_short(f.ai_reasoning), ""]
+            rows += [_short(_plain(f.ai_reasoning)), ""]
         diff = (f.patch_diff or "").rstrip().splitlines()
         if diff:
             if len(diff) > 25:
@@ -376,9 +405,18 @@ async def create_pull_request(scan: ScanDetail, req: GitHubPRRequest | None = No
         raise GitHubPRError("No confirmed findings to put in a pull request.", "NOTHING_TO_PR", 409)
     applied = _applied_findings(scan) if req.include_tier_1_patches else []
 
+    rejected = {f.file_path for f in scan.findings
+                if f.is_false_positive and f.patch_diff and is_finding_verified_fixed(f)}
+    if mixed := sorted(rejected & {f.file_path for f in applied}):
+        raise GitHubPRError(f"A fix in {', '.join(mixed[:5])} was suppressed after it was made. Run the fix again, so the "
+                            "pull request doesn't contain it.", "FIX_OUTDATED", 409)
+
     files: dict[str, str] = {}
     if req.include_tier_1_patches and scan.repo_local_path and Path(scan.repo_local_path).exists():
+        fixed = {f.file_path for f in applied}
         for rel in await asyncio.to_thread(changed_files, scan.repo_local_path):
+            if rel not in fixed:   # only files with a verified fix; anything else on disk is a leftover
+                continue
             path = safe_path(scan.repo_local_path, rel)
             files[rel] = await asyncio.to_thread(path.read_text, encoding="utf-8", errors="replace")
     cbom = scan.cbom_json or build_cbom(scan)
@@ -393,6 +431,11 @@ async def create_pull_request(scan: ScanDetail, req: GitHubPRRequest | None = No
         full_name, base_branch, note = await _resolve_target(client, owner, repo, mode)
         base_ref = await _gh(client, "GET", f"/repos/{full_name}/git/ref/heads/{base_branch}")
         base_sha = base_ref["object"]["sha"]
+        sources = sorted(p for p in files if not p.startswith(".quantumpatch/"))
+        moved = await _upstream_unchanged(client, full_name, base_sha, scan.repo_local_path, sources) if sources else []
+        if moved:   # we commit whole files, which would undo the change someone made since
+            raise GitHubPRError(f"{', '.join(moved[:5])} changed on {base_branch} since this scan. Scan again and rerun "
+                                "the fix, so the pull request is made against the current code.", "BASE_CHANGED", 409)
         base_commit = await _gh(client, "GET", f"/repos/{full_name}/git/commits/{base_sha}")
 
         tree = await _gh(client, "POST", f"/repos/{full_name}/git/trees", json={
@@ -430,8 +473,9 @@ MAX_AI_TEXT = 1500
 
 
 def _plain(text: object, limit: int = MAX_AI_TEXT) -> str:
-    """AI-written text for a PR body: no HTML, no @mentions (they would notify real people), one line, capped."""
-    t = re.sub(r"<[^>]*>", "", str(text or ""))
+    """AI-written text for a PR body: no HTML, no links, no @mentions (they would notify real people), one line, capped."""
+    t = re.sub(r"<[^<>]*>", "", str(text or "")).replace("<", "&lt;")
+    t = re.sub(r"!?\[([^\[\]]*)\]\([^()]*\)", r"\1", t)   # links and images (their text stays)
     t = re.sub(r"@(?=[\w-])", "@\u200b", t)
     t = " ".join(t.split())
     return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
@@ -516,8 +560,8 @@ def build_tier2b_pr_body(scan: ScanDetail, saved: dict, note: str) -> str:
         "",
         "### What merging changes",
         f"- **Verification accepts both** {algo} and ML-DSA-65: everything signed today keeps verifying.",
-        (f"- **ML-DSA signing is behind `{sw}`, which is off by default.** Until someone turns it on, signing is "
-        "exactly what it was, so merging changes nothing anyone sees."),
+        (f"- **ML-DSA signing should be behind `{sw}`, off by default.** That is what the AI was asked for and says it "
+        "did; no check proves it, so please confirm the default when you review."),
         ("- ML-DSA uses its own new key; the existing key is untouched. Standard library only (Go `crypto/mldsa`), "
         "no new dependencies."),
         "",
@@ -564,7 +608,7 @@ async def _upstream_unchanged(client: httpx.AsyncClient, full_name: str, base_sh
 
     from quantumpatch_engine.verifier import git_head_text
 
-    proc = await asyncio.to_thread(subprocess.run, ["git", "-C", repo_root, "rev-parse", "HEAD"],
+    proc = await asyncio.to_thread(subprocess.run, [*safe_git(repo_root), "rev-parse", "HEAD"],
                                    capture_output=True, text=True, timeout=20, check=False)
     head = proc.stdout.strip()
     if head == base_sha:

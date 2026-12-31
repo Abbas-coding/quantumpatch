@@ -43,7 +43,7 @@ export function Suppressions() {
               <td className="px-4 py-3">
                 <div className="font-mono text-vellum">{s.file_path}</div>
                 <div className="font-mono text-xs text-lattice">
-                  {s.algorithm} · fp {s.fingerprint.slice(0, 12)}
+                  {s.algorithm} · {s.fingerprint ? `fp ${s.fingerprint.slice(0, 12)}` : "whole file"}
                 </div>
               </td>
               <td className="px-4 py-3">

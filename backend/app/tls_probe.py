@@ -15,9 +15,9 @@ from quantumpatch_engine.tls import (
     PQC_GROUPS,
     TIMEOUT_S,
     TLSProbeError,
-    probe_tls as _pure_probe_tls,
     probe_tls_sync,
 )
+from quantumpatch_engine.tls import probe_tls as _pure_probe_tls
 
 
 async def probe_tls(

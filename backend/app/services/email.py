@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -47,6 +48,8 @@ def link(path: str, token: str) -> str:
 def _deliver(message: EmailMessage) -> None:
     host = os.environ["SMTP_HOST"].strip()
     security = os.getenv("SMTP_SECURITY", "starttls").strip().lower()
+    if security not in ("starttls", "ssl", "none"):   # a typo must not send passwords and links unencrypted
+        raise ValueError(f"SMTP_SECURITY must be starttls, ssl or none, not {security!r}")
     port = int(os.getenv("SMTP_PORT", "465" if security == "ssl" else "587"))
     username = os.getenv("SMTP_USERNAME", "").strip()
     password = os.getenv("SMTP_PASSWORD", "")
@@ -88,6 +91,17 @@ async def send_password_reset(to: str, token: str) -> bool:
     ))
 
 
+async def send_security_notice(to: str, what: str) -> bool:
+    """Tell the owner that the ways to sign in changed. Does nothing when email isn't set up."""
+    if not email_enabled():
+        return False
+    return await send_email(to, "Your QuantumPatch sign-in changed", (
+        f"{what}\n\nIf this was you, there is nothing to do.\n\n"
+        f"If it wasn't, reset your password now: {public_url()}/forgot-password\n"
+        "Then check the connected accounts and the API keys in your settings.\n"
+    ))
+
+
 async def send_email_verification(to: str, token: str) -> bool:
     return await send_email(to, "Confirm your email for QuantumPatch", (
         f"Confirm this email address for your QuantumPatch account:\n{link('/verify-email', token)}\n\n"
@@ -95,7 +109,15 @@ async def send_email_verification(to: str, token: str) -> bool:
     ))
 
 
+def _name(text: str) -> str:
+    """A name someone chose, for an email from this server: one short line, without anything that becomes a link."""
+    text = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]", " ", text).split())
+    text = re.sub(r"(?i)\b(?:https?|ftp)\s*:/*|www\.", "", text)
+    return re.sub(r"\.(?=\w)", ". ", text)[:80].strip()
+
+
 async def send_invite(to: str, org_name: str, inviter: str, role: str, token: str) -> bool:
+    org_name, inviter = _name(org_name), _name(inviter)
     return await send_email(to, f"You're invited to {org_name} on QuantumPatch", (
         f"{inviter} invited you to join {org_name} on QuantumPatch as {role}.\n\n"
         f"Accept within 7 days:\n{link('/invite', token)}\n"

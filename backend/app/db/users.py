@@ -6,14 +6,25 @@ import asyncio
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from types import EllipsisType
 
 from sqlalchemy import func, select, text, update
 
 from app.db._util import new_id, now_iso
 from app.db.orgs import DEFAULT_ORG_ID
 from app.db.session import _get_sessionmaker
-from app.models import Membership, Organization, User, UserIdentity
+from app.models import (
+    APIKey,
+    AuthToken,
+    Invite,
+    Membership,
+    Organization,
+    SessionRow,
+    User,
+    UserIdentity,
+)
 from app.security import as_utc, normalize_email, utcnow
+from app.security.permissions import ROLES, can_grant
 
 
 @dataclass(frozen=True)
@@ -228,6 +239,36 @@ async def update_user(user_id: str, **values) -> None:
         await session.commit()
 
 
+async def set_password(user_id: str, new_hash: str, *, old_hash: str | None | EllipsisType = ...,
+                       keep_session_id: str | None = None, sign_out: bool = True, **values) -> int | None:
+    """Store a new password. In the same transaction: earlier emailed reset links stop working and the account is
+    signed out everywhere (except `keep_session_id`). Returns how many sessions ended.
+
+    With `old_hash`, only if that is still the stored one (None otherwise): the password that was checked a moment ago
+    may have been replaced since, and a request that knew the old password must not undo a reset.
+    """
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        # This update locks the user's row, which create_session() needs too
+        stmt = update(User).where(User.id == user_id).values(password_hash=new_hash, **values)
+        if old_hash is not ...:
+            stmt = stmt.where(User.password_hash.is_(None) if old_hash is None else User.password_hash == old_hash)
+        if (await session.execute(stmt)).rowcount != 1:
+            return None
+        ended = 0
+        if sign_out:
+            now = utcnow()
+            await session.execute(update(AuthToken).where(
+                AuthToken.user_id == user_id, AuthToken.purpose == "password_reset", AuthToken.used_at.is_(None),
+            ).values(used_at=now))
+            sessions = update(SessionRow).where(SessionRow.user_id == user_id, SessionRow.revoked_at.is_(None))
+            if keep_session_id is not None:
+                sessions = sessions.where(SessionRow.id != keep_session_id)
+            ended = (await session.execute(sessions.values(revoked_at=now))).rowcount
+        await session.commit()
+        return ended
+
+
 async def mark_email_verified(user_id: str) -> None:
     await update_user(user_id, email_verified_at=utcnow())
 
@@ -237,6 +278,13 @@ async def record_login(user_id: str) -> None:
 
 
 # --------------------------------------------------------------------------- memberships
+
+
+async def count_owned_orgs(user_id: str) -> int:
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        return int(await session.scalar(select(func.count()).select_from(Membership).where(
+            Membership.user_id == user_id, Membership.role == "owner")) or 0)
 
 
 async def add_membership(org_id: str, user_id: str, role: str) -> None:
@@ -309,10 +357,12 @@ async def list_members(org_id: str) -> list[MemberRecord]:
 _membership_lock = asyncio.Lock()
 
 
-async def change_membership(org_id: str, user_id: str, new_role: str | None) -> str:
+async def change_membership(org_id: str, user_id: str, new_role: str | None, *, actor_role: str | None = None) -> str:
     """Set a member's role, or remove them (new_role=None).
 
-    Returns "ok", "not_found", or "last_owner" (refused: the organization would have no owner).
+    Returns "ok", "not_found", "last_owner" (refused: the organization would have no owner), or "role_too_high"
+    (`actor_role` can't manage the member's role as it is now). In the same transaction, the API keys and pending
+    invitations the person made are revoked: all of them on removal, those above the new role on a demotion.
     The owner check and the change happen in one transaction with the org's memberships locked,
     so two owners demoting each other at the same moment cannot leave it ownerless.
     """
@@ -324,6 +374,8 @@ async def change_membership(org_id: str, user_id: str, new_role: str | None) -> 
         target = next((m for m in members if m.user_id == user_id), None)
         if target is None:
             return "not_found"
+        if actor_role is not None and not can_grant(actor_role, target.role):
+            return "role_too_high"
         owners = sum(1 for m in members if m.role == "owner")
         if target.role == "owner" and new_role != "owner" and owners <= 1:
             return "last_owner"
@@ -331,5 +383,17 @@ async def change_membership(org_id: str, user_id: str, new_role: str | None) -> 
             await session.delete(target)
         else:
             target.role = new_role
+        too_high = [r for r in ROLES if new_role is None or not can_grant(new_role, r)]
+        await session.execute(update(APIKey).where(
+            APIKey.org_id == org_id, APIKey.created_by_user_id == user_id, APIKey.revoked_at.is_(None),
+            APIKey.role.in_(too_high)).values(revoked_at=now_iso()))
+        await session.execute(update(Invite).where(
+            Invite.org_id == org_id, Invite.invited_by_user_id == user_id, Invite.accepted_at.is_(None),
+            Invite.revoked_at.is_(None), Invite.role.in_(too_high)).values(revoked_at=utcnow()))
+        # Another open invitation for the same person would undo this
+        email = await session.scalar(select(User.email).where(User.id == user_id))
+        await session.execute(update(Invite).where(
+            Invite.org_id == org_id, Invite.email == email, Invite.accepted_at.is_(None), Invite.revoked_at.is_(None),
+        ).values(revoked_at=utcnow()))
         await session.commit()
     return "ok"

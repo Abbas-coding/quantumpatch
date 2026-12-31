@@ -42,7 +42,7 @@ def read_manifests(repo_path: str | Path) -> dict[str, list[str]]:
                 if p.name == "package.json":
                     try:
                         data = json.loads(text)
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         data = None
                     if isinstance(data, dict):
                         deps = {k: v for key in ("dependencies", "devDependencies")

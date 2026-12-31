@@ -95,6 +95,13 @@ async def _resolve_org_and_limits(org_id: str) -> tuple[dict[str, Any], dict[str
     return org, get_plan_limits(str(org["plan"]))
 
 
+def max_owned_orgs() -> int:
+    try:
+        return max(1, int(os.getenv("QP_MAX_ORGS_PER_USER", "5")))
+    except ValueError:
+        return 5
+
+
 def max_active_scans() -> int:
     try:
         return max(1, int(os.getenv("QP_MAX_ACTIVE_SCANS_PER_ORG", "5")))

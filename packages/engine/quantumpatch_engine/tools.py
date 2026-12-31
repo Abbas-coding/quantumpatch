@@ -54,10 +54,15 @@ def safe_resolve_path(repo_root: str | Path, rel_path: str) -> Path:
     return target
 
 
+# Any spelling of our boundary tags inside repository text: opening or closing, spaces, other case.
+_BOUNDARY_TAG = re.compile(r"<\s{0,8}/?\s{0,8}untrusted", re.IGNORECASE)
+
+
 def wrap_untrusted(text: str, source: str = "") -> str:
     """Wrap repository contents in <untrusted_code> prompt-injection boundary tags."""
-    attr = f' source="{source}"' if source else ""
-    safe_text = text.replace("</untrusted_code>", "</untrusted_code_escaped>")
+    clean = re.sub(r"[\"<>\r\n]", "_", source)[:300]   # a file name must not close the attribute or the tag
+    attr = f' source="{clean}"' if source else ""
+    safe_text = _BOUNDARY_TAG.sub("<escaped-untrusted", text)
     return f"<untrusted_code{attr}>\n{safe_text}\n</untrusted_code>"
 
 
@@ -79,9 +84,21 @@ def read_file_lines(
         return f"Unable to read {rel_path}: {exc}"
     total = len(lines)
     slice_lines = lines[start - 1 : min(end, total)]
-    numbered = "\n".join(f"{idx}: {line}" for idx, line in enumerate(slice_lines, start=start))
+    numbered = redact_private_keys("\n".join(f"{idx}: {line}" for idx, line in enumerate(slice_lines, start=start)))
     header = f"File: {rel_path} (lines {start}-{min(end, total)} of {total})"
     return f"{header}\n{wrap_untrusted(numbered, source=rel_path)}"
+
+
+def _search_pattern(pattern: str) -> re.Pattern[str]:
+    """The AI writes `pattern`, and may have been told what to write by the code it read. So this is not a full
+    regular expression, which could be made to run for hours: text, `|` for alternatives and `.*` for a gap."""
+    alternatives = []
+    for alt in re.split(r"(?<!\\)\|", pattern)[:10]:
+        parts = [re.sub(r"\\(.)", lambda m: "" if m.group(1) in "bB" else m.group(1), p) for p in alt.strip("^$()").split(".*")]
+        parts = [p for p in parts if p][:3]
+        if parts:
+            alternatives.append(".{0,100}?".join(re.escape(p) for p in parts))
+    return re.compile("|".join(alternatives) or re.escape(pattern), re.IGNORECASE)
 
 
 def search_repo(
@@ -89,29 +106,26 @@ def search_repo(
     pattern: str,
     max_results: int = 20,
 ) -> str:
-    """Tool 2 (Core): Case-insensitive regex/substring search across repository files."""
+    """Tool 2 (Core): Case-insensitive text search across repository files (`a|b` alternatives, `a.*b` gaps)."""
     root = Path(repo_root).resolve()
     if not pattern or len(pattern) > 120:
         return "Invalid search pattern."
-    try:
-        regex = re.compile(pattern, re.IGNORECASE)
-    except re.error:
-        regex = re.compile(re.escape(pattern), re.IGNORECASE)
+    regex = _search_pattern(pattern)
 
     matches: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fname in filenames:
             fpath = Path(dirpath) / fname
-            if fpath.stat().st_size > 512_000:
-                continue
             try:
+                if fpath.is_symlink() or not fpath.is_file() or fpath.stat().st_size > 512_000:
+                    continue   # a link can point outside the repository
                 text = fpath.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             rel = fpath.relative_to(root).as_posix()
             for lineno, line in enumerate(text.splitlines(), start=1):
-                if regex.search(line):
+                if regex.search(line[:2000]):
                     matches.append(f"{rel}:{lineno}: {line.strip()[:160]}")
                     if len(matches) >= max_results:
                         return wrap_untrusted("\n".join(matches), source=f"search:{pattern}")
@@ -126,7 +140,7 @@ def read_manifest(repo_root: str | Path, max_chars_per_file: int = 2500) -> str:
     found: list[str] = []
     for name in MANIFEST_FILES:
         candidate = root / name
-        if candidate.is_file():
+        if candidate.is_file() and not candidate.is_symlink():
             try:
                 content = candidate.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
                 found.append(f"=== {name} ===\n{content}")
@@ -134,10 +148,10 @@ def read_manifest(repo_root: str | Path, max_chars_per_file: int = 2500) -> str:
                 continue
     # Also scan 1 level deep for common monorepo manifests (e.g., backend/requirements.txt)
     for child in root.iterdir():
-        if child.is_dir() and child.name not in SKIP_DIRS:
+        if child.is_dir() and not child.is_symlink() and child.name not in SKIP_DIRS:
             for name in ("package.json", "requirements.txt", "pyproject.toml", "go.mod", "pom.xml"):
                 candidate = child / name
-                if candidate.is_file():
+                if candidate.is_file() and not candidate.is_symlink():
                     rel = candidate.relative_to(root).as_posix()
                     try:
                         content = candidate.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
@@ -171,6 +185,12 @@ def get_file_tree(repo_root: str | Path, max_depth: int = 3, max_entries: int = 
     return wrap_untrusted("\n".join(entries) or "(empty repo)", source="file_tree")
 
 
+def redact_private_keys(text: str) -> str:
+    """Remove private key blocks. One without an END line (a cut file) runs to the end of the text."""
+    return re.sub(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|\Z)",
+                  "[REDACTED PRIVATE KEY BLOCK]", text, flags=re.DOTALL)
+
+
 def inspect_cert_or_config(repo_root: str | Path, rel_path: str) -> str:
     """Tool 5 (Expanded): Inspect TLS/certificate/config files safely inside the jail."""
     target = safe_resolve_path(repo_root, rel_path)
@@ -179,15 +199,11 @@ def inspect_cert_or_config(repo_root: str | Path, rel_path: str) -> str:
     if target.suffix.lower() not in CERT_CONFIG_EXTENSIONS and "tls" not in target.name.lower() and "ssl" not in target.name.lower():
         return read_file_lines(repo_root, rel_path, 1, 80)
     try:
-        raw = target.read_text(encoding="utf-8", errors="replace")[:4000]
+        raw = target.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return f"Unable to inspect {rel_path}: {exc}"
     # Redact private key material before passing to LLM
-    redacted = re.sub(
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
-        "[REDACTED PRIVATE KEY BLOCK]",
-        raw,
-    )
+    redacted = redact_private_keys(raw)[:4000]
     return f"Config/Cert Inspection: {rel_path}\n{wrap_untrusted(redacted, source=rel_path)}"
 
 

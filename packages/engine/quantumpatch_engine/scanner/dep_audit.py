@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from quantumpatch_engine.scanner.limits import load_toml
 from quantumpatch_engine.tools import SKIP_DIRS
 
 # Curated PQC library catalog (lowercase canonical package name -> metadata)
@@ -481,8 +482,8 @@ def _parse_requirements_lines(text: str, rel_path: str) -> list[dict[str, Any]]:
 
 def _parse_pyproject_toml(text: str, rel_path: str) -> list[dict[str, Any]]:
     try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+        data = load_toml(text)
+    except (tomllib.TOMLDecodeError, RecursionError):
         return _parse_requirements_lines(text, rel_path)
     hits: list[dict[str, Any]] = []
     specs: list[str] = []
@@ -521,7 +522,7 @@ def _parse_package_json(text: str, rel_path: str) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return hits
     if not isinstance(data, dict):
         return hits
@@ -540,7 +541,7 @@ def _parse_package_lock(text: str, rel_path: str) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return hits
     if not isinstance(data, dict):
         return hits
@@ -581,8 +582,8 @@ def _parse_go_mod(text: str, rel_path: str) -> list[dict[str, Any]]:
 
 def _parse_cargo_toml(text: str, rel_path: str) -> list[dict[str, Any]]:
     try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+        data = load_toml(text)
+    except (tomllib.TOMLDecodeError, RecursionError):
         return []
     hits: list[dict[str, Any]] = []
     tables: list[dict[str, Any]] = []
@@ -611,8 +612,8 @@ def _parse_cargo_toml(text: str, rel_path: str) -> list[dict[str, Any]]:
 
 def _parse_cargo_lock(text: str, rel_path: str) -> list[dict[str, Any]]:
     try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+        data = load_toml(text)
+    except (tomllib.TOMLDecodeError, RecursionError):
         return []
     hits: list[dict[str, Any]] = []
     for pkg in data.get("package") or []:
@@ -626,7 +627,7 @@ def _parse_cargo_lock(text: str, rel_path: str) -> list[dict[str, Any]]:
     return hits
 
 
-_SWIFT_PKG_RE = re.compile(r'\.package\s*\(([^)]*)\)', re.DOTALL)
+_SWIFT_PKG_RE = re.compile(r'\.package\s*\(((?:(?!\.package\b)[^)]){0,2000})\)', re.DOTALL)
 _SWIFT_URL_RE = re.compile(r'url\s*:\s*"([^"]+)"')
 _SWIFT_VER_RE = re.compile(r'(?:from|exact|branch|revision)\s*:\s*"([^"]+)"')
 
@@ -651,7 +652,7 @@ def _parse_package_swift(text: str, rel_path: str) -> list[dict[str, Any]]:
 def _parse_package_resolved(text: str, rel_path: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     if not isinstance(data, dict):
         return []
@@ -772,6 +773,7 @@ def audit_repo_dependencies(scan_id: str, repo_local_path: str | None) -> dict[s
         "build.gradle.kts",
     }
 
+    unreadable: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fname in filenames:
@@ -782,7 +784,7 @@ def audit_repo_dependencies(scan_id: str, repo_local_path: str | None) -> dict[s
             fpath = Path(dirpath) / fname
             rel_path = fpath.relative_to(root).as_posix()
             try:
-                if fpath.stat().st_size > 2_000_000:
+                if fpath.is_symlink() or not fpath.is_file() or fpath.stat().st_size > 2_000_000:
                     continue
                 content = fpath.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -790,30 +792,34 @@ def audit_repo_dependencies(scan_id: str, repo_local_path: str | None) -> dict[s
 
             manifests_scanned.append(rel_path)
             parsed: list[dict[str, Any]] = []
-            if low in ("requirements.txt", "requirements-dev.txt", "pipfile"):
-                parsed = _parse_requirements_lines(content, rel_path)
-            elif low == "pyproject.toml":
-                parsed = _parse_pyproject_toml(content, rel_path)
-            elif low == "package.json":
-                parsed = _parse_package_json(content, rel_path)
-            elif low == "package-lock.json":
-                parsed = _parse_package_lock(content, rel_path)
-            elif low == "go.mod":
-                parsed = _parse_go_mod(content, rel_path)
-            elif low == "cargo.toml":
-                parsed = _parse_cargo_toml(content, rel_path)
-            elif low == "cargo.lock":
-                parsed = _parse_cargo_lock(content, rel_path)
-            elif low == "package.swift":
-                parsed = _parse_package_swift(content, rel_path)
-            elif low == "package.resolved":
-                parsed = _parse_package_resolved(content, rel_path)
-            elif low == "pom.xml":
-                parsed = _parse_pom_xml(content, rel_path)
-            elif low in ("build.gradle", "build.gradle.kts"):
-                parsed = _parse_gradle(content, rel_path)
-            elif is_csproj:
-                parsed = _parse_csproj(content, rel_path)
+            try:
+                if low in ("requirements.txt", "requirements-dev.txt", "pipfile"):
+                    parsed = _parse_requirements_lines(content, rel_path)
+                elif low == "pyproject.toml":
+                    parsed = _parse_pyproject_toml(content, rel_path)
+                elif low == "package.json":
+                    parsed = _parse_package_json(content, rel_path)
+                elif low == "package-lock.json":
+                    parsed = _parse_package_lock(content, rel_path)
+                elif low == "go.mod":
+                    parsed = _parse_go_mod(content, rel_path)
+                elif low == "cargo.toml":
+                    parsed = _parse_cargo_toml(content, rel_path)
+                elif low == "cargo.lock":
+                    parsed = _parse_cargo_lock(content, rel_path)
+                elif low == "package.swift":
+                    parsed = _parse_package_swift(content, rel_path)
+                elif low == "package.resolved":
+                    parsed = _parse_package_resolved(content, rel_path)
+                elif low == "pom.xml":
+                    parsed = _parse_pom_xml(content, rel_path)
+                elif low in ("build.gradle", "build.gradle.kts"):
+                    parsed = _parse_gradle(content, rel_path)
+                elif is_csproj:
+                    parsed = _parse_csproj(content, rel_path)
+            except Exception as exc:  # noqa: BLE001 - one malformed manifest must not hide the others
+                unreadable[rel_path] = type(exc).__name__
+                continue
 
             for item in parsed:
                 key = (item["name"].lower(), item["manifest_file"])
@@ -833,6 +839,7 @@ def audit_repo_dependencies(scan_id: str, repo_local_path: str | None) -> dict[s
     return {
         "scan_id": scan_id,
         "manifests_scanned": sorted(manifests_scanned),
+        "manifests_unreadable": unreadable,
         "total_crypto_deps": len(deps),
         "summary": summary,
         "dependencies": deps,

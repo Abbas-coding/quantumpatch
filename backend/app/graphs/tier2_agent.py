@@ -43,6 +43,7 @@ from quantumpatch_engine.tier2_agent import (
     read_files,
     resolve_edits,
     restore_files,
+    wrap,
     still_accepts_both,
     user_prompt,
 )
@@ -176,7 +177,7 @@ async def _propose(router: LLMRouter, telemetry: CostTelemetry, root: Path, prot
     messages: list = [SystemMessage(content=SYSTEM_PROMPT),
                       HumanMessage(content=user_prompt(protocol, context, errors, previous, listing))]
     for turn in range(MAX_READ_TURNS + 1):
-        if not budget_ok():
+        if not await budget_ok():
             return "the AI budget for this organization is used up"
         text = await _ask(router, telemetry, messages, f"tier2b:{protocol.id}")
         reply = parse_reply(text)
@@ -190,7 +191,7 @@ async def _propose(router: LLMRouter, telemetry: CostTelemetry, root: Path, prot
             return "the AI kept asking for files instead of answering"
         extra = await asyncio.to_thread(read_files, root, reply.read, context)
         context.update({k: v for k, v in extra.items() if not v.startswith("(")})
-        shown = "\n\n".join(f'<untrusted source="{p}">\n{t}\n</untrusted>' for p, t in extra.items())
+        shown = "\n\n".join(wrap(p, t) for p, t in extra.items())
         messages += [AIMessage(content=text), HumanMessage(content=f"Requested files:\n{shown or '(none readable)'}")]
     return "no answer"
 
@@ -294,12 +295,20 @@ async def _migrate(scan_id: str, root: Path, protocols: ProtocolMap, protocol_id
         report = None
         if not problems:
             before = await asyncio.to_thread(apply_files, root, files)
-            problems = await asyncio.to_thread(still_accepts_both, root, protocol_id, is_test)
+            try:
+                problems = await asyncio.to_thread(still_accepts_both, root, protocol_id, is_test)
+            except BaseException:
+                await asyncio.to_thread(restore_files, root, before)
+                raise
         if not problems:
             await _event(scan_id, f"Tier 2b attempt {attempt}: building and testing in the sandbox",
                          protocol=protocol_id, attempt=attempt, files=sorted(files))
-            report = await asyncio.to_thread(run_sandbox, root, sorted(files),
-                                             timeout_s=int(os.getenv("QP_TIER2_SANDBOX_TIMEOUT", "900")))
+            try:
+                report = await asyncio.to_thread(run_sandbox, root, sorted(files),
+                                                 timeout_s=int(os.getenv("QP_TIER2_SANDBOX_TIMEOUT", "900")))
+            except BaseException:   # also a cancelled job: the AI's files must not stay in the workspace
+                await asyncio.to_thread(restore_files, root, before)
+                raise
             if report.status != "passed":
                 failing = [c for c in report.checks if c.status != "passed" and c.kind != "prefetch"]
                 problems = [f"sandbox {report.status}: {report.reason}"] + \

@@ -7,18 +7,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from quantumpatch_engine import ALGOS
 from quantumpatch_engine.cbom import generate_cbom
+from quantumpatch_engine.isolated import run_isolated
 from quantumpatch_engine.llm import ANALYST_SYSTEM_PROMPT, CostTelemetry, LLMRouter
-from quantumpatch_engine.scanner import clone_repo, scan_repo, validate_github_repo_url
+from quantumpatch_engine.scanner import clone_repo, validate_github_repo_url
 from quantumpatch_engine.schemas import (
     Finding,
     FixTier,
@@ -79,8 +81,9 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     if not text:
         return None
     cleaned = text.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
+    if cleaned.startswith("```"):   # string operations: a pattern over a hostile answer could take minutes
+        cleaned = cleaned[3:].removeprefix("json").removeprefix("JSON").lstrip()
+    cleaned = cleaned.removesuffix("```").rstrip()
     try:
         parsed = json.loads(cleaned)
         if isinstance(parsed, dict):
@@ -144,6 +147,22 @@ def _default_matrix_metadata(algorithm: str, fix_tier_hint: str = "") -> tuple[F
     return (tier, "NIST PQC", "NIST PQC Compliant Algorithm")
 
 
+MAX_PREVIEWS = 300              # preview diffs per scan
+MAX_FINDINGS = 10_000           # findings kept per scan; likely noise is dropped first
+MAX_PREVIEW_CHARS = 20_000
+MAX_AI_TEXT = 4_000              # of each explanation; copies of a finding repeat it
+
+
+def scan_limits() -> dict[str, float]:
+    """Time and memory for reading one repository (QP_SCAN_TIMEOUT_SECONDS, QP_SCAN_MEMORY_MB)."""
+    def number(name: str, default: int, least: int) -> int:
+        try:
+            return max(least, int(os.getenv(name, "") or default))
+        except ValueError:
+            return default
+    return {"timeout_s": number("QP_SCAN_TIMEOUT_SECONDS", 600, 10), "memory_mb": number("QP_SCAN_MEMORY_MB", 2048, 512)}
+
+
 def _deterministic_preview_patch(repo_local_path: str, finding: Finding) -> str:
     """Create a guaranteed valid difflib.unified_diff preview so diff2html always renders."""
     try:
@@ -154,7 +173,11 @@ def _deterministic_preview_patch(repo_local_path: str, finding: Finding) -> str:
     except Exception:
         return ""
 
-    updated = orig
+    # Only the finding's own lines change in its preview.
+    all_lines = orig.splitlines(keepends=True)
+    first, last = max(0, finding.line_start - 1), max(finding.line_start, finding.line_end)
+    before, after = "".join(all_lines[:first]), "".join(all_lines[last:])
+    updated = own_lines = "".join(all_lines[first:last])
     alg = finding.algorithm.upper()
     if "MD5" in alg:
         updated = re.sub(r"\bhashlib\.md5\b", "hashlib.sha256", updated)
@@ -173,7 +196,9 @@ def _deterministic_preview_patch(repo_local_path: str, finding: Finding) -> str:
         updated = re.sub(r"aes-128-(cbc|ecb|ctr|gcm)", "aes-256-gcm", updated, flags=re.IGNORECASE)
         updated = re.sub(r"AES\.MODE_ECB", "AES.MODE_GCM", updated)
 
-    if updated == orig:
+    if updated != own_lines:
+        updated = before + updated + after
+    else:
         # Concrete language-aware Tier-2 NIST FIPS 203/204 PQC migration diff (review-only; never auto-applied)
         lines = orig.splitlines(keepends=True)
         idx = max(0, min(len(lines) - 1, finding.line_start - 1))
@@ -256,7 +281,8 @@ def _deterministic_preview_patch(repo_local_path: str, finding: Finding) -> str:
             lines[idx : idx + 1] = replacement
             updated = "".join(lines)
 
-    return build_unified_diff(finding.file_path, orig, updated)
+    diff = build_unified_diff(finding.file_path, orig, updated)
+    return diff if len(diff) <= MAX_PREVIEW_CHARS else ""
 
 
 def _heuristic_analyze_candidate(
@@ -365,7 +391,7 @@ async def _investigate_single_candidate(
     telemetry: CostTelemetry,
     semaphore: asyncio.Semaphore,
     use_ai: bool = True,
-    budget_ok: Callable[[], bool] | None = None,
+    budget_ok: Callable[[], Awaitable[bool]] | None = None,
     verdict_sink: dict[str, dict[str, Any]] | None = None,
 ) -> Finding:
     """Investigate one scanner candidate using LLM tool calls under Semaphore(4)."""
@@ -385,7 +411,7 @@ async def _investigate_single_candidate(
 
         # Always pull immediate local context first so even heuristic mode has evidence
         # Over the AI limit, or this month's AI budget ran out mid-scan: local heuristic.
-        if not router.is_configured or not use_ai or (budget_ok is not None and not budget_ok()):
+        if not router.is_configured or not use_ai or (budget_ok is not None and not await budget_ok()):
             ctx_preview = read_file_lines(repo_local_path, file_path, max(1, line_start - 10), line_start + 15)
             await emit_event(
                 scan_id=scan_id,
@@ -485,7 +511,7 @@ def _finding_from_verdict(scan_id: str, candidate: CandidateFinding, parsed: dic
         line_end=line_end,
         language=candidate.get("language", "unknown"),
         algorithm=norm_algo,
-        standard_ref=str(parsed.get("standard_ref") or default_std),
+        standard_ref=str(parsed.get("standard_ref") or default_std)[:300],
         is_false_positive=is_fp,
         severity=Severity.INFO if is_fp else sev,
         migration_wave=3 if is_fp else (1 if fix_tier == FixTier.TIER_1_AUTO else 2),
@@ -494,11 +520,11 @@ def _finding_from_verdict(scan_id: str, candidate: CandidateFinding, parsed: dic
         urgency_score=parsed_urgency,
         exposure_score=float(parsed.get("exposure_score", 0.0 if is_fp else 7.0)),
         risk_score=0.0,
-        data_context=str(parsed.get("data_context") or ""),
-        ai_reasoning=str(parsed.get("ai_reasoning") or ""),
+        data_context=str(parsed.get("data_context") or "")[:MAX_AI_TEXT],
+        ai_reasoning=str(parsed.get("ai_reasoning") or "")[:MAX_AI_TEXT],
         code_snippet=candidate.get("code_snippet", ""),
         fix_tier=fix_tier,
-        recommended_target=str(parsed.get("recommended_target") or default_target),
+        recommended_target=str(parsed.get("recommended_target") or default_target)[:300],
         patch_diff="",
         verification_json={},
         **_data_impact(candidate),
@@ -620,7 +646,7 @@ async def _run_llm_analyst_loop(
             scan_id=scan_id,
             event_type=TraceEventType.OBSERVATION,
             stage="analyst",
-            message=f"LLM triage fallback for {file_path}:{line_start} ({type(exc).__name__}: {str(exc)[:100]})",
+            message=f"LLM triage fallback for {file_path}:{line_start} ({type(exc).__name__})",
         )
         return _heuristic_analyze_candidate(scan_id, repo_local_path, candidate)
 
@@ -675,7 +701,12 @@ async def scanner_node(state: ScanGraphState) -> ScanGraphState:
         message="Running deterministic AST + regex cryptographic scan (every hit is kept)...",
     )
     t0 = time.perf_counter()
-    raw_candidates = await asyncio.to_thread(scan_repo, repo_local_path, None)
+    raw_candidates = await run_isolated("scan", str(repo_local_path), None, **scan_limits())
+    found = len(raw_candidates)
+    if found > MAX_FINDINGS:
+        raw_candidates = raw_candidates[:MAX_FINDINGS]   # ranked: likely noise is last
+        await emit_event(scan_id=scan_id, event_type=TraceEventType.OBSERVATION, stage="scanner",
+                         message=f"{found} hits found; the {MAX_FINDINGS} most relevant are kept.")
     # Deduplicate overlapping TLS-Legacy hit when TLS-1.2 already flagged the exact same file:line
     tls12_lines = {(c.get("file_path"), c.get("line_start")) for c in raw_candidates if c.get("algorithm") == "TLS-1.2"}
     candidates = [
@@ -746,22 +777,24 @@ async def analyst_node(state: ScanGraphState) -> ScanGraphState:
     from app.graphs.batch_triage import triage_patterns  # imports this module
 
     meta = await get_scan_tenant_meta(scan_id)
-    by_id = await triage_patterns(
-        scan_id=scan_id,
-        org_id=(meta or {}).get("org_id"),
-        repo_url=str(state.get("repo_url") or (meta or {}).get("repo_url") or ""),
-        repo_local_path=repo_local_path,
-        patterns=investigate,
-        ai_limit=len(plan.ai),
-        compliance_profile=compliance_profile,
-        data_shelf_life_years=data_shelf_life_years,
-        router=router,
-        telemetry=telemetry,
-        budget_ok=lambda: access.usable(telemetry),
-        copies=plan.copies,
-    )
+    try:
+        by_id = await triage_patterns(
+            scan_id=scan_id,
+            org_id=(meta or {}).get("org_id"),
+            repo_url=str(state.get("repo_url") or (meta or {}).get("repo_url") or ""),
+            repo_local_path=repo_local_path,
+            patterns=investigate,
+            ai_limit=len(plan.ai),
+            compliance_profile=compliance_profile,
+            data_shelf_life_years=data_shelf_life_years,
+            router=router,
+            telemetry=telemetry,
+            budget_ok=lambda: access.check(telemetry, "triage", scan_id),
+            copies=plan.copies,
+        )
+    finally:   # what the AI cost counts towards the budget even when something else fails
+        await access.record(telemetry, "triage", scan_id)
     verdicts: list[Finding] = [by_id[str(c["id"])] for c in investigate]
-    await access.record(telemetry, "triage", scan_id)
     if access.is_configured and access.over_budget():
         await emit_event(scan_id=scan_id, event_type=TraceEventType.STAGE, stage="analyst",
                          message=f"This month's AI budget (${access.budget_usd:.2f}) ran out during this scan: the "
@@ -814,10 +847,12 @@ async def planner_node(state: ScanGraphState) -> ScanGraphState:
         data_shelf_life_years=data_shelf_life_years,
     )
 
-    # Guarantee every confirmed finding has a valid difflib.unified_diff ready for diff2html
+    # Confirmed findings get a preview diff, the most urgent first. Capped: each one compares a whole file.
     enriched: list[Finding] = []
+    urgent = sorted((f for f in scored if not f.is_false_positive and not f.patch_diff), key=lambda f: -f.urgency_score)
+    previewed = {f.id for f in urgent[:MAX_PREVIEWS]}
     for f in scored:
-        if not f.is_false_positive and not f.patch_diff:
+        if f.id in previewed:
             diff = await asyncio.to_thread(_deterministic_preview_patch, repo_local_path, f)
             enriched.append(f.model_copy(update={"patch_diff": diff}))
         else:

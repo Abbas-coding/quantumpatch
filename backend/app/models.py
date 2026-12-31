@@ -104,6 +104,8 @@ class APIKey(Base):
     created_by_user_id: Mapped[Optional[str]] = mapped_column(
         String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # The key that created this one, if a key did: revoking it ends this one too
+    created_by_key_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -118,6 +120,8 @@ class VCSInstallation(Base):
     installation_id: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
     account_login: Mapped[str] = mapped_column(String(120), nullable=False)
     account_type: Mapped[str] = mapped_column(String(32), nullable=False, default="Organization")
+    # the GitHub user who proved they own the account; None: connected on the server (`python -m app.vcs link`)
+    linked_by_login: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
@@ -140,6 +144,18 @@ class Repository(Base):
     data_shelf_life_years: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class RemovedRepository(Base):
+    """A repository someone removed: webhooks don't bring it back. Adding it by hand does."""
+
+    __tablename__ = "removed_repositories"
+
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    full_name: Mapped[str] = mapped_column(String(256), primary_key=True)  # lower case
+    removed_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 Index("idx_repos_org_full_name", Repository.org_id, Repository.full_name, unique=True)

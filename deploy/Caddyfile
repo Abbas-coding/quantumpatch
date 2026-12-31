@@ -32,7 +32,10 @@
 
 	handle /api/* {
 		# No compression here: it would hold back live scan events (server-sent events)
-		reverse_proxy app:8000
+		# One address, the visitor's: the API believes whatever this header says
+		reverse_proxy app:8000 {
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	handle {
 		encode zstd gzip

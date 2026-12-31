@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 MAX_REPO_SIZE_MB = float(os.getenv("MAX_REPO_SIZE_MB", "50"))  # checked-out working tree (what we scan)
@@ -113,25 +114,84 @@ def remove_clone(path: str | Path) -> None:
 
 
 def _cache_dir(owner: str, repo: str) -> Path:
-    return safe_path(_clone_root() / "_cache", f"{owner}_{repo}".lower())
+    return safe_path(_clone_root() / "_cache", f"{owner}/{repo}".lower())
 
 
 def _git_clone(owner: str, repo: str, dest: Path, timeout: int) -> str | None:
     """Run the shallow clone; return an error message or None on success."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
-    cmd = [
-        "git", "-c", "core.symlinks=false", "-c", "core.longpaths=true",
-        "clone", "--depth", "1", "--single-branch", "--no-tags",
+    deadline = time.monotonic() + timeout
+    error = _git_within_limits([
+        *_GIT, "clone", "--no-checkout", "--depth", "1", "--single-branch", "--no-tags",
         f"https://github.com/{owner}/{repo}.git", str(dest),
-    ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-    except subprocess.TimeoutExpired:
-        return f"git clone timed out after {timeout}s"
-    if proc.returncode != 0:
-        msg = (proc.stderr or proc.stdout).strip().splitlines()
-        return f"git clone failed: {msg[-1] if msg else 'unknown error'}"
+    ], dest, deadline, env)
+    if error is not None:
+        return f"git clone timed out after {timeout}s" if error == "timeout" else f"git clone failed: {error}"
+    if subprocess.run([*_GIT, "-C", str(dest), "rev-parse", "--verify", "-q", "HEAD"], capture_output=True,
+                      env=env, timeout=30).returncode != 0:
+        return None   # an empty repository has nothing to check out
+    _check_tree_size(dest, env, deadline)
+    error = _git_within_limits([*_GIT, "-C", str(dest), "checkout", "--force", "--quiet", "HEAD"], dest, deadline, env)
+    if error is not None:
+        return f"git clone timed out after {timeout}s" if error == "timeout" else f"git checkout failed: {error}"
     return None
+
+
+_GIT = ("git", "-c", "core.symlinks=false", "-c", "core.longpaths=true")
+MAX_REPO_FILES = 200_000
+
+
+def _too_large(what: str) -> CloneError:
+    return CloneError(f"Repository is too large: {what} (limits {MAX_REPO_SIZE_MB:.0f} MB checked out / "
+                      f"{MAX_CLONE_TOTAL_MB:.0f} MB with history / {MAX_REPO_FILES} files)", "REPO_TOO_LARGE")
+
+
+def _git_within_limits(cmd: list[str], dest: Path, deadline: float, env: dict[str, str]) -> str | None:
+    """Run git while watching how much it writes to `dest`, and stop it above the limit: checking only afterwards
+    would let one repository fill the disk. Returns an error message, "timeout", or None."""
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, env=env)
+        try:
+            pause = 0.05
+            while proc.poll() is None:
+                if time.monotonic() > deadline:
+                    return "timeout"
+                if pause >= 0.5 and dir_size_mb(dest) > MAX_CLONE_TOTAL_MB:
+                    raise _too_large(f"more than {MAX_CLONE_TOTAL_MB:.0f} MB to download")
+                time.sleep(pause)
+                pause = min(0.5, pause * 1.5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+        if proc.returncode == 0:
+            return None
+        err.seek(0)
+        lines = err.read(65_536).decode("utf-8", "replace").strip().splitlines()
+        return lines[-1] if lines else "unknown error"
+
+
+def _check_tree_size(dest: Path, env: dict[str, str], deadline: float) -> None:
+    """Refuse a tree above the limits before it is checked out. A few kilobytes of git objects can describe
+    millions of files or terabytes of content, because identical blobs and folders are stored once."""
+    proc = subprocess.Popen([*_GIT, "-C", str(dest), "ls-tree", "-r", "-l", "--full-tree", "HEAD"], env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    size = files = 0
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:   # <mode> <type> <object> <size>\t<path>
+            files += 1
+            field = line.split(b"\t", 1)[0].split()[-1]
+            size += int(field) if field.isdigit() else 0
+            if files > MAX_REPO_FILES:
+                raise _too_large(f"more than {MAX_REPO_FILES} files")
+            if size > MAX_REPO_SIZE_MB * 1024 * 1024:
+                raise _too_large(f"more than {MAX_REPO_SIZE_MB:.0f} MB checked out")
+            if time.monotonic() > deadline:
+                raise CloneError("Reading the repository's file list took too long", "CLONE_FAILED")
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def clone_repo_sync(repo_url: str, scan_id: str) -> Path:
@@ -141,10 +201,17 @@ def clone_repo_sync(repo_url: str, scan_id: str) -> Path:
     clone_root.mkdir(parents=True, exist_ok=True)
     dest = safe_path(clone_root, f"{scan_id}_{owner}_{repo}")
     cache = _cache_dir(owner, repo)
-    has_cache = (cache / ".git").is_dir()
+    # Off unless asked for (offline demos): otherwise a repository that was deleted or made private since would
+    # still be scanned, from a copy that anyone's earlier scan left here.
+    use_cache = os.getenv("QP_CLONE_CACHE", "false").strip().lower() in {"1", "true", "yes", "on"}
+    has_cache = use_cache and (cache / ".git").is_dir()
     remove_clone(dest)
 
-    err = _git_clone(owner, repo, dest, CACHED_CLONE_TIMEOUT_S if has_cache else CLONE_TIMEOUT_S)
+    try:
+        err = _git_clone(owner, repo, dest, CACHED_CLONE_TIMEOUT_S if has_cache else CLONE_TIMEOUT_S)
+    except CloneError:
+        remove_clone(dest)
+        raise
     if err is None:
         size = working_tree_size_mb(dest)
         total = dir_size_mb(dest)
@@ -155,9 +222,18 @@ def clone_repo_sync(repo_url: str, scan_id: str) -> Path:
                 f"(limits {MAX_REPO_SIZE_MB:.0f} MB / {MAX_CLONE_TOTAL_MB:.0f} MB)", "REPO_TOO_LARGE"
             )
         try:  # refresh cache from the pristine clone (before any fix touches it)
-            remove_clone(cache)
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(dest, cache)
+            if use_cache:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                fresh = cache.with_name(f"{cache.name}.{scan_id}.new")
+                old = cache.with_name(f"{cache.name}.{scan_id}.old")
+                try:   # complete before it gets the name others read, and never two writers in one folder
+                    shutil.copytree(dest, fresh)
+                    if cache.exists():
+                        cache.rename(old)
+                    fresh.rename(cache)
+                finally:
+                    remove_clone(fresh)
+                    remove_clone(old)
         except OSError:
             pass
         clone_repo_sync.last_source = "network"

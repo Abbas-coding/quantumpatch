@@ -5,6 +5,8 @@ Machines (CLI, CI, MCP) keep using API keys; these endpoints manage browser sess
 
 from __future__ import annotations
 
+import hmac
+import os
 from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
@@ -52,6 +54,7 @@ class SetupRequest(BaseModel):
     password: str = Field(..., max_length=1024)
     name: str = Field(default="", max_length=200)
     org_name: str = Field(default="", max_length=120)
+    setup_token: str = Field(default="", max_length=500)
 
 
 class SignupRequest(BaseModel):
@@ -69,11 +72,18 @@ class LoginRequest(BaseModel):
 # --------------------------------------------------------------------------- first run
 
 
+def _setup_token() -> str:
+    """QP_SETUP_TOKEN: when set, the first account can only be made by someone who knows it. Without it, whoever
+    opens a new server first becomes its administrator."""
+    return os.getenv("QP_SETUP_TOKEN", "").strip()
+
+
 @router.get("/api/auth/setup-status")
 async def setup_status() -> dict[str, object]:
     """Public: does this instance still need its first admin, and how can people sign in?"""
     return {
         "needs_setup": await db.count_users() == 0,
+        "setup_token_required": bool(_setup_token()),
         "signup_mode": signup_mode(),
         "providers": {"password": True, "github": github_oauth.github_oauth_enabled()},
         "email_enabled": mail.email_enabled(),  # false: invites are shared as links, resets go via an admin
@@ -88,6 +98,9 @@ async def setup(body: SetupRequest, request: Request, response: Response) -> dic
     if await db.count_users() > 0:
         raise api_error(status.HTTP_409_CONFLICT, "This instance is already set up. Sign in instead.",
                         "ALREADY_SET_UP")
+    if (expected := _setup_token()) and not hmac.compare_digest(body.setup_token.strip().encode(), expected.encode()):
+        raise api_error(status.HTTP_403_FORBIDDEN, "The setup token is wrong. It is the value of QP_SETUP_TOKEN in the "
+                        "server's settings.", "SETUP_TOKEN_WRONG")
     user = await db.create_first_admin(email, body.name, await hash_password_async(body.password), body.org_name)
     if user is None:  # someone else finished setup between the check and the insert
         raise api_error(status.HTTP_409_CONFLICT, "This instance is already set up. Sign in instead.",
@@ -149,10 +162,17 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
                               event="login_locked", email=email, request=request)
 
     user = await db.get_user_by_email(email)
-    if not await verify_password_async(user.password_hash if user else None, body.password):
-        await db.record_auth_event("login", False, user_id=user.id if user else None, email=email,
-                                   ip_address=ip, user_agent=user_agent,
-                                   detail="bad_password" if user else "unknown_email")
+    async with db.named_lock(f"login:{email}"):
+        # Counted again with the lock held: many guesses sent at once must not all see the same low number
+        if await db.count_recent_failures(email=email, within=LOCKOUT_WINDOW) >= MAX_FAILURES_PER_ACCOUNT:
+            raise await too_many(LOCKOUT_WINDOW, "Too many failed sign-in attempts for this account. Try again in 15 minutes.",
+                                 event="login_locked", email=email, request=request)
+        matches = await verify_password_async(user.password_hash if user else None, body.password)
+        if not matches:
+            await db.record_auth_event("login", False, user_id=user.id if user else None, email=email,
+                                       ip_address=ip, user_agent=user_agent,
+                                       detail="bad_password" if user else "unknown_email")
+    if not matches:
         raise api_error(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password.", "INVALID_CREDENTIALS")
     # From here on the password matched, so `user` exists and has a password.
     if not user.is_active:
@@ -161,15 +181,19 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
                                    user_agent=user_agent, detail="inactive")
         raise api_error(status.HTTP_403_FORBIDDEN, "This account has been deactivated. Contact an admin.",
                         "ACCOUNT_DISABLED")
-    if needs_rehash(user.password_hash or ""):
-        await db.update_user(user.id, password_hash=await hash_password_async(body.password))
+    checked = user.password_hash
+    if needs_rehash(checked or ""):
+        stronger = await hash_password_async(body.password)
+        if await db.set_password(user.id, stronger, old_hash=checked, sign_out=False) is not None:
+            checked = stronger
     await db.record_auth_event("login", True, user_id=user.id, email=email, ip_address=ip, user_agent=user_agent)
-    return await start_session(request, response, user)
+    return await start_session(request, response, user, password_hash=checked)
 
 
 @router.post("/api/auth/logout")
 async def logout(request: Request, response: Response) -> dict[str, object]:
     """Sign out this browser. Always succeeds and clears the cookies, even if the session had expired."""
+    reject_foreign_origin(request)   # another site's form post carries no session cookie, but could clear it
     if token := request.cookies.get(SESSION_COOKIE):
         if session := await db.get_session_by_token(token):
             await get_identity(request)  # a live session must pass the CSRF check to be signed out

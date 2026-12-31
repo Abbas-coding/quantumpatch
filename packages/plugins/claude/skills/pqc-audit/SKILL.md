@@ -9,7 +9,6 @@ allowed-tools:
   - mcp__quantumpatch__scan_workspace
   - mcp__quantumpatch__scan_git_diff
   - mcp__quantumpatch__audit_crypto_dependencies
-  - mcp__quantumpatch__probe_tls_endpoint
 ---
 
 # Post-Quantum Cryptography Audit (Claude Code)

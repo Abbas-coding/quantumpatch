@@ -1,11 +1,16 @@
 # Drop-in GitLab CI template for QuantumPatch PQC Gate
 # Include this file in your .gitlab-ci.yml and override any QP_* variable as needed.
 quantumpatch_pqc_scan:
-  image: python:3.13-slim
+  image: python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
   stage: test
+  # Merge requests (policy from the target branch) and the default branch. On other branches the policy file would
+  # come from the branch under review, which could simply turn the gate off.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
     GIT_DEPTH: "0"
-    QP_REF: "main"
+    QP_REF: "v0.1.0"
     QP_PATH: "."
     QP_DIFF: ""
     QP_CONFIG: ""
@@ -37,16 +42,25 @@ quantumpatch_pqc_scan:
           ;;
       esac
 
+      # In a fork's pipeline "origin" is the fork, whose target branch its owner controls: take the real one
+      if [ -n "${CI_MERGE_REQUEST_PROJECT_ID:-}" ] && [ "$CI_MERGE_REQUEST_PROJECT_ID" != "${CI_PROJECT_ID:-}" ]; then
+        TARGET="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        if ! git fetch --quiet --no-tags "$CI_MERGE_REQUEST_PROJECT_URL.git" "+refs/heads/$TARGET:refs/remotes/origin/$TARGET"; then
+          echo "ERROR: Can't read '$TARGET' of the target project. Run this merge request's pipeline in the target project." >&2
+          exit 1
+        fi
+      fi
+
       EFFECTIVE_CONFIG="$QP_CONFIG"
       if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then
-        EFFECTIVE_CONFIG="$(python3 - <<'PY'
-      import os, pathlib, subprocess, sys
+        EFFECTIVE_CONFIG="$(python3 -I - <<'PY'
+      import os, pathlib, posixpath, subprocess, sys
 
       target_branch = os.environ["CI_MERGE_REQUEST_TARGET_BRANCH_NAME"]
       qp_path = os.environ.get("QP_PATH", ".") or "."
       qp_config = os.environ.get("QP_CONFIG", "").strip()
       from_base = os.environ.get("QP_POLICY_FROM_BASE", "true").strip().lower() == "true"
-      base_spec = f"origin/{target_branch}"
+      base_spec = f"refs/remotes/origin/{target_branch}"
 
       verify = subprocess.run(["git", "rev-parse", "--verify", "--quiet", base_spec], capture_output=True, text=True)
       if verify.returncode != 0:
@@ -60,17 +74,27 @@ quantumpatch_pqc_scan:
           sys.exit(0)
 
       repo_root = pathlib.Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
-      scan_root = (pathlib.Path.cwd() / qp_path).resolve()
+      # The folder as it was asked for: a symlink in the pull request must not point the policy lookup elsewhere
+      rel_path = posixpath.normpath(qp_path.replace("\\", "/"))
+      step = pathlib.Path.cwd()
+      for part in pathlib.PurePosixPath(rel_path).parts:
+          step = step / part
+          if step.is_symlink():
+              print(f"ERROR: QP_PATH '{qp_path}' goes through a symbolic link.", file=sys.stderr)
+              sys.exit(1)
+      scan_root = pathlib.Path(os.path.normpath(pathlib.Path.cwd().resolve() / rel_path))
       try:
           rel_prefix = scan_root.relative_to(repo_root).as_posix()
       except ValueError:
           rel_prefix = "."
 
       def _join_rel(name: str) -> str:
-          cleaned = name.replace("\\", "/").lstrip("./")
+          cleaned = posixpath.normpath(name.replace("\\", "/"))
           return cleaned if rel_prefix in ("", ".") else f"{rel_prefix}/{cleaned}"
 
       candidates = [_join_rel(qp_config)] if qp_config else [_join_rel("quantumpatch.yaml"), _join_rel(".quantumpatch.yaml")]
+      if not qp_config and rel_prefix not in ("", "."):   # the project's own file, when the folder has none
+          candidates += ["quantumpatch.yaml", ".quantumpatch.yaml"]
       diff_proc = subprocess.run(["git", "diff", "--name-only", f"{base_spec}...HEAD", "--", *candidates], capture_output=True, text=True)
       changed = [line.strip() for line in diff_proc.stdout.splitlines() if line.strip()]
       if changed:
@@ -96,6 +120,7 @@ quantumpatch_pqc_scan:
           if qp_config:
               print(f"ERROR: Policy file '{qp_config}' not found on target branch '{base_spec}'.", file=sys.stderr)
               sys.exit(1)
+          print(f"WARNING: No quantumpatch.yaml on {base_spec}: only the gates set in this job apply.", file=sys.stderr)
           out_file.write_text("{}\n", encoding="utf-8")
       print(str(out_file))
       PY

@@ -1,5 +1,9 @@
 # Keep secrets and bulky local folders out of Docker build contexts (and out of images).
 **/.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
 **/.env.*
 !**/.env.example
 **/.venv*

@@ -34,6 +34,7 @@ from app.schemas import ScanStatus, TraceEventType
 logger = logging.getLogger("quantumpatch.worker")
 
 LEASE_SECONDS = int(os.getenv("QP_JOB_LEASE_SECONDS", "120"))
+MAX_JOB_SECONDS = max(60, int(os.getenv("QP_JOB_MAX_SECONDS", "3600")))
 POLL_INTERVAL_SECONDS = float(os.getenv("QP_WORKER_POLL_SECONDS", "1.0"))
 
 
@@ -62,13 +63,16 @@ async def process_job(job: db.ClaimedJob) -> None:
             if scan and scan.repo_local_path:
                 await asyncio.to_thread(remove_clone, scan.repo_local_path)
                 await db.update_scan(scan_id, repo_local_path=None)
+        for old_id, folder in await db.superseded_webhook_clones(scan_id):
+            await asyncio.to_thread(remove_clone, folder)
+            await db.update_scan(old_id, repo_local_path=None)
     elif job.job_type == "fix":
         scan_id = str(payload["scan_id"])
         prev_status = str(payload.get("prev_status") or ScanStatus.DONE.value)
         try:
             await run_fix_pipeline(scan_id)
         except ValueError:
-            # Precondition failed (nothing was changed): restore the scan's previous status
+            # Nothing was changed, or run_fix_pipeline put the files back: restore the scan's previous status
             await db.update_scan(scan_id, status=prev_status)
             raise
         except Exception:
@@ -78,12 +82,12 @@ async def process_job(job: db.ClaimedJob) -> None:
         raise ValueError(f"Unknown job type: {job.job_type}")
 
 
-async def _mark_scan_abandoned(job: db.ClaimedJob) -> None:
+async def _mark_scan_abandoned(job: db.ClaimedJob, message: str = "The background worker stopped before this job finished. "
+                               "Please run it again.") -> None:
     """A job's worker died and it won't be retried: don't leave its scan 'scanning' forever."""
     scan_id = job.payload.get("scan_id")
     if not scan_id:
         return
-    message = "The background worker stopped before this job finished. Please run it again."
     with suppress(Exception):
         await db.update_scan(str(scan_id), status=ScanStatus.ERROR, error_message=message)
         await db.emit_event(
@@ -117,7 +121,14 @@ async def run_one_job(worker_id: str) -> bool:
     logger.info("Running job %s (%s), attempt %d/%d", job.id, job.job_type, job.attempts, job.max_attempts)
     heartbeat = asyncio.create_task(_heartbeat(job.id, worker_id))
     try:
-        await process_job(job)
+        async with asyncio.timeout(MAX_JOB_SECONDS):
+            await process_job(job)
+    except TimeoutError:
+        # Without this, one repository or one slow AI provider would hold the worker for as long as it likes
+        message = f"This took longer than {MAX_JOB_SECONDS // 60} minutes and was stopped."
+        logger.warning("Job %s stopped after %d seconds", job.id, MAX_JOB_SECONDS)
+        await db.fail_job(job.id, worker_id, message, retry=False)
+        await _mark_scan_abandoned(job, message)
     except asyncio.CancelledError:
         # Shutting down mid-job: hand it back so another worker can retry it (if attempts remain)
         await asyncio.shield(db.fail_job(job.id, worker_id, "Worker shut down while running", retry=True))

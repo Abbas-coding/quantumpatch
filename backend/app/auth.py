@@ -51,6 +51,9 @@ class AuthContext:
     actor_id: str  # user id, API key id, or "anonymous"
     user_id: str | None = None
     session_id: str | None = None
+    # The person behind the request: the signed-in user, or whoever created the API key. What a key creates belongs to
+    # that person, so removing them from the organization ends it too.
+    responsible_user_id: str | None = None
 
 
 def _auth_error(status_code: int, detail: str, code: str) -> HTTPException:
@@ -119,6 +122,7 @@ async def _context_from_api_key(raw_key: str) -> AuthContext:
         plan=str(info.get("plan") or "free"),
         auth_method="api_key",
         actor_id=str(info["key_id"]),
+        responsible_user_id=info.get("created_by_user_id"),
     )
 
 
@@ -152,6 +156,7 @@ async def _context_from_session(request: Request, token: str, *, require_org: bo
         actor_id=session.user_id,
         user_id=session.user_id,
         session_id=session.id,
+        responsible_user_id=session.user_id,
     )
 
 
@@ -222,3 +227,11 @@ def require_permission(permission: str, scope: str | None = None):
         return ctx
 
     return _dependency
+
+
+def require_full_access(ctx: AuthContext) -> None:
+    """For actions whose result isn't tied to the caller's scopes (inviting a person, changing their role, creating an
+    organization): a key limited to some scopes could otherwise use them to gain the rest."""
+    if ctx.auth_method == "api_key" and not all(scopes_allow(ctx.scopes, s) for s in SCOPES):
+        raise _auth_error(403, "This API key is limited to some scopes. Use a key with all scopes, or sign in.",
+                          "SCOPE_TOO_LOW")

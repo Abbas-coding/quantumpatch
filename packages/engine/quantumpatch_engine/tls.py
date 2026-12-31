@@ -3,20 +3,26 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import os
 import re
 import socket
 import ssl
 import struct
+import threading
 import time
 import warnings
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
+from quantumpatch_engine.netcheck import is_public_ip
+
 TIMEOUT_S = 5.0          # classic + PQC probes
 LEGACY_TIMEOUT_S = 4.0   # legacy-version probes
+TOTAL_TIMEOUT_S = 10.0   # one connection from start to end, whatever the server sends in between
+_MAX_RECORD = 16_384 + 2_048
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$")
 
 GROUPS = {
@@ -177,8 +183,7 @@ def _resolve_public(domain: str, port: int) -> list[tuple[Any, ...]]:
     except socket.gaierror as exc:
         raise TLSProbeError(f"Could not resolve {domain}", "DNS_ERROR") from exc
     for *_, sockaddr in infos:
-        ip = ipaddress.ip_address(str(sockaddr[0]).split("%")[0])
-        if not ip.is_global or ip.is_multicast:
+        if not is_public_ip(str(sockaddr[0])):
             raise TLSProbeError(f"{domain} resolves to a non-public address", "FORBIDDEN_TARGET")
     return infos
 
@@ -202,6 +207,34 @@ def _connect(addrs: list[tuple[Any, ...]], timeout: float) -> socket.socket:
             if sock is not None:
                 sock.close()
     raise error or OSError("no address to connect to")
+
+
+@contextmanager
+def _deadline(sock: socket.socket) -> Iterator[None]:
+    """Cut the connection after TOTAL_TIMEOUT_S. A socket timeout only limits each read, so a server that sends one
+    byte every few seconds would otherwise keep the thread for days. Works during the TLS handshake too."""
+    expired = threading.Event()
+    other = sock.dup()   # ssl takes over the socket object; this one still reaches the same connection
+
+    def cut() -> None:
+        expired.set()
+        try:
+            other.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    timer = threading.Timer(TOTAL_TIMEOUT_S, cut)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except (OSError, ValueError) as exc:
+        if expired.is_set():
+            raise socket.timeout(f"no complete answer within {TOTAL_TIMEOUT_S:.0f} seconds") from exc
+        raise
+    finally:
+        timer.cancel()
+        other.close()
 
 
 def _permissive_context() -> ssl.SSLContext:
@@ -232,7 +265,7 @@ def _classic_handshake(
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     t0 = time.perf_counter()
-    with _connect(addrs, TIMEOUT_S) as raw:
+    with _connect(addrs, TIMEOUT_S) as raw, _deadline(raw):
         with ctx.wrap_socket(raw, server_hostname=domain) as tls:
             cipher = tls.cipher()
             der = tls.getpeercert(binary_form=True)
@@ -289,10 +322,12 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 
 
 def _pqc_probe(domain: str, addrs: list[tuple[Any, ...]]) -> dict[str, Any]:
-    with _connect(addrs, TIMEOUT_S) as sock:
+    with _connect(addrs, TIMEOUT_S) as sock, _deadline(sock):
         sock.sendall(_client_hello(domain))
         header = _recv_exact(sock, 5)
         rtype, _ver, length = header[0], header[1:3], struct.unpack(">H", header[3:5])[0]
+        if length > _MAX_RECORD:
+            raise ValueError("the server's TLS record is too long")
         payload = _recv_exact(sock, length)
     if rtype == 0x15:
         return {"pqc_hybrid_supported": False, "negotiated_group": None,
@@ -358,7 +393,7 @@ def _legacy_probe_one(
     domain: str, addrs: list[tuple[Any, ...]], version: int
 ) -> tuple[bool | None, str]:
     try:
-        with _connect(addrs, LEGACY_TIMEOUT_S) as sock:
+        with _connect(addrs, LEGACY_TIMEOUT_S) as sock, _deadline(sock):
             sock.sendall(_legacy_client_hello(domain, version))
             header = _recv_exact(sock, 5)
             rtype, length = header[0], struct.unpack(">H", header[3:5])[0]
@@ -502,6 +537,10 @@ def probe_tls_sync(domain: str, port: int = 443) -> dict[str, Any]:
     }
 
 
+# Slow servers can only hold these threads, never the ones other work needs.
+_PROBES = ThreadPoolExecutor(max_workers=8, thread_name_prefix="tls-probe")
+
+
 async def probe_tls(domain: str, port: int = 443) -> dict[str, Any]:
     """Pure async wrapper returning a TLS probe result dict (no DB persistence)."""
-    return await asyncio.to_thread(probe_tls_sync, domain, port)
+    return await asyncio.get_running_loop().run_in_executor(_PROBES, probe_tls_sync, domain, port)

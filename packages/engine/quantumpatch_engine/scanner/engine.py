@@ -9,6 +9,7 @@ import os
 import re
 import time
 from collections import Counter, defaultdict
+from contextvars import ContextVar
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -23,10 +24,11 @@ from quantumpatch_engine.scanner import (
     jvm_ast,
 )
 from quantumpatch_engine.scanner.comments import CommentMap
-from quantumpatch_engine.scanner.protocols import analyze_protocols
 from quantumpatch_engine.scanner.hybrid import find_kex_settings
 from quantumpatch_engine.scanner.keys import find_keys
 from quantumpatch_engine.scanner.layout import TestLayout, detect_test_layout
+from quantumpatch_engine.scanner.limits import MAX_FINDINGS_PER_FILE, MAX_LINE, bound_lines
+from quantumpatch_engine.scanner.protocols import analyze_protocols
 from quantumpatch_engine.scanner.rules import (
     ALGOS,
     MENTION_RULES,
@@ -95,10 +97,27 @@ def compute_fingerprint(file_path: str, algorithm: str, line_text: str, occurren
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
+_API_DOC_KEYS = {"openapi", "swagger", "asyncapi", "info", "paths", "components", "channels", "webhooks", "operations",
+                 "tags", "servers", "security", "definitions", "parameters", "responses", "securitydefinitions",
+                 "externaldocs", "host", "basepath", "schemes", "consumes", "produces"}
+
+
+def _api_doc_lines(lines: list[str]) -> list[bool]:
+    """For a YAML API description: which lines belong to it. Settings of a program next to it don't."""
+    out, inside = [], True
+    for line in lines:
+        m = re.match(r"""['"]?([A-Za-z][\w.\-]{0,60})['"]?[ \t]*:""", line)
+        if m:
+            key = m.group(1).lower()
+            inside = key in _API_DOC_KEYS or key.startswith("x-")
+        out.append(inside)
+    return out
+
+
 def is_api_description(text: str, language: str) -> bool:
     """An OpenAPI / Swagger / AsyncAPI document: its algorithm names are documentation (examples, enums)."""
-    if language == "yaml":
-        return bool(_API_DOC_YAML.search(text))
+    if language == "yaml":   # `openapi:` alone could be written into any configuration file
+        return bool(_API_DOC_YAML.search(text) and re.search(r"(?m)^info[ \t]*:", text))
     if language == "json":
         return bool(_API_DOC_JSON.match(text))
     return False
@@ -177,6 +196,8 @@ class ScanResult(BaseModel):
     all_candidates: list[Candidate] = Field(default_factory=list)
     total_candidates: int = 0
     files_scanned: int = 0
+    # Source files that weren't read, with the reason: weak cryptography in them isn't in the results.
+    skipped_files: dict[str, str] = Field(default_factory=dict)
     # Folders ("tap/") and files the repo's own test setup runs, with the reason (see scanner/layout.py).
     test_paths: dict[str, str] = Field(default_factory=dict)
     languages: dict[str, int] = Field(default_factory=dict)
@@ -194,10 +215,14 @@ def detect_language(path: Path) -> str | None:
     return EXT_LANG.get(path.suffix.lower())
 
 
+# A call can span a whole file, and nested ones each keep their own snippet.
+_SNIPPET_LINES, _SNIPPET_CHARS = 60, 12_000
+
+
 def _snippet(lines: list[str], start: int, end: int, ctx: int = 3) -> tuple[str, int]:
     lo = max(1, start - ctx)
-    hi = min(len(lines), end + ctx)
-    return "\n".join(lines[lo - 1:hi]), lo
+    hi = min(len(lines), end + ctx, start + _SNIPPET_LINES)
+    return "\n".join(lines[lo - 1:hi])[:_SNIPPET_CHARS], lo
 
 
 def _make_candidate(rel: str, language: str, lines: list[str], line_start: int, line_end: int,
@@ -388,6 +413,10 @@ _ANALYZERS = (
 )
 
 
+# Set by a scan that wants to know which files an analyzer gave up on.
+analysis_failures: ContextVar[dict[str, str] | None] = ContextVar("analysis_failures", default=None)
+
+
 def _structured_analysis(text: str, rel_path: str, language: str):
     """The syntax-tree / config-parser analysis for this language, or None. A file an analyzer can't
     handle (a bug, absurd nesting) falls back to the regex rules instead of failing the whole scan."""
@@ -398,6 +427,9 @@ def _structured_analysis(text: str, rel_path: str, language: str):
             except (Exception, RecursionError) as exc:  # noqa: BLE001 - any analyzer failure: regex fallback
                 _log.warning("structured analysis of %s failed (%s: %s); using the regex rules", rel_path,
                              type(exc).__name__, exc)
+                failed = analysis_failures.get()
+                if failed is not None:
+                    failed[rel_path] = f"only partly analyzed ({type(exc).__name__})"
                 return None
     return None
 
@@ -411,7 +443,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     found: dict[tuple[int, str], Candidate] = {}
 
     if language == "python":
-        for ls, le, algo, rule, matched in scan_python_ast(text) or []:
+        for ls, le, algo, rule, matched in (scan_python_ast(text) or [])[:MAX_FINDINGS_PER_FILE]:
             c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", 0.95, matched, layout=test_layout)
             if c:
                 found[(ls, algo)] = c
@@ -420,7 +452,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     # parsers (nginx, Terraform HCL, Kubernetes/Helm YAML): their hits, and safe/non-crypto mentions.
     ast_analysis = _structured_analysis(text, rel_path, language)
     if ast_analysis:
-        for ls, le, algo, rule, matched in ast_analysis.hits:
+        for ls, le, algo, rule, matched in ast_analysis.hits[:MAX_FINDINGS_PER_FILE]:
             conf = 0.85 if rule.endswith(".random_secret") else 0.95
             c = _make_candidate(rel_path, language, lines, ls, le, algo, rule, "ast", conf, matched, layout=test_layout)
             if c:
@@ -429,6 +461,8 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     # Keys and certificates: parse what's inside the PEM block / SSH key, in any file type.
     comments: CommentMap | None = None  # built only when needed
     for hit in find_keys(text):
+        if len(found) >= MAX_FINDINGS_PER_FILE:
+            break
         if comments is None:
             comments = CommentMap(text, language)
         c = _make_candidate(rel_path, language, lines, hit.line, hit.line, hit.algorithm, "key.parsed", "key",
@@ -438,10 +472,13 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
 
     # TLS key-exchange group lists that pin classical groups only (switching off the post-quantum default).
     pq_lines: set[int] = set()
-    for kex in find_kex_settings(text, language, rel_path):
+    short = bound_lines(text)   # the patterns below never see a line over MAX_LINE
+    for kex in find_kex_settings(short, language, rel_path):
         if not kex.pins_classical:
             found.pop((kex.line, "ECDH"), None)   # a list with ML-KEM isn't a finding, whatever flagged it
             pq_lines.update(range(kex.line, kex.end_line + 1))
+            continue
+        if len(found) >= MAX_FINDINGS_PER_FILE:
             continue
         c = _make_candidate(rel_path, language, lines, kex.line, kex.end_line, "ECDH", "tls.kex_classical_groups",
                             "ast", 0.9, f"{kex.kind} key exchange groups: {':'.join(kex.groups)}", layout=test_layout)
@@ -454,14 +491,16 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
         # whole-file prefilter: only run per-line matching for rules that hit somewhere in the file
         active = [r for r in rules
                   if (not r.languages or language in r.languages)
-                  and (not r.requires or any(t in text for t in r.requires)) and r.pattern.search(text)]
+                  and (not r.requires or any(t in text for t in r.requires)) and r.pattern.search(short)]
         if not active:
             continue
         if comments is None:
             comments = CommentMap(text, language)
         for idx, line in enumerate(lines, start=1):
-            if len(line) > 2000:  # minified / data blobs
+            if len(line) > MAX_LINE:  # minified / data blobs
                 continue
+            if len(found) >= MAX_FINDINGS_PER_FILE:
+                break
             for rule in active:
                 if (idx, rule.algorithm) in found or (rule.algorithm == "ECDH" and idx in pq_lines):
                     continue
@@ -492,11 +531,14 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
                 if c:
                     found[(idx, rule.algorithm)] = c
         hit_lines = {k[0] for k in found}
+    if len(found) >= MAX_FINDINGS_PER_FILE and (failed := analysis_failures.get()) is not None:
+        failed[rel_path] = f"only partly analyzed (more than {MAX_FINDINGS_PER_FILE} findings in this file)"
     ordered = sorted(found.values(), key=lambda c: (c.line_start, c.algorithm))
     api_doc = is_api_description(text, language)
+    in_doc = _api_doc_lines(lines) if api_doc and language == "yaml" else None
     seen: Counter[tuple[str, str]] = Counter()
     for c in ordered:
-        if api_doc:
+        if api_doc and c.detector != "key" and (in_doc is None or in_doc[c.line_start - 1:c.line_start] == [True]):
             c.likely_noise = True
         line_text = lines[c.line_start - 1] if 0 < c.line_start <= len(lines) else ""
         key = (c.algorithm, " ".join(line_text.split()))
@@ -512,7 +554,9 @@ def _set_tier2(c: Candidate, text: str, repo_root: Path | None = None, policy: o
     """Classify a Tier-2 finding (2a / 2b / 2c) and, for 2a, check its preconditions."""
     if c.likely_noise or c.fix_tier != "tier_2_review":
         return
-    from quantumpatch_engine.tier2 import assess_tier2  # tier2 imports policy, which imports the schemas
+    from quantumpatch_engine.tier2 import (
+        assess_tier2,  # tier2 imports policy, which imports the schemas
+    )
 
     a = assess_tier2(text, algorithm=c.algorithm, language=c.language, line_start=c.line_start, line_end=c.line_end,
                      file_path=c.file_path, detector=c.detector, data_impact=c.data_impact, repo_root=repo_root,
@@ -532,7 +576,17 @@ def _set_data_impact(c: Candidate, text: str, repo_root: Path | None = None, mem
         c.fix_tier = "tier_2_review"
 
 
-def iter_source_files(root: Path):
+def skip_reason(p: Path) -> str:
+    """Why a source file isn't scanned ("" when it is)."""
+    try:
+        if p.stat().st_size > MAX_FILE_BYTES:
+            return f"larger than {MAX_FILE_BYTES // 1000} KB"
+        return "binary content" if _read_text(p) is None else ""
+    except OSError:
+        return "can't be read"
+
+
+def iter_source_files(root: Path, skipped: dict[str, str] | None = None):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for fn in filenames:
@@ -544,6 +598,8 @@ def iter_source_files(root: Path):
                 continue
             try:
                 if p.stat().st_size > MAX_FILE_BYTES:
+                    if skipped is not None:
+                        skipped[os.fsencode(p.relative_to(root).as_posix()).decode("utf-8", "replace")] = f"larger than {MAX_FILE_BYTES // 1000} KB"
                     continue
             except OSError:
                 continue
@@ -555,8 +611,13 @@ def _read_text(p: Path) -> str | None:
         data = p.read_bytes()
     except OSError:
         return None
-    if b"\x00" in data[:4096]:
-        return None
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    if b"\x00" in data:
+        # One NUL byte doesn't stop a compiler from reading the file, so it doesn't stop us either
+        if data.count(b"\x00") * 20 > len(data):
+            return None
+        data = data.replace(b"\x00", b" ")
     return data.decode("utf-8", errors="replace")
 
 
@@ -583,13 +644,17 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
         protocols = analyze_protocols(root, layout.contains)
     except (OSError, ValueError, RecursionError):
         protocols = None
-    for p, lang in iter_source_files(root):
+    skipped: dict[str, str] = {}
+    analysis_failures.set(skipped)
+    for p, lang in iter_source_files(root, skipped):
         text = _read_text(p)
         if text is None:
+            skipped[os.fsencode(p.relative_to(root).as_posix()).decode("utf-8", "replace")] = "binary content"
             continue
         files += 1
         langs[lang] += 1
-        found = scan_text(p.relative_to(root).as_posix(), text, lang, test_layout=layout)
+        rel = os.fsencode(p.relative_to(root).as_posix()).decode("utf-8", "replace")   # git allows any bytes
+        found = scan_text(rel, text, lang, test_layout=layout)
         # A helper's impact depends on its callers: look across the repository when the file alone can't tell.
         for c in found:
             if c.fix_tier == "tier_1_auto" and not c.likely_noise and not c.data_impact:
@@ -624,6 +689,7 @@ def scan_repo_detailed(root: str | Path, max_candidates: int = 15, per_algorithm
         all_candidates=ranked,
         total_candidates=len(all_cands),
         files_scanned=files,
+        skipped_files=dict(sorted(skipped.items())[:1000]),
         test_paths=layout.reasons(),
         languages=dict(langs),
         algorithms=dict(Counter(c.algorithm for c in all_cands)),
