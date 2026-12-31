@@ -1,7 +1,7 @@
 # Drop-in GitLab CI template for QuantumPatch PQC Gate
 # Include this file in your .gitlab-ci.yml and override any QP_* variable as needed.
 quantumpatch_pqc_scan:
-  image: python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+  image: python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
   stage: test
   # Merge requests (policy from the target branch) and the default branch. On other branches the policy file would
   # come from the branch under review, which could simply turn the gate off.
