@@ -10,12 +10,14 @@ The web app is for working through findings as a team. This guide is for the peo
 
 ## Your first scan
 
-1. Choose **Start scan**, or **Quick Scan** under **Repositories**.
+1. Choose **New scan** at the top of any page.
 2. Paste the repository's address, e.g. `https://github.com/owner/repo`.
 3. Choose **Start scan**. Most scans take seconds; with AI turned on, a few minutes.
 
-To keep an eye on a project, use **Repositories → Add repository** (administrators). It then shows up in the lists below
-with its latest result.
+To repeat a scan, choose **Scan again** on its report or under **Repositories**. If a scan failed, choose **Try again**.
+
+**Repositories** lists everything you have scanned. To keep an eye on a project, an administrator chooses **Track** next
+to it, or **Add repository** for a new one.
 
 ## Reading a scan
 
@@ -62,7 +64,7 @@ organizations on the server, the administrator says which organization may use i
 | Page | What it answers |
 |---|---|
 | **Overview** | How are we doing, and is it improving? |
-| **Repositories** | Which projects do we follow, and how ready is each? |
+| **Repositories** | Which projects have we scanned or do we follow, and how ready is each? |
 | **Findings** | What's open across all projects? Filter by severity, wave, tier or project |
 | **Fixes & PRs** | What can we merge? |
 | **TLS endpoints** | Are our live websites ready? |

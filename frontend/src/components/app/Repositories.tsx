@@ -13,6 +13,8 @@ import { toastError } from "@/app/providers";
 import type { ComplianceProfile } from "@/types";
 import { useRefreshWorkspace } from "./useRefreshWorkspace";
 import { useOrgFindings } from "./useOrgFindings";
+import { useStartScan } from "./useStartScan";
+import { NewScan } from "./NewScan";
 export function Repositories() {
   const { manage, run } = useWorkspaceAccess();
   const invalidateAll = useRefreshWorkspace();
@@ -34,6 +36,7 @@ export function Repositories() {
     queryKey: ["repos"],
     queryFn: () => api.listRepos(),
   });
+  const scansQ = useQuery({ queryKey: ["scans"], queryFn: api.listScans });
   const onboardMut = useMutation({
     mutationFn: () =>
       api.onboardRepo({
@@ -44,7 +47,7 @@ export function Repositories() {
         data_shelf_life_years: shelfLife,
       }),
     onSuccess: (repo) => {
-      toast.success(`Onboarded ${repo.full_name}`);
+      toast.success(`Added ${repo.full_name}`);
       setRepoUrl("");
       setIsPrivate(false);
       setRepoModalOpen(false);
@@ -62,23 +65,12 @@ export function Repositories() {
     onError: toastError,
   });
 
-  const scanRepoMut = useMutation({
-    mutationFn: (body: {
-      repo_url: string;
-      compliance_profile: ComplianceProfile;
-      data_shelf_life_years: number;
-    }) => api.createScan(body),
-    onSuccess: (res) => {
-      toast.success("Scan queued");
-      router.push(`/scan/${encodeURIComponent(res.scan_id)}`);
-    },
-    onError: toastError,
-  });
+  const scanRepoMut = useStartScan();
   const trackQuickRepoMut = useMutation({
     mutationFn: (body: { repo_url: string; compliance_profile: string }) =>
       api.onboardRepo({ repo_url: body.repo_url, compliance_profile: body.compliance_profile }),
     onSuccess: (repo) => {
-      toast.success(`Added ${repo.full_name} to portfolio`);
+      toast.success(`Now tracking ${repo.full_name}`);
       invalidateAll();
     },
     onError: toastError,
@@ -90,11 +82,11 @@ export function Repositories() {
   const byId = new Map(open.data?.repositories.filter((r) => r.repo_id).map((r) => [r.repo_id, r]));
   const onboardedUrlSet = new Set((reposQ.data ?? []).map((r) => r.repo_url));
   const untrackedLeaderboard = (p?.leaderboard ?? []).filter((l) => !onboardedUrlSet.has(l.repo_url));
-  const filteredRepos = (reposQ.data ?? []).filter((r) => {
-    const q = repoSearch.trim().toLowerCase();
-    if (!q) return true;
-    return r.full_name.toLowerCase().includes(q) || r.compliance_profile.toLowerCase().includes(q);
-  });
+  const matches = (...values: string[]) =>
+    values.some((value) => value.toLowerCase().includes(repoSearch.trim().toLowerCase()));
+  const filteredRepos = (reposQ.data ?? []).filter((r) => matches(r.full_name, r.compliance_profile));
+  const filteredUntracked = untrackedLeaderboard.filter((l) => matches(repoSlug(l.repo_url), l.compliance_profile));
+  const total = (reposQ.data?.length ?? 0) + untrackedLeaderboard.length;
   const onboardQuotaBlocked =
     onboardMut.error instanceof ApiError &&
     (onboardMut.error.code === "QUOTA_EXCEEDED" || onboardMut.error.code === "PRIVATE_REPOS_PLAN_REQUIRED");
@@ -104,7 +96,7 @@ export function Repositories() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Repositories</h1>
-          <p className="mt-2 text-sm text-mist">Track repositories and compare their latest completed scans.</p>
+          <p className="mt-2 text-sm text-mist">Every repository you have scanned or track, with its latest completed scan.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {manage && (
@@ -117,15 +109,6 @@ export function Repositories() {
               Add repository
             </button>
           )}
-          {run && (
-            <Link
-              href="/#launch"
-              className="inline-flex items-center gap-1.5 rounded-md bg-lattice px-3.5 py-2 text-sm font-medium text-abyss transition-opacity hover:opacity-90"
-            >
-              Quick Scan
-              <ArrowUpRight className="size-4" />
-            </Link>
-          )}
         </div>
       </div>
       {open.isError && <p role="alert">Open finding counts are unavailable.</p>}
@@ -135,7 +118,7 @@ export function Repositories() {
         <p role="status">Loading repositories…</p>
       ) : (
         <section className="space-y-4">
-          {(reposQ.data?.length ?? 0) > 0 && (
+          {total > 0 && (
             <div className="relative max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-mist" />
               <input
@@ -143,7 +126,7 @@ export function Repositories() {
                 aria-label="Search repositories"
                 value={repoSearch}
                 onChange={(e) => setRepoSearch(e.target.value)}
-                placeholder="Filter repositories or profiles..."
+                placeholder="Filter repositories or profiles…"
                 className="w-full rounded-md border border-abyss-3 bg-abyss-2/70 py-1.5 pl-8 pr-3 text-sm text-vellum outline-none focus:border-lattice"
               />
             </div>
@@ -190,7 +173,8 @@ export function Repositories() {
                         {eff != null ? (
                           <Link
                             href={`/scan/${encodeURIComponent(lb!.latest_scan_id)}`}
-                            className={`underline-offset-2 hover:underline ${scoreColor(eff)}`}
+                            className="underline-offset-2 hover:underline"
+                            style={{ color: scoreColor(eff) }}
                           >
                             {eff.toFixed(1)} / 100
                           </Link>
@@ -234,7 +218,7 @@ export function Repositories() {
                             }
                             className="rounded border border-lattice/40 bg-lattice/10 px-2.5 py-1 text-xs text-lattice hover:bg-lattice/20"
                           >
-                            Run Scan
+                            {lb ? "Scan again" : "Scan"}
                           </button>
                           <button
                             type="button"
@@ -253,18 +237,94 @@ export function Repositories() {
                     </tr>
                   );
                 })}
-                {filteredRepos.length === 0 && (
+                {filteredUntracked.map((lb) => {
+                  const latest = open.data?.repositories.find((r) => r.scan_id === lb.latest_scan_id);
+                  return (
+                    <tr key={lb.repo_url} className="hover:bg-abyss-3/30">
+                      <td className="px-4 py-3">
+                        <span className="font-mono font-medium text-vellum">{repoSlug(lb.repo_url)}</span>
+                        <div className="text-xs text-mist">Scanned, not tracked</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-vellum/80">{lb.compliance_profile}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums">
+                        <Link
+                          href={`/scan/${encodeURIComponent(lb.latest_scan_id)}`}
+                          className="underline-offset-2 hover:underline"
+                          style={{ color: scoreColor(lb.effective_score) }}
+                        >
+                          {lb.effective_score == null ? "View scan" : `${lb.effective_score.toFixed(1)} / 100`}
+                        </Link>
+                        {latest && (
+                          <Link
+                            className="block text-xs text-lattice hover:underline"
+                            href={"/app/findings?status=open&repo=" + encodeURIComponent(latest.key)}
+                          >
+                            {open.data?.facets.repo[latest.key] ?? 0} open · {fmtRelative(latest.scanned_at)}
+                          </Link>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        {lb.pr_url ? (
+                          <a
+                            href={lb.pr_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-seaglass hover:underline"
+                          >
+                            Open PR <ArrowUpRight className="size-3" />
+                          </a>
+                        ) : (
+                          <span className="text-mist">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!run || scanRepoMut.isPending}
+                            onClick={() =>
+                              scanRepoMut.mutate({
+                                repo_url: lb.repo_url,
+                                compliance_profile: lb.compliance_profile,
+                                data_shelf_life_years: scansQ.data?.find((s) => s.id === lb.latest_scan_id)
+                                  ?.data_shelf_life_years,
+                              })
+                            }
+                            className="rounded border border-lattice/40 bg-lattice/10 px-2.5 py-1 text-xs text-lattice hover:bg-lattice/20 disabled:opacity-50"
+                          >
+                            Scan again
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!manage || trackQuickRepoMut.isPending}
+                            title="Keep this repository in your list and count it toward your plan"
+                            onClick={() =>
+                              trackQuickRepoMut.mutate({
+                                repo_url: lb.repo_url,
+                                compliance_profile: lb.compliance_profile,
+                              })
+                            }
+                            className="rounded border border-seaglass/40 bg-seaglass/10 px-2.5 py-1 text-xs text-seaglass hover:bg-seaglass/20 disabled:opacity-50"
+                          >
+                            Track
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredRepos.length + filteredUntracked.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-4 py-8 text-center text-sm text-mist">
-                      {(reposQ.data?.length ?? 0) === 0 ? (
-                        <>
-                          No repositories onboarded yet.{" "}
-                          {manage
-                            ? "Select Add repository to get started."
-                            : "Ask an administrator to add a repository."}
-                        </>
+                      {total > 0 ? (
+                        "No repositories match your filter."
+                      ) : run ? (
+                        <div className="flex flex-col items-center gap-3">
+                          No repositories yet. Scan one to get started.
+                          <NewScan />
+                        </div>
                       ) : (
-                        "No onboarded repositories match your filter."
+                        "No repositories yet. Ask a developer to run a scan."
                       )}
                     </td>
                   </tr>
@@ -272,50 +332,6 @@ export function Repositories() {
               </tbody>
             </table>
           </div>
-
-          {untrackedLeaderboard.length > 0 && (
-            <div className="rounded-xl border border-abyss-3 bg-abyss-2/30 p-4">
-              <div className="mb-2.5 flex items-center justify-between">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-mist">
-                  Scanned Repositories Not Yet Tracked ({untrackedLeaderboard.length})
-                </h3>
-              </div>
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {untrackedLeaderboard.map((lb) => (
-                  <div
-                    key={lb.repo_url}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-abyss-3 bg-abyss px-3 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <Link
-                        href={`/scan/${encodeURIComponent(lb.latest_scan_id)}`}
-                        className="block truncate font-mono text-vellum hover:text-lattice"
-                      >
-                        {repoSlug(lb.repo_url)}
-                      </Link>
-                      <span className={`font-mono ${scoreColor(lb.effective_score ?? 0)}`}>
-                        {(lb.effective_score ?? 0).toFixed(1)}/100
-                      </span>
-                      <span className="ml-2 text-mist">{lb.compliance_profile}</span>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!manage || trackQuickRepoMut.isPending}
-                      onClick={() =>
-                        trackQuickRepoMut.mutate({
-                          repo_url: lb.repo_url,
-                          compliance_profile: lb.compliance_profile,
-                        })
-                      }
-                      className="shrink-0 rounded border border-seaglass/40 bg-seaglass/10 px-2.5 py-1 text-seaglass hover:bg-seaglass/20"
-                    >
-                      + Track
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </section>
       )}{" "}
       <Dialog.Root open={repoModalOpen} onOpenChange={setRepoModalOpen}>

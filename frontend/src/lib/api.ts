@@ -577,7 +577,7 @@ export const api = {
       const shelf = prof?.data_shelf_life_years ?? detail.data_shelf_life_years;
       const profile = prof?.compliance_profile ?? detail.compliance_profile;
       const deadline = profile === "CNSA_2_0" ? 2030 : profile === "EU_PQC" ? 2032 : 2035;
-      const yearsLeft = Math.max(0, deadline - 2026);
+      const yearsLeft = Math.max(0, deadline - new Date().getFullYear());
       const estMigration = 2;
       const atRisk = shelf + estMigration > yearsLeft;
       const active = detail.findings.filter((f) => !f.is_false_positive);

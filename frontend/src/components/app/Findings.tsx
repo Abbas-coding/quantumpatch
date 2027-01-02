@@ -13,6 +13,7 @@ import {
   type FindingsPage,
 } from "@/lib/findings";
 import { FindingRows } from "./FindingRows";
+import { LabelGuide } from "./LabelGuide";
 import { Suppressions } from "./Suppressions";
 import { useOrgFindings } from "./useOrgFindings";
 
@@ -106,8 +107,8 @@ function Filters({ params, page }: { params: URLSearchParams; page?: FindingsPag
             </Popover.Root>
           );
         })}
-        <Link className="px-2 text-sm text-lattice hover:underline" href="/app/findings?status=all">
-          Clear filters
+        <Link className="px-2 text-sm text-lattice hover:underline" href="/app/findings">
+          Reset filters
         </Link>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -165,7 +166,10 @@ export function Findings() {
       ) : (
         <>
           {page.items.length ? (
-            <FindingRows items={page.items} />
+            <>
+              <LabelGuide />
+              <FindingRows items={page.items} />
+            </>
           ) : (
             <p>
               No matching findings.{" "}

@@ -11,6 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   only read that repository, from the GitHub App installation connected to the organization (or the server's
   `GITHUB_BOT_TOKEN`). Only on plans that include private repositories. If the clone fails, the scan says what is
   missing.
+- **Web app:** **New scan** at the top of every page, **Scan again** on a report and **Try again** on a failed scan, without leaving the workspace.
+- **Web app:** a short explanation of waves and tiers next to the findings.
+
+### Changed
+- **Web app:** Repositories shows scanned and tracked repositories in one list, "Highest risk" shows the file and opens the finding, and the menu fits on phones.
+- **Web app:** trying another standard or data lifetime on a report is now a preview. Nothing is saved until you choose **Apply to report**.
+
+### Fixed
+- **Web app:** the report no longer says AI dismissed findings when built-in rules did.
+- **Web app:** a failed scan of a private repository shows which setup step is missing.
+- **Web app:** readiness scores have their colour again on Overview and Repositories, the readiness trend no longer joins different repositories into one line, and years left to a deadline are counted from the current year.
 
 ## [0.1.0] - 2026-12-23
 

@@ -9,6 +9,7 @@ import { FindingsTable, type FindingsFilter } from "./FindingsTable";
 import { FindingDrawer } from "./FindingDrawer";
 import { Tier2Changes } from "./Tier2Changes";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
+import { LabelGuide } from "./LabelGuide";
 import { FixPanel } from "./FixPanel";
 import { PrPanel } from "./PrPanel";
 import { ProfileSimulator } from "./ProfileSimulator";
@@ -42,8 +43,8 @@ function Waves({
 }) {
   const active = findings.filter((f) => !f.is_false_positive);
   const waves = [
-    { w: 1 as const, label: "Wave 1", desc: "Auto-fix now", color: "var(--color-seaglass)" },
-    { w: 2 as const, label: "Wave 2", desc: "High-risk asymmetric", color: "var(--color-breach)" },
+    { w: 1 as const, label: "Wave 1", desc: "Quick fixes", color: "var(--color-seaglass)" },
+    { w: 2 as const, label: "Wave 2", desc: "Highest risk", color: "var(--color-breach)" },
     { w: 3 as const, label: "Wave 3", desc: "Scheduled", color: "var(--color-brass)" },
   ].map((x) => ({ ...x, n: active.filter((f) => f.migration_wave === x.w).length }));
   const total = Math.max(1, active.length);
@@ -173,12 +174,12 @@ export function ReadinessPanel({
           aria-label="Scan metrics"
           className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-abyss-3 bg-abyss-3 sm:grid-cols-3 xl:grid-cols-5 [&>*]:bg-abyss-2"
         >
-          <Metric label="Candidates → confirmed" sub="Deterministic scan, then AI">
+          <Metric label="Candidates → confirmed" sub="Possible matches, then real ones">
             {candidates} <span className="text-mist">→</span> <NumberFlow value={confirmed} />
           </Metric>
           <Metric
-            label="False positives removed"
-            sub={fps > 0 ? `${fps} dismissed with evidence` : "AI confirmed every candidate"}
+            label="Dismissed"
+            sub={fps > 0 ? `${fps} judged not a real risk` : "Every candidate was confirmed"}
           >
             <span className={fps > 0 ? "text-seaglass" : "text-mist"}>
               <NumberFlow value={fpPct} format={{ maximumFractionDigits: 1 }} suffix="%" />
@@ -201,6 +202,7 @@ export function ReadinessPanel({
 
         <FixPanel scan={scan} />
         <Tier2Changes findings={scan.findings} onInspect={setOpen} fixing={scan.status === "fixing"} />
+        <LabelGuide />
         <FindingsTable
           findings={scan.findings}
           onOpen={setOpen}

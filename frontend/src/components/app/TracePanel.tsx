@@ -23,7 +23,7 @@ import { fmtTime } from "@/lib/format";
 const STAGES = [
   { key: "recon", label: "Recon", hint: "Shallow clone · manifests" },
   { key: "scanner", label: "Scanner", hint: "AST + regex sweep" },
-  { key: "analyst", label: "AI Analyst", hint: "Tools · FP filter · HNDL" },
+  { key: "analyst", label: "Analyst", hint: "Real risk or false alarm" },
   { key: "planner", label: "Planner", hint: "V×U×E · waves · CBOM" },
 ] as const;
 type StageKey = (typeof STAGES)[number]["key"];
@@ -119,8 +119,8 @@ export function TracePanel({
               Live agent trace
             </h2>
             <p className="mt-1 max-w-[62ch] text-sm text-mist">
-              A deterministic scan finds candidates in seconds. Then the AI analyst reads the
-              surrounding code with tools and decides what is real and how urgent it is.
+              The scanner finds candidates in seconds. Each one is then judged for how real and urgent
+              it is: by AI if your workspace has it turned on, otherwise by built-in rules.
             </p>
           </div>
           {complete && !failed && (
@@ -146,7 +146,7 @@ export function TracePanel({
 
         <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-abyss-3 bg-abyss-2/70">
           <div className="border-b border-abyss-3 px-4 py-2.5 text-sm font-medium">
-            AI verdicts
+            Verdicts
           </div>
           <ul className="qp-scroll max-h-[420px] flex-1 space-y-px overflow-y-auto p-2">
             {verdicts.length === 0 && (

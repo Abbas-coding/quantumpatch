@@ -188,7 +188,7 @@ export function FindingDrawer({
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
                   {f.is_false_positive ? (
                     <span className="inline-flex items-center gap-1 rounded border border-seaglass/30 px-1.5 py-0.5 text-seaglass">
-                      <ShieldCheck className="size-3" /> Dismissed by AI
+                      <ShieldCheck className="size-3" /> Dismissed
                     </span>
                   ) : (
                     <>
@@ -246,7 +246,7 @@ export function FindingDrawer({
 
                 <section aria-labelledby="ai-h" className="rounded-lg border border-lattice/20 bg-lattice/[0.04] p-4 sm:p-5">
                   <h3 id="ai-h" className="text-sm font-medium text-lattice">
-                    AI reasoning
+                    Reasoning
                   </h3>
                   <p className="mt-2 max-w-[72ch] text-[15px] leading-relaxed text-vellum/90">{f.ai_reasoning}</p>
                   <dl className="mt-4 grid gap-3 text-[13px] sm:grid-cols-2">

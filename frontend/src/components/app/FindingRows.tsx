@@ -9,12 +9,32 @@ import type { OrgFinding } from "@/lib/findings";
 import { FindingDrawer } from "./FindingDrawer";
 import { TierBadge } from "./FindingsTable";
 
-export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo?: boolean }) {
+/** Finding details opened from a workspace list, outside the scan's own page. */
+export function OrgFindingDrawer({
+  finding,
+  demo = false,
+  onClose,
+}: {
+  finding: OrgFinding | null;
+  demo?: boolean;
+  onClose: () => void;
+}) {
   const { run } = useWorkspaceAccess();
+  const id = finding?.scan_id;
+  const scan = useQuery({ queryKey: ["scan", id], queryFn: () => api.getScan(id!), enabled: !!id && !demo });
+  return (
+    <FindingDrawer
+      finding={finding}
+      shelfLife={demo ? undefined : scan.data?.data_shelf_life_years}
+      readOnly={demo || !run || scan.data?.status === "fixing"}
+      onClose={onClose}
+    />
+  );
+}
+
+export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo?: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   const current = items.find((f) => f.id === selected);
-  const id = current?.scan_id;
-  const scan = useQuery({ queryKey: ["scan", id], queryFn: () => api.getScan(id!), enabled: !!id && !demo });
   return (
     <>
       <div className="overflow-x-auto rounded-xl border border-abyss-3">
@@ -75,12 +95,7 @@ export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo
           </tbody>
         </table>
       </div>
-      <FindingDrawer
-        finding={current ?? null}
-        shelfLife={demo ? undefined : scan.data?.data_shelf_life_years}
-        readOnly={demo || !run || scan.data?.status === "fixing"}
-        onClose={() => setSelected(null)}
-      />
+      <OrgFindingDrawer finding={current ?? null} demo={demo} onClose={() => setSelected(null)} />
     </>
   );
 }

@@ -148,7 +148,7 @@ export function FindingsTable({
     { v: "1", label: "Wave 1" },
     { v: "2", label: "Wave 2" },
     { v: "3", label: "Wave 3" },
-    { v: "dismissed", label: "Dismissed by AI" },
+    { v: "dismissed", label: "Dismissed" },
   ];
 
   return (
@@ -222,7 +222,7 @@ export function FindingsTable({
       {rows.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-sm text-mist">
           <ShieldCheck className="size-6 text-seaglass" />
-          {filter === "dismissed" ? "The AI dismissed nothing in this scan." : "Nothing in this wave."}
+          {filter === "dismissed" ? "Nothing was dismissed in this scan." : "Nothing in this wave."}
         </div>
       ) : (
         <div className="overflow-x-auto">

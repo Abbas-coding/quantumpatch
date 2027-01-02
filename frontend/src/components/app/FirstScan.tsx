@@ -1,26 +1,18 @@
 "use client";
 import { useState, useContext } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMutation } from "@tanstack/react-query";
-import { api } from "@/lib/api";
 import { PRESET_REPOS } from "@/lib/mockData";
 import { normalizeRepoUrl } from "@/components/landing/Launcher";
 import { CurrentSession } from "@/components/auth/SessionGate";
-import { toastError } from "@/app/providers";
+import { useStartScan } from "./useStartScan";
 import { ArrowRight, FolderGit2 } from "lucide-react";
 
 export function FirstScan() {
   const [url, setUrl] = useState("");
   const [review, setReview] = useState(false);
   const repo = normalizeRepoUrl(url);
-  const router = useRouter();
   const role = useContext(CurrentSession)?.active_org?.role;
-  const scan = useMutation({
-    mutationFn: (repo_url: string) => api.createScan({ repo_url }),
-    onSuccess: (res) => router.push("/scan/" + encodeURIComponent(res.scan_id)),
-    onError: toastError,
-  });
+  const scan = useStartScan();
   if (role === "viewer")
     return (
       <p>
@@ -57,7 +49,7 @@ export function FirstScan() {
           <button
             className="rounded-lg bg-seaglass px-4 py-2 font-medium text-abyss disabled:opacity-50"
             disabled={scan.isPending}
-            onClick={() => scan.mutate(repo)}
+            onClick={() => scan.mutate({ repo_url: repo })}
           >
             {scan.isPending ? "Starting…" : "Start scan"}
           </button>

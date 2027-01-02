@@ -218,7 +218,7 @@ export function Landing() {
     return () => window.removeEventListener("pointermove", onMove);
   }, [mode]);
 
-  // /#launch (the app header's "New scan"): jump to the launcher and focus it.
+  // /#launch: jump to the launcher and focus it.
   useEffect(() => {
     if (mode === "pending") return;
     const go = () => {

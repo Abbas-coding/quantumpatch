@@ -50,15 +50,15 @@ export const severityTone: Record<Severity, string> = {
 export const STATUS_LABEL: Record<ScanStatus, string> = {
   queued: "Queued",
   scanning: "Scanning",
-  analyzing: "AI analysing",
+  analyzing: "Analysing",
   fixing: "Fixing",
   done: "Complete",
   error: "Failed",
 };
 
 export const WAVE_LABEL = {
-  1: "Wave 1 · Auto-fix now",
-  2: "Wave 2 · High-risk asymmetric",
+  1: "Wave 1 · Quick fixes",
+  2: "Wave 2 · Highest risk",
   3: "Wave 3 · Scheduled",
 } as const;
 

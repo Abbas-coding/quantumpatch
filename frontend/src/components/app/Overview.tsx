@@ -1,13 +1,15 @@
 "use client";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api, USE_MOCK } from "@/lib/api";
 import { getLlmSettings } from "@/lib/llm-providers";
-import { fmtRelative, fmtUsd, repoSlug, scoreColor, severityTone, STATUS_LABEL } from "@/lib/format";
+import { fmtRelative, fmtUsd, repoSlug, scoreColor, severityTone, splitPath, STATUS_LABEL } from "@/lib/format";
 import { useOrgFindings } from "./useOrgFindings";
 import { ReadinessTrend } from "./ReadinessTrend";
 import { FirstScan } from "./FirstScan";
+import { OrgFindingDrawer } from "./FindingRows";
 import { WorkspacePlan } from "./WorkspacePlan";
 import { StatusDot } from "./AppHeader";
 
@@ -22,6 +24,7 @@ export function Overview() {
     enabled: !USE_MOCK,
   });
   const open = useOrgFindings("status=open&limit=5");
+  const [selected, setSelected] = useState<string | null>(null);
   const p = portfolio.data;
   const org = useQuery({ queryKey: ["current-org"], queryFn: () => api.getCurrentOrg() });
   const limits = org.data?.limits ?? p?.plan_limits;
@@ -38,7 +41,7 @@ export function Overview() {
         </div>
         <div className="flex flex-wrap gap-2">
           <WorkspacePlan />
-          <Link className="rounded-lg bg-lattice px-4 py-2 text-sm font-medium text-abyss" href="/app/repos">
+          <Link className="rounded-lg border border-abyss-3 px-4 py-2 text-sm hover:border-lattice/50" href="/app/repos">
             Manage repositories
           </Link>
         </div>
@@ -50,7 +53,10 @@ export function Overview() {
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <section className={panel}>
               <h2 className="text-sm text-mist">Readiness</h2>
-              <p className={"my-2 font-mono text-3xl " + scoreColor(p.aggregate_readiness_score)}>
+              <p
+                className="my-2 font-mono text-3xl"
+                style={{ color: scoreColor(p.scanned_repos ? p.aggregate_readiness_score : null) }}
+              >
                 {p.scanned_repos ? p.aggregate_readiness_score.toFixed(1) : "—"}
                 <small className="text-sm text-mist"> / 100</small>
               </p>
@@ -63,14 +69,14 @@ export function Overview() {
               <p className="my-2 font-mono text-3xl text-brass">{open.data?.total ?? "—"}</p>
               <p className="text-xs text-mist">
                 {open.data &&
-                  [1, 2, 3].map((w) => "W" + w + " · " + (open.data.facets.wave[w] ?? 0)).join("   /   ")}
+                  [1, 2, 3].map((w) => "Wave " + w + ": " + (open.data.facets.wave[w] ?? 0)).join(" · ")}
               </p>
             </Link>
             <Link className={panel} href="/app/repos">
-              <h2 className="text-sm text-mist">Repository quota</h2>
+              <h2 className="text-sm text-mist">Tracked repositories</h2>
               <p className="my-2 font-mono text-3xl">
                 {p.total_repos}
-                <small className="text-sm text-mist"> / {limits?.max_repos ?? "—"}</small>
+                <small className="text-sm text-mist"> of {limits?.max_repos ?? "—"}</small>
               </p>
               <p className="text-xs text-mist">
                 {limits?.private_repos ? "Public and private" : "Public only"} · {p.total_scans}{" "}
@@ -109,18 +115,21 @@ export function Overview() {
                 : open.data?.total === 0
                   ? "No open findings"
                   : open.data?.items.map((f) => (
-                      <Link
-                        className="flex items-center gap-3 border-t border-abyss-3 py-2 text-sm hover:text-lattice"
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-3 border-t border-abyss-3 py-2 text-left text-sm hover:text-lattice"
                         key={f.id}
-                        href={
-                          "/app/findings?" +
-                          new URLSearchParams({ repo: f.repo_key, algorithm: f.algorithm, status: "open" })
-                        }
+                        onClick={() => setSelected(f.id)}
                       >
                         <span className={"font-mono " + severityTone[f.severity]}>{f.risk_score.toFixed(1)}</span>
-                        <span className="truncate">{f.algorithm}</span>
-                        <span className="ml-auto truncate text-xs text-mist">{f.repo_name}</span>
-                      </Link>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{f.algorithm}</span>
+                          <span className="block truncate font-mono text-xs text-mist" title={f.file_path}>
+                            {splitPath(f.file_path).base}:{f.line_start}
+                          </span>
+                        </span>
+                        <span className="max-w-[45%] truncate text-xs text-mist">{f.repo_name}</span>
+                      </button>
                     ))}
             </section>
           </div>
@@ -130,6 +139,10 @@ export function Overview() {
           </div>
         </>
       )}
+      <OrgFindingDrawer
+        finding={open.data?.items.find((f) => f.id === selected) ?? null}
+        onClose={() => setSelected(null)}
+      />
       <section className={panel}>
         <h2 className="mb-3 font-semibold">Recent scans</h2>
         {scans.isError

@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown, History, Loader2 } from "lucide-react";
 import { api, USE_MOCK } from "@/lib/api";
+import { NewScan } from "./NewScan";
 import { UserMenu } from "./UserMenu";
 import { CurrentSession } from "@/components/auth/SessionGate";
 import { fmtRelative, repoSlug, scoreColor, STATUS_LABEL } from "@/lib/format";
@@ -101,6 +102,7 @@ export function AppHeader({
             {USE_MOCK ? "mock data" : "live engine"}
           </span>
 
+          {showHistory && <NewScan />}
           {showHistory && <DropdownMenu.Root>
             <DropdownMenu.Trigger aria-label="Scan history" className="flex items-center gap-1.5 rounded-md border border-abyss-3 px-2.5 py-1.5 text-sm text-vellum/90 outline-none hover:border-lattice/50 focus-visible:border-lattice">
               <History className="size-4 text-mist" />
@@ -155,13 +157,6 @@ export function AppHeader({
                     )}
                   </DropdownMenu.Item>
                 ))}
-                <DropdownMenu.Separator className="my-1 h-px bg-abyss-3" />
-                <DropdownMenu.Item
-                  onSelect={() => router.push("/#launch")}
-                  className="cursor-pointer rounded-md px-2.5 py-2 text-sm text-signal outline-none data-[highlighted]:bg-abyss-3"
-                >
-                  New scan
-                </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}
