@@ -66,7 +66,7 @@ export function MonitoredEndpoints() {
             e.preventDefault();
             if (tlsDomain.trim()) addTlsEndpointMut.mutate();
           }}
-          className="flex flex-wrap items-center gap-2.5 rounded-xl border border-abyss-3 bg-abyss-2/40 p-4"
+          className="flex flex-wrap items-center gap-2.5 rounded-lg border border-abyss-3 bg-abyss-2/40 p-4"
         >
           <input
             type="text"
@@ -88,15 +88,15 @@ export function MonitoredEndpoints() {
           <button
             type="submit"
             disabled={addTlsEndpointMut.isPending || !tlsDomain.trim()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-lattice px-3.5 py-2 text-sm font-medium text-abyss disabled:opacity-50"
+            className="qp-btn qp-btn-primary"
           >
             <Plus className="size-4" />
-            Add Endpoint
+            Add endpoint
           </button>
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-abyss-3 bg-abyss-2/40">
+      <div className="overflow-x-auto rounded-lg border border-abyss-3 bg-abyss-2/40">
         <table className="w-full min-w-[680px] border-collapse text-left text-sm">
           <thead>
             <tr className="border-b border-abyss-3 text-xs uppercase tracking-wider text-mist">

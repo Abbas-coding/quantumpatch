@@ -70,8 +70,8 @@ export function ProfileSimulator({ scan }: { scan: ScanDetail }) {
                   : "text-mist hover:bg-abyss-2 hover:text-vellum/90"
               }`}
             >
-              <div className="text-[11.5px] font-semibold leading-tight">{p.label}</div>
-              <div className="font-mono text-[10px] text-mist">{p.deadline}</div>
+              <div className="text-xs font-semibold leading-tight">{p.label}</div>
+              <div className="font-mono text-xs text-mist">{p.deadline}</div>
             </button>
           );
         })}
@@ -94,7 +94,7 @@ export function ProfileSimulator({ scan }: { scan: ScanDetail }) {
           disabled={updateMut.isPending}
           className="qp-slider mt-2"
         />
-        <div className="mt-1 flex justify-between font-mono text-[10px] text-mist/80">
+        <div className="mt-1 flex justify-between font-mono text-xs text-mist">
           <span>1y</span>
           <span>10y</span>
           <span>20y</span>
@@ -112,7 +112,7 @@ export function ProfileSimulator({ scan }: { scan: ScanDetail }) {
             {atRisk ? <ShieldAlert className="size-3.5" /> : <ShieldCheck className="size-3.5" />}
             {atRisk ? "Not enough time" : "Enough time"}
           </span>
-          <span className="font-mono text-[11px] text-vellum/80">
+          <span className="font-mono text-xs text-vellum/80">
             {moscaTotal}y needed, {yearsUntilDeadline}y left
           </span>
         </div>
@@ -125,7 +125,7 @@ export function ProfileSimulator({ scan }: { scan: ScanDetail }) {
             }}
           />
         </div>
-        <p className="mt-1.5 flex items-center gap-1 text-[11px] text-mist">
+        <p className="mt-1.5 flex items-center gap-1 text-xs text-mist">
           <Clock className="size-3 shrink-0" />
           <span>
             {shelfLife}y of secrecy + about {estMigrationYears}y to migrate, against the {activeProfile.deadline} deadline
@@ -146,7 +146,7 @@ export function ProfileSimulator({ scan }: { scan: ScanDetail }) {
                 type="button"
                 disabled={updateMut.isPending}
                 onClick={() => updateMut.mutate({ compliance_profile: profile, data_shelf_life_years: shelfLife })}
-                className="inline-flex items-center gap-1.5 rounded-md bg-lattice px-3 py-1.5 font-medium text-abyss disabled:opacity-50"
+                className="qp-btn qp-btn-primary"
               >
                 {updateMut.isPending && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
                 Apply to report

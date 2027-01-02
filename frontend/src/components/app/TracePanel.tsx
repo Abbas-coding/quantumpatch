@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import NumberFlow from "@number-flow/react";
 import {
   Brain,
   CheckCircle2,
@@ -15,16 +13,16 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import type { ScanStatus, TraceEvent } from "@/types";
+import type { ScanDetail, ScanStatus, TraceEvent } from "@/types";
 import { fmtTime } from "@/lib/format";
 
 // ---------------------------------------------------------------------------
 
 const STAGES = [
-  { key: "recon", label: "Recon", hint: "Shallow clone · manifests" },
-  { key: "scanner", label: "Scanner", hint: "AST + regex sweep" },
-  { key: "analyst", label: "Analyst", hint: "Real risk or false alarm" },
-  { key: "planner", label: "Planner", hint: "V×U×E · waves · CBOM" },
+  { key: "recon", label: "Download", hint: "Copy the code" },
+  { key: "scanner", label: "Search", hint: "Find weak encryption" },
+  { key: "analyst", label: "Check", hint: "Real risk or false alarm" },
+  { key: "planner", label: "Plan", hint: "Order by urgency" },
 ] as const;
 type StageKey = (typeof STAGES)[number]["key"];
 
@@ -72,6 +70,7 @@ export function TracePanel({
   failed,
   status,
   quietFor = 0,
+  totals,
   onViewReport,
 }: {
   events: TraceEvent[];
@@ -81,9 +80,10 @@ export function TracePanel({
   status?: ScanStatus;
   /** Seconds since the last event while the scan is running. */
   quietFor?: number;
+  /** Final counts. The log can leave findings out, so a finished scan shows these instead. */
+  totals?: ScanDetail["metrics_json"];
   onViewReport: () => void;
 }) {
-  const reduce = useReducedMotion();
 
   const { current, candidates, dismissed, confirmed, verdicts } = useMemo(() => {
     let current: StageKey = "recon";
@@ -116,57 +116,53 @@ export function TracePanel({
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 id="trace-title" className="text-xl font-semibold tracking-tight">
-              Live agent trace
+              Scan log
             </h2>
             <p className="mt-1 max-w-[62ch] text-sm text-mist">
-              The scanner finds candidates in seconds. Each one is then judged for how real and urgent
-              it is: by AI if your workspace has it turned on, otherwise by built-in rules.
+              Every possible match is checked to see if it is a real risk: by AI if your workspace has it
+              turned on, otherwise by built-in rules.
             </p>
           </div>
           {complete && !failed && (
             <button
               onClick={onViewReport}
-              className="rounded-md bg-signal px-4 py-2 text-sm font-semibold text-[#031019] hover:bg-[#6dd5ff]"
+              className="qp-btn qp-btn-primary"
             >
-              View readiness report
+              View report
             </button>
           )}
         </div>
 
-        <StageRail currentIdx={currentIdx} failed={failed} reduce={!!reduce} />
-        <Terminal events={events} complete={complete} reduce={!!reduce} quietFor={quietFor} stage={STAGES[Math.min(currentIdx, STAGES.length - 1)].label} />
+        <StageRail currentIdx={currentIdx} failed={failed} />
+        <Terminal events={events} complete={complete} quietFor={quietFor} stage={STAGES[Math.min(currentIdx, STAGES.length - 1)].label} />
       </section>
 
-      <aside aria-label="Evidence board" className="flex min-w-0 flex-col gap-4">
-        <div className="grid grid-cols-3 divide-x divide-abyss-3 rounded-lg border border-abyss-3 bg-abyss-2/70">
-          <Counter label="Candidates" value={candidates} tone="text-vellum" />
-          <Counter label="Dismissed" value={dismissed} tone="text-seaglass" />
-          <Counter label="Confirmed" value={confirmed} tone="text-breach" />
+      <aside aria-label="Results so far" className="flex min-w-0 flex-col gap-4">
+        <div className="grid grid-cols-3 divide-x divide-abyss-3 rounded-lg border border-abyss-3 bg-abyss-2">
+          <Counter label="Possible matches" value={(complete ? totals?.total_candidates : undefined) ?? candidates} tone="text-vellum" />
+          <Counter label="False alarms" value={(complete ? totals?.false_positives : undefined) ?? dismissed} tone="text-seaglass" />
+          <Counter label="Real risks" value={(complete ? totals?.confirmed_findings : undefined) ?? confirmed} tone="text-breach" />
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-abyss-3 bg-abyss-2/70">
+        <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-abyss-3 bg-abyss-2">
           <div className="border-b border-abyss-3 px-4 py-2.5 text-sm font-medium">
-            Verdicts
+            Decisions
           </div>
           <ul className="qp-scroll max-h-[420px] flex-1 space-y-px overflow-y-auto p-2">
             {verdicts.length === 0 && (
               <li className="px-2 py-6 text-center text-sm text-mist">
-                Verdicts appear here as the analyst rules on each candidate.
+                Decisions appear here as each possible match is checked.
               </li>
             )}
-            <AnimatePresence initial={false}>
               {verdicts.map((v) => (
-                <motion.li
+                <li
                   key={v.id}
-                  initial={reduce ? false : { opacity: 0, x: 12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex gap-2.5 rounded-md px-2 py-2 text-[13px] leading-snug"
+                  className="flex gap-2.5 rounded-md px-2 py-2 text-sm leading-snug"
                 >
                   {v.kind === "dismissed" ? (
-                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-seaglass" aria-label="Dismissed" />
+                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-seaglass" aria-label="False alarm" />
                   ) : (
-                    <ShieldAlert className="mt-0.5 size-4 shrink-0 text-breach" aria-label="Confirmed" />
+                    <ShieldAlert className="mt-0.5 size-4 shrink-0 text-breach" aria-label="Real risk" />
                   )}
                   <span className="min-w-0">
                     <span className={`block break-words ${v.kind === "dismissed" ? "text-vellum/70" : "text-vellum"}`}>
@@ -174,9 +170,8 @@ export function TracePanel({
                     </span>
                     {v.detail && <span className="mt-0.5 line-clamp-2 block text-xs text-mist">{v.detail}</span>}
                   </span>
-                </motion.li>
+                </li>
               ))}
-            </AnimatePresence>
           </ul>
         </div>
       </aside>
@@ -189,27 +184,21 @@ export function TracePanel({
 function Counter({ label, value, tone }: { label: string; value: number; tone: string }) {
   return (
     <div className="px-3 py-3 text-center">
-      <div className={`font-display text-5xl font-extrabold tabular-nums ${tone}`}>
-        <NumberFlow value={value} />
+      <div className={`text-3xl font-semibold tabular-nums ${tone}`}>
+        {value}
       </div>
       <div className="mt-0.5 text-xs text-mist">{label}</div>
     </div>
   );
 }
 
-function StageRail({ currentIdx, failed, reduce }: { currentIdx: number; failed: boolean; reduce: boolean }) {
+function StageRail({ currentIdx, failed }: { currentIdx: number; failed: boolean }) {
   const pct = Math.min(1, Math.max(0, currentIdx / (STAGES.length - 1)));
   return (
-    <ol className="relative mb-4 grid grid-cols-4 gap-2 rounded-lg border border-abyss-3 bg-abyss-2/70 px-3 py-4 sm:px-5">
+    <ol className="relative mb-4 grid grid-cols-4 gap-2 rounded-lg border border-abyss-3 bg-abyss-2 px-3 py-4 sm:px-5">
       {/* beam */}
       <div className="pointer-events-none absolute left-[12.5%] right-[12.5%] top-[27px] h-px bg-abyss-3" aria-hidden>
-        <motion.div
-          className={`h-px origin-left ${failed ? "bg-breach" : "bg-lattice"}`}
-          style={{ boxShadow: failed ? "0 0 10px var(--color-breach)" : "0 0 10px var(--color-lattice)" }}
-          initial={false}
-          animate={{ scaleX: pct }}
-          transition={{ duration: reduce ? 0 : 0.9, ease: [0.16, 1, 0.3, 1] }}
-        />
+        <div className={`h-px ${failed ? "bg-breach" : "bg-lattice"}`} style={{ width: `${pct * 100}%` }} />
       </div>
       {STAGES.map((s, i) => {
         const state = i < currentIdx ? "done" : i === currentIdx ? "active" : "todo";
@@ -223,21 +212,21 @@ function StageRail({ currentIdx, failed, reduce }: { currentIdx: number; failed:
                     ? failed
                       ? "border-breach text-breach"
                       : "border-lattice text-lattice"
-                    : "border-abyss-3 text-mist/50"
+                    : "border-abyss-3 text-mist"
               }`}
             >
               {state === "done" ? (
                 <CheckCircle2 className="size-3.5" />
               ) : state === "active" ? (
-                <span className={`size-2 rounded-full ${failed ? "bg-breach" : "animate-pulse bg-lattice"}`} />
+                <span className={`size-2 rounded-full ${failed ? "bg-breach" : "bg-lattice"}`} />
               ) : (
                 <span className="size-1.5 rounded-full bg-current" />
               )}
             </span>
-            <span className={`mt-2 text-[13px] font-medium ${state === "todo" ? "text-mist" : "text-vellum"}`}>
+            <span className={`mt-2 text-sm font-medium ${state === "todo" ? "text-mist" : "text-vellum"}`}>
               {s.label}
             </span>
-            <span className="hidden text-[11px] text-mist sm:block">{s.hint}</span>
+            <span className="hidden text-xs text-mist sm:block">{s.hint}</span>
           </li>
         );
       })}
@@ -250,10 +239,10 @@ const EVENT_STYLE: Record<
   { Icon: typeof Brain; tone: string; label: string }
 > = {
   stage: { Icon: Flag, tone: "text-lattice", label: "stage" },
-  thought: { Icon: Brain, tone: "text-brass", label: "think" },
+  thought: { Icon: Brain, tone: "text-brass", label: "thinking" },
   tool_call: { Icon: Wrench, tone: "text-lattice", label: "tool" },
-  observation: { Icon: Eye, tone: "text-mist", label: "obs" },
-  finding_verdict: { Icon: FileSearch, tone: "text-vellum", label: "verdict" },
+  observation: { Icon: Eye, tone: "text-mist", label: "read" },
+  finding_verdict: { Icon: FileSearch, tone: "text-vellum", label: "decision" },
   fix_status: { Icon: Wrench, tone: "text-seaglass", label: "fix" },
   scan_complete: { Icon: CheckCircle2, tone: "text-seaglass", label: "done" },
   error: { Icon: TriangleAlert, tone: "text-breach", label: "error" },
@@ -262,13 +251,11 @@ const EVENT_STYLE: Record<
 function Terminal({
   events,
   complete,
-  reduce,
   quietFor,
   stage,
 }: {
   events: TraceEvent[];
   complete: boolean;
-  reduce: boolean;
   quietFor: number;
   stage: string;
 }) {
@@ -277,21 +264,21 @@ function Terminal({
 
   useEffect(() => {
     const el = scroller.current;
-    if (el && pinned) el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
-  }, [events.length, pinned, reduce]);
+    if (el && pinned) el.scrollTo({ top: el.scrollHeight });
+  }, [events.length, pinned]);
 
   return (
-    <div className="overflow-hidden rounded-lg border border-abyss-3 bg-[#070a11]">
+    <div className="overflow-hidden rounded-lg border border-abyss-3 bg-abyss">
       <div className="flex items-center justify-between border-b border-abyss-3 px-4 py-2">
-        <span className="font-mono text-xs text-mist">langgraph · scan-and-plan</span>
+        <span className="font-mono text-xs text-mist">Activity</span>
         <span className="flex items-center gap-1.5 font-mono text-xs text-mist">
           {complete ? (
             <>
-              <CheckCircle2 className="size-3.5 text-seaglass" /> stream closed
+              <CheckCircle2 className="size-3.5 text-seaglass" /> Finished
             </>
           ) : (
             <>
-              <CircleDot className="size-3.5 animate-pulse text-lattice" /> streaming
+              <CircleDot className="size-3.5 text-lattice" /> Running
             </>
           )}
         </span>
@@ -302,14 +289,14 @@ function Terminal({
           const el = e.currentTarget;
           setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
         }}
-        className="qp-scroll h-[460px] overflow-y-auto px-2 py-2 font-mono text-[13px]"
+        className="qp-scroll h-[460px] overflow-y-auto px-2 py-2 font-mono text-sm"
         role="log"
         aria-live="polite"
       >
         {events.length === 0 && (
           <div className="flex h-full items-center justify-center text-mist">
-            <span className="animate-pulse">
-              {complete ? "No trace recorded for this scan." : quietFor >= 2 ? `${stage} working · ${quietFor}s` : "Connecting to agent stream…"}
+            <span>
+              {complete ? "No log was recorded for this scan." : quietFor >= 2 ? `${stage} working · ${quietFor}s` : "Connecting to the scan…"}
             </span>
           </div>
         )}
@@ -319,17 +306,14 @@ function Terminal({
           const tone = v ? (v.kind === "dismissed" ? "text-seaglass" : "text-breach") : st.tone;
           const isStage = e.event_type === "stage";
           return (
-            <motion.div
+            <div
               key={e.id ?? i}
-              initial={reduce ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
               className={`grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-x-3 rounded px-2 py-1 ${
                 isStage ? "mt-2 bg-lattice/5" : ""
               }`}
             >
-              <span className="hidden text-mist/50 sm:inline">{fmtTime(e.created_at)}</span>
-              <span className={`flex w-[68px] items-center gap-1.5 ${tone}`}>
+              <span className="hidden text-mist sm:inline">{fmtTime(e.created_at)}</span>
+              <span className={`flex w-[92px] items-center gap-1.5 ${tone}`}>
                 <st.Icon className="size-3.5 shrink-0" />
                 {st.label}
               </span>
@@ -350,12 +334,12 @@ function Terminal({
                   e.message
                 )}
               </span>
-            </motion.div>
+            </div>
           );
         })}
         {!complete && events.length > 0 && (
           <div className="flex items-center gap-2 px-2 py-1 text-lattice">
-            <span className="animate-pulse">▍</span>
+            <span>▍</span>
             {quietFor >= 3 && (
               <span className="text-mist">
                 {stage} working · {quietFor}s

@@ -89,7 +89,7 @@ test("another standard is only a preview until it is applied", async ({ page }) 
   await expect(page.getByText("Preview only.")).toHaveCount(0);
   expect(saved).toEqual([{ compliance_profile: "EU_PQC", data_shelf_life_years: 17 }]);
   // Built-in rules dismissed these, so the report must not credit AI.
-  await expect(page.getByRole("tab", { name: /Dismissed/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /False alarms/ })).toBeVisible();
   await expect(page.getByText(/dismissed by AI/i)).toHaveCount(0);
 });
 

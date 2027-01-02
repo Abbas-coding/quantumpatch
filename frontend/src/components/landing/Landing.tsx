@@ -8,7 +8,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
 import Lenis from "lenis";
 import { ArrowDown, ArrowUpRight } from "lucide-react";
-import { LogoMark } from "@/components/app/AppHeader";
+import { LogoMark } from "@/components/app/LogoMark";
 import { Launcher } from "./Launcher";
 import { Countdown } from "./Countdown";
 import { Loader } from "./Loader";

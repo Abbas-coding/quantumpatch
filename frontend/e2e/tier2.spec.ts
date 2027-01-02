@@ -54,7 +54,7 @@ test("Tier 2a explains blocked checks and shows the proposed diff in the public 
   await page.goto("/demo");
   await page.getByRole("button", { name: /deploy\/nginx.conf/ }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Tier 2a · config")).toBeVisible();
+  await expect(dialog.getByText("Settings change (preview)")).toBeVisible();
   await expect(dialog.getByText("1 of 3 met")).toBeVisible();
   await expect(dialog.getByText('openssl: "3.5"', { exact: false })).toBeVisible();
   await expect(dialog.getByText("Proposed change (not applied)")).toBeVisible();
@@ -78,7 +78,7 @@ test("verified changes group by id, open separately and share their PR link", as
   await showReport(page, [config, agent, { ...agent, id: "agent2", file_path: "sign.go" }]);
   const cards = page.getByRole("region", { name: "Verified Tier 2 changes" });
   await expect(cards.getByRole("article")).toHaveCount(2);
-  const card = cards.getByRole("article", { name: "Tier 2b · in-repo" });
+  const card = cards.getByRole("article", { name: "Code change" });
   await expect(card.getByText("2 findings")).toBeVisible();
   await expect(card.getByText("Accept <strong>both</strong> algorithms")).toBeVisible();
   await expect(card.getByText("NEW_SIGNING")).toBeVisible();
@@ -92,7 +92,7 @@ test("verified changes group by id, open separately and share their PR link", as
   );
   await page.keyboard.press("Escape");
   await cards
-    .getByRole("article", { name: "Tier 2a · config" })
+    .getByRole("article", { name: "Settings change" })
     .getByRole("button", { name: "Open Tier 2 pull request" })
     .click();
   await expect(cards.getByRole("link", { name: "View Tier 2 pull request" })).toHaveCount(2);
@@ -104,7 +104,7 @@ test("a changed base prompts a rescan and Tier 2 alone can enable fixes", async 
     r.fulfill({ status: 409, json: { detail: "outdated", code: "BASE_CHANGED" } }),
   );
   await showReport(page, [agent, { ...config, verification_json: {} }]);
-  await expect(page.getByRole("button", { name: "Auto-fix verifiable issues" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Fix what can be checked" })).toBeEnabled();
   await page.getByRole("button", { name: "Open Tier 2 pull request" }).click();
   await expect(page.getByText(/Rescan it and verify/)).toBeVisible();
 });

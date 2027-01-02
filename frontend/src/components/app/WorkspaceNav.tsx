@@ -24,9 +24,9 @@ export function WorkspaceNav({ children }: { children: ReactNode }) {
   ] as const;
   return (
     <div className="min-h-dvh w-full bg-abyss text-vellum lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
-      <nav aria-label="Workspace" className="border-b border-abyss-3 bg-abyss-2/50 lg:border-r lg:border-b-0">
+      <nav aria-label="Workspace" className="border-b border-abyss-3 bg-abyss-0 lg:border-r lg:border-b-0">
         <div className="grid grid-cols-6 gap-1 p-2 lg:sticky lg:top-0 lg:flex lg:flex-col lg:px-3 lg:py-5">
-          <span className="mb-5 hidden truncate px-3 font-mono text-xs uppercase tracking-widest text-mist lg:block">
+          <span className="mb-5 hidden truncate px-3 text-sm font-medium text-mist lg:block">
             {session?.active_org?.name ?? "Workspace"}
           </span>
           {links.map(([href, title, Icon, short]) => (
@@ -39,7 +39,7 @@ export function WorkspaceNav({ children }: { children: ReactNode }) {
               }
               // A scan belongs to a repository, so its page highlights that section.
               data-section={title === "Repositories" && path.startsWith("/scan/") ? "" : undefined}
-              className="flex min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-2 text-[11px] font-medium sm:text-xs lg:flex-row lg:gap-3 lg:px-3 lg:py-2.5 lg:text-sm text-mist transition-colors hover:bg-abyss-3 hover:text-vellum aria-[current=page]:bg-lattice/10 aria-[current=page]:text-lattice data-[section]:bg-lattice/10 data-[section]:text-lattice"
+              className="flex min-w-0 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs font-medium sm:text-xs lg:flex-row lg:gap-3 lg:px-3 lg:py-2.5 lg:text-sm text-mist transition-colors hover:bg-abyss-3 hover:text-vellum aria-[current=page]:bg-lattice/10 aria-[current=page]:text-lattice data-[section]:bg-lattice/10 data-[section]:text-lattice"
             >
               <Icon className="size-4" />
               <span className="lg:hidden">{short}</span>

@@ -8,7 +8,7 @@ import { Dialog } from "radix-ui";
 import { ArrowUpRight, Loader2, Lock, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, api } from "@/lib/api";
-import { fmtRelative, repoSlug, scoreColor } from "@/lib/format";
+import { fmtRelative, PROFILE_LABEL, repoSlug, scoreColor } from "@/lib/format";
 import { toastError } from "@/app/providers";
 import type { ComplianceProfile } from "@/types";
 import { useRefreshWorkspace } from "./useRefreshWorkspace";
@@ -84,8 +84,8 @@ export function Repositories() {
   const untrackedLeaderboard = (p?.leaderboard ?? []).filter((l) => !onboardedUrlSet.has(l.repo_url));
   const matches = (...values: string[]) =>
     values.some((value) => value.toLowerCase().includes(repoSearch.trim().toLowerCase()));
-  const filteredRepos = (reposQ.data ?? []).filter((r) => matches(r.full_name, r.compliance_profile));
-  const filteredUntracked = untrackedLeaderboard.filter((l) => matches(repoSlug(l.repo_url), l.compliance_profile));
+  const filteredRepos = (reposQ.data ?? []).filter((r) => matches(r.full_name, r.compliance_profile, PROFILE_LABEL[r.compliance_profile] ?? ""));
+  const filteredUntracked = untrackedLeaderboard.filter((l) => matches(repoSlug(l.repo_url), l.compliance_profile, PROFILE_LABEL[l.compliance_profile] ?? ""));
   const total = (reposQ.data?.length ?? 0) + untrackedLeaderboard.length;
   const onboardQuotaBlocked =
     onboardMut.error instanceof ApiError &&
@@ -95,7 +95,7 @@ export function Repositories() {
     <>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Repositories</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Repositories</h1>
           <p className="mt-2 text-sm text-mist">Every repository you have scanned or track, with its latest completed scan.</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -103,7 +103,7 @@ export function Repositories() {
             <button
               type="button"
               onClick={() => setRepoModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-seaglass/40 bg-seaglass/15 px-3.5 py-2 text-sm font-medium text-seaglass transition-colors hover:bg-seaglass/25"
+              className="qp-btn"
             >
               <Plus className="size-4" />
               Add repository
@@ -115,7 +115,7 @@ export function Repositories() {
       {reposQ.isError || portfolioQ.isError ? (
         <p role="alert">Could not load repository data.</p>
       ) : reposQ.isPending || portfolioQ.isPending ? (
-        <p role="status">Loading repositories…</p>
+        <div role="status" className="h-64 rounded-lg border border-abyss-3 bg-abyss-2"><span className="sr-only">Loading repositories…</span></div>
       ) : (
         <section className="space-y-4">
           {total > 0 && (
@@ -126,20 +126,20 @@ export function Repositories() {
                 aria-label="Search repositories"
                 value={repoSearch}
                 onChange={(e) => setRepoSearch(e.target.value)}
-                placeholder="Filter repositories or profiles…"
-                className="w-full rounded-md border border-abyss-3 bg-abyss-2/70 py-1.5 pl-8 pr-3 text-sm text-vellum outline-none focus:border-lattice"
+                placeholder="Filter repositories"
+                className="w-full rounded-md border border-abyss-3 bg-abyss-2 py-1.5 pl-8 pr-3 text-sm text-vellum outline-none focus:border-lattice"
               />
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-abyss-3 bg-abyss-2/40">
-            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+          <div className="overflow-x-auto rounded-lg border border-abyss-3 bg-abyss-2">
+            <table className="w-full min-w-[520px] md:min-w-[720px] border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-abyss-3 text-xs uppercase tracking-wider text-mist">
+                <tr className="border-b border-abyss-3 text-xs text-mist">
                   <th className="px-4 py-3 font-medium">Repository</th>
-                  <th className="px-4 py-3 font-medium">Profile</th>
+                  <th className="hidden px-4 py-3 font-medium md:table-cell">Standard</th>
                   <th className="px-4 py-3 font-medium">Readiness</th>
-                  <th className="px-4 py-3 font-medium">PR</th>
+                  <th className="hidden px-4 py-3 font-medium md:table-cell">Pull request</th>
                   <th className="px-4 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
@@ -157,23 +157,23 @@ export function Repositories() {
                     <tr key={repo.id} className="hover:bg-abyss-3/30">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-medium text-vellum">{repo.full_name}</span>
+                          <span className="font-medium text-vellum">{repo.full_name}</span>
                           {repo.is_private && (
-                            <span className="inline-flex items-center gap-1 rounded border border-brass/40 bg-brass/10 px-1.5 py-0.5 text-[11px] text-brass">
+                            <span className="inline-flex items-center gap-1 rounded border border-brass/40 bg-brass/10 px-1.5 py-0.5 text-xs text-brass">
                               <Lock className="size-2.5" /> Private
                             </span>
                           )}
                         </div>
                         <div className="text-xs text-mist">
-                          branch {repo.default_branch} · shelf life {repo.data_shelf_life_years}y
+                          Tracked · {repo.default_branch} branch · data kept secret {repo.data_shelf_life_years} years
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-vellum/80">{repo.compliance_profile}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums">
+                      <td className="hidden px-4 py-3 text-vellum/90 md:table-cell">{PROFILE_LABEL[repo.compliance_profile] ?? repo.compliance_profile}</td>
+                      <td className="px-4 py-3">
                         {eff != null ? (
                           <Link
                             href={`/scan/${encodeURIComponent(lb!.latest_scan_id)}`}
-                            className="underline-offset-2 hover:underline"
+                            className="font-semibold underline-offset-2 hover:underline"
                             style={{ color: scoreColor(eff) }}
                           >
                             {eff.toFixed(1)} / 100
@@ -190,7 +190,7 @@ export function Repositories() {
                           </Link>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="hidden px-4 py-3 text-xs md:table-cell">
                         {lb?.pr_url ? (
                           <a
                             href={lb.pr_url}
@@ -216,7 +216,7 @@ export function Repositories() {
                                 data_shelf_life_years: repo.data_shelf_life_years,
                               })
                             }
-                            className="rounded border border-lattice/40 bg-lattice/10 px-2.5 py-1 text-xs text-lattice hover:bg-lattice/20"
+                            className="qp-btn"
                           >
                             {lb ? "Scan again" : "Scan"}
                           </button>
@@ -227,7 +227,8 @@ export function Repositories() {
                               if (window.confirm("Remove " + repo.full_name + " from this workspace?"))
                                 deleteRepoMut.mutate(repo.id);
                             }}
-                            className="rounded border border-abyss-3 p-1.5 text-mist hover:border-breach/50 hover:text-breach"
+                            aria-label={"Remove " + repo.full_name}
+                            className="qp-btn px-2.5 text-mist hover:text-breach"
                             title="Remove repository"
                           >
                             <Trash2 className="size-3.5" />
@@ -242,14 +243,14 @@ export function Repositories() {
                   return (
                     <tr key={lb.repo_url} className="hover:bg-abyss-3/30">
                       <td className="px-4 py-3">
-                        <span className="font-mono font-medium text-vellum">{repoSlug(lb.repo_url)}</span>
+                        <span className="font-medium text-vellum">{repoSlug(lb.repo_url)}</span>
                         <div className="text-xs text-mist">Scanned, not tracked</div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-vellum/80">{lb.compliance_profile}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums">
+                      <td className="hidden px-4 py-3 text-vellum/90 md:table-cell">{PROFILE_LABEL[lb.compliance_profile] ?? lb.compliance_profile}</td>
+                      <td className="px-4 py-3">
                         <Link
                           href={`/scan/${encodeURIComponent(lb.latest_scan_id)}`}
-                          className="underline-offset-2 hover:underline"
+                          className="font-semibold underline-offset-2 hover:underline"
                           style={{ color: scoreColor(lb.effective_score) }}
                         >
                           {lb.effective_score == null ? "View scan" : `${lb.effective_score.toFixed(1)} / 100`}
@@ -263,7 +264,7 @@ export function Repositories() {
                           </Link>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs">
+                      <td className="hidden px-4 py-3 text-xs md:table-cell">
                         {lb.pr_url ? (
                           <a
                             href={lb.pr_url}
@@ -290,7 +291,7 @@ export function Repositories() {
                                   ?.data_shelf_life_years,
                               })
                             }
-                            className="rounded border border-lattice/40 bg-lattice/10 px-2.5 py-1 text-xs text-lattice hover:bg-lattice/20 disabled:opacity-50"
+                            className="qp-btn"
                           >
                             Scan again
                           </button>
@@ -304,7 +305,7 @@ export function Repositories() {
                                 compliance_profile: lb.compliance_profile,
                               })
                             }
-                            className="rounded border border-seaglass/40 bg-seaglass/10 px-2.5 py-1 text-xs text-seaglass hover:bg-seaglass/20 disabled:opacity-50"
+                            className="qp-btn"
                           >
                             Track
                           </button>
@@ -336,13 +337,13 @@ export function Repositories() {
       )}{" "}
       <Dialog.Root open={repoModalOpen} onOpenChange={setRepoModalOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]" />
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65" />
           <Dialog.Content
-            className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] overflow-y-auto w-[94vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl border border-abyss-3 bg-abyss p-6 shadow-2xl outline-none"
+            className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] overflow-y-auto w-[94vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-abyss-3 bg-abyss p-6 shadow-2xl outline-none"
             aria-describedby={undefined}
           >
             <div className="flex items-center justify-between border-b border-abyss-3 pb-3">
-              <Dialog.Title className="font-display text-lg font-semibold text-vellum">
+              <Dialog.Title className="text-lg font-semibold text-vellum">
                 Add GitHub repository
               </Dialog.Title>
               <Dialog.Close
@@ -361,7 +362,7 @@ export function Repositories() {
             >
               <div>
                 <label className="mb-1 block text-xs text-mist" htmlFor="repo-url">
-                  GitHub Repository URL
+                  Repository address
                 </label>
                 <input
                   type="url"
@@ -376,7 +377,7 @@ export function Repositories() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs text-mist" htmlFor="repo-branch">
-                    Default Branch
+                    Main branch
                   </label>
                   <input
                     type="text"
@@ -388,7 +389,7 @@ export function Repositories() {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs text-mist" htmlFor="repo-profile">
-                    Compliance Profile
+                    Standard to meet
                   </label>
                   <select
                     id="repo-profile"
@@ -413,7 +414,7 @@ export function Repositories() {
                   Private repository (Pro+ plans; needs the GitHub App)
                 </label>
                 <div className="flex items-center gap-2 text-xs text-mist">
-                  <span>Shelf life:</span>
+                  <span>Keep data secret for</span>
                   <input
                     type="number"
                     min={1}
@@ -423,7 +424,7 @@ export function Repositories() {
                     onChange={(e) => setShelfLife(Number(e.target.value) || 10)}
                     className="w-16 rounded border border-abyss-3 bg-abyss-2 px-2 py-1 font-mono text-vellum"
                   />
-                  <span>yrs</span>
+                  <span>years</span>
                 </div>
               </div>
               {onboardQuotaBlocked && (
@@ -448,14 +449,14 @@ export function Repositories() {
                 <button
                   type="button"
                   onClick={() => setRepoModalOpen(false)}
-                  className="rounded-md border border-abyss-3 px-3.5 py-2 text-sm text-mist hover:text-vellum"
+                  className="qp-btn"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={onboardMut.isPending}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-seaglass px-4 py-2 text-sm font-medium text-abyss disabled:opacity-50"
+                  className="qp-btn qp-btn-primary"
                 >
                   {onboardMut.isPending && <Loader2 className="size-4 animate-spin" />}
                   Add repository

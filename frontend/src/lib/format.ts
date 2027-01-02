@@ -7,7 +7,7 @@ export const isGithubRepoUrl = (url: string) =>
   /^https?:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(url.trim());
 
 export const fmtUsd = (n: number | undefined) =>
-  n == null ? "—" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(3)}`;
+  n == null ? "—" : n === 0 ? "$0.00" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(3)}`;
 
 export const fmtDuration = (ms: number | undefined) =>
   !ms ? "—" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
@@ -65,7 +65,7 @@ export const WAVE_LABEL = {
 export const PROFILE_LABEL: Record<string, string> = {
   NIST_PQC: "NIST IR 8547",
   CNSA_2_0: "NSA CNSA 2.0",
-  EU_PQC: "EU hybrid",
+  EU_PQC: "EU PQC roadmap",
   nist_8547: "NIST IR 8547",
   cnsa_2_0: "NSA CNSA 2.0",
 };

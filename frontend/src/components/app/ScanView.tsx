@@ -82,11 +82,11 @@ function ScanViewInner({ id }: { id: string }) {
   // Remember whether we watched this scan run (vs. opening a finished one).
   const [sawRunning, setSawRunning] = useState(false);
   if (running && !sawRunning) setSawRunning(true);
-  // After a live run completes, hold on the finished trace briefly, then reveal the report.
+  // After a live run completes, go to the report once the whole log has arrived.
   const [revealReport, setRevealReport] = useState(false);
   useEffect(() => {
     if (!(done && sawRunning && streamDone)) return;
-    const t = setTimeout(() => setRevealReport(true), 1400);
+    const t = setTimeout(() => setRevealReport(true), 0);
     return () => clearTimeout(t);
   }, [done, sawRunning, streamDone]);
 
@@ -99,7 +99,7 @@ function ScanViewInner({ id }: { id: string }) {
   const notFound = err instanceof ApiError && err.status === 404;
 
   return (
-    <div className="qp-lattice-ground flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col">
       <AppHeader repoUrl={scan.data?.repo_url} status={status} scanId={id} />
 
       <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 sm:py-8">
@@ -115,17 +115,17 @@ function ScanViewInner({ id }: { id: string }) {
         {err && !scan.data && (
           <StateCard
             icon={notFound ? <SearchX className="size-7 text-mist" /> : <TriangleAlert className="size-7 text-breach" />}
-            title={notFound ? "Scan not found" : "Couldn’t reach the engine"}
+            title={notFound ? "Scan not found" : "Couldn’t reach the server"}
             body={
               notFound
-                ? "This scan ID doesn’t exist. It may have been cleared from the local database."
+                ? "This scan ID doesn’t exist. It may have been deleted, or it belongs to another workspace."
                 : err instanceof ApiError
                   ? `${err.detail} (${err.code})`
                   : "Unexpected error."
             }
             action={
               notFound ? undefined : (
-                <button onClick={() => scan.refetch()} className="rounded-md border border-abyss-3 px-3.5 py-2 text-sm hover:border-lattice/50">
+                <button onClick={() => scan.refetch()} className="qp-btn">
                   Retry
                 </button>
               )
@@ -137,7 +137,7 @@ function ScanViewInner({ id }: { id: string }) {
           <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-brass/30 bg-brass/5 px-4 py-2.5 text-sm text-brass">
             <WifiOff className="size-4 shrink-0" />
             <span>
-              Lost connection to the engine. Retrying automatically{running ? "; your scan keeps running on the server" : ""}.
+              Lost connection to the server. Retrying automatically{running ? "; your scan keeps running on the server" : ""}.
             </span>
             <button onClick={() => scan.refetch()} className="ml-auto rounded border border-brass/40 px-2.5 py-1 text-xs hover:bg-brass/10">
               Retry now
@@ -160,14 +160,8 @@ function ScanViewInner({ id }: { id: string }) {
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <Tabs.List
               aria-label="Scan views"
-              className="qp-scroll flex w-fit max-w-full overflow-x-auto rounded-lg border border-abyss-3 bg-abyss-2/80 p-1"
+              className="qp-scroll flex w-fit max-w-full overflow-x-auto rounded-lg border border-abyss-3 bg-abyss-2 p-1"
             >
-              <Tabs.Trigger
-                value="trace"
-                className="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm text-mist outline-none focus-visible:ring-1 focus-visible:ring-lattice data-[state=active]:bg-abyss-3 data-[state=active]:text-vellum"
-              >
-                Agent trace
-              </Tabs.Trigger>
               <Tabs.Trigger
                 value="report"
                 disabled={!done}
@@ -188,7 +182,7 @@ function ScanViewInner({ id }: { id: string }) {
                 disabled={!done}
                 className="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm text-mist outline-none focus-visible:ring-1 focus-visible:ring-lattice disabled:cursor-not-allowed disabled:opacity-50 data-[state=active]:bg-abyss-3 data-[state=active]:text-vellum"
               >
-                PQC Advisor
+                Ask a question
               </Tabs.Trigger>
               <Tabs.Trigger
                 value="compare"
@@ -196,6 +190,12 @@ function ScanViewInner({ id }: { id: string }) {
                 className="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm text-mist outline-none focus-visible:ring-1 focus-visible:ring-lattice disabled:cursor-not-allowed disabled:opacity-50 data-[state=active]:bg-abyss-3 data-[state=active]:text-vellum"
               >
                 Compare
+              </Tabs.Trigger>
+              <Tabs.Trigger
+                value="trace"
+                className="whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm text-mist outline-none focus-visible:ring-1 focus-visible:ring-lattice data-[state=active]:bg-abyss-3 data-[state=active]:text-vellum"
+              >
+                Scan log
               </Tabs.Trigger>
             </Tabs.List>
             {status === "done" && <ScanAgain scan={scan.data} label="Scan again" />}
@@ -213,6 +213,7 @@ function ScanViewInner({ id }: { id: string }) {
                 failed={events.some((e) => e.event_type === "error" && e.stage !== "github_pr")}
                 status={status}
                 quietFor={quietFor}
+                totals={done ? scan.data.metrics_json : undefined}
                 onViewReport={() => setTab("report")}
               />
             </Tabs.Content>
@@ -269,7 +270,7 @@ function ScanAgain({ scan, label }: { scan: ScanDetail; label: string }) {
           data_shelf_life_years: scan.data_shelf_life_years,
         })
       }
-      className="inline-flex items-center gap-1.5 rounded-md border border-abyss-3 px-3.5 py-2 text-sm hover:border-lattice/50 disabled:opacity-50"
+      className="qp-btn"
     >
       {start.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
       {start.isPending ? "Starting…" : label}
@@ -304,16 +305,16 @@ function StateCard({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="mx-auto mt-16 flex max-w-md flex-col items-center gap-3 rounded-lg border border-abyss-3 bg-abyss-2/80 px-6 py-10 text-center">
+    <div className="mx-auto mt-16 flex max-w-md flex-col items-center gap-3 rounded-lg border border-abyss-3 bg-abyss-2 px-6 py-10 text-center">
       {icon}
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="text-sm text-mist">{body}</p>
       {detail && detail !== body && (
-        <p className="max-w-full break-words rounded bg-abyss px-2.5 py-1.5 font-mono text-[11px] text-mist/80">{detail}</p>
+        <p className="max-w-full break-words rounded bg-abyss px-2.5 py-1.5 font-mono text-xs text-mist">{detail}</p>
       )}
       <div className="mt-2 flex gap-2">
         {action}
-        <NewScan className="rounded-md bg-signal px-3.5 py-2 text-sm font-semibold text-[#031019] hover:bg-[#6dd5ff]">
+        <NewScan className="qp-btn qp-btn-primary">
           Scan another repository
         </NewScan>
       </div>

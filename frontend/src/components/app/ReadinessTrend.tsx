@@ -25,6 +25,48 @@ export function ReadinessTrend({
     );
   }
 
+  const picker =
+    repos.length > 1 ? (
+      <select
+        aria-label="Repository"
+        value={repo}
+        onChange={(e) => {
+          setChoice(e.target.value);
+          setHovered(null);
+        }}
+        className="mb-2 max-w-full rounded-lg border border-abyss-3 bg-abyss px-3 py-1.5 text-sm"
+      >
+        {repos.map((r) => (
+          <option key={r} value={r}>
+            {repoSlug(r)}
+          </option>
+        ))}
+      </select>
+    ) : (
+      <p className="truncate text-sm text-mist">{repoSlug(repo ?? "")}</p>
+    );
+
+  // A flat line says nothing a sentence can't say better.
+  const latest = valid[valid.length - 1];
+  if (valid.every((p) => Number(p.score).toFixed(1) === Number(latest.score).toFixed(1)))
+    return (
+      <div>
+        {picker}
+        <p className="mt-3 text-4xl font-semibold tracking-tight" style={{ color: scoreColor(latest.score) }}>
+          {Number(latest.score).toFixed(1)}
+          <span className="ml-2 text-base font-normal tracking-normal text-mist">out of 100</span>
+        </p>
+        <p className="mt-2 max-w-[48ch] text-sm text-mist">
+          {valid.length === 1
+            ? `One scan so far, ${fmtRelative(latest.created_at)}. Scan again after making changes to see the score move.`
+            : `No change over the last ${valid.length} scans. Fix a finding and scan again to see it move.`}
+        </p>
+        <button type="button" className="qp-btn mt-4" onClick={() => onSelect(latest.scan_id)}>
+          Open latest scan
+        </button>
+      </div>
+    );
+
   const w = 720;
   const h = 150;
   const padX = 28;
@@ -44,25 +86,7 @@ export function ReadinessTrend({
 
   return (
     <div className="relative">
-      {repos.length > 1 ? (
-        <select
-          aria-label="Repository"
-          value={repo}
-          onChange={(e) => {
-            setChoice(e.target.value);
-            setHovered(null);
-          }}
-          className="mb-2 max-w-full rounded-lg border border-abyss-3 bg-abyss-2 px-3 py-1.5 text-sm"
-        >
-          {repos.map((r) => (
-            <option key={r} value={r}>
-              {repoSlug(r)}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <p className="truncate font-mono text-xs text-mist">{repoSlug(repo ?? "")}</p>
-      )}
+      {picker}
       <svg
         viewBox={`0 0 ${w} ${h}`}
         className="h-40 w-full overflow-visible"

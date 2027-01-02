@@ -75,13 +75,13 @@ export function WorkspacePlan() {
       </button>
       <Dialog.Root open={workspaceModalOpen} onOpenChange={setWorkspaceModalOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]" />
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65" />
           <Dialog.Content
-            className="qp-scroll fixed left-1/2 top-1/2 z-50 max-h-[88dvh] w-[95vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-abyss-3 bg-abyss p-6 shadow-2xl outline-none"
+            className="qp-scroll fixed left-1/2 top-1/2 z-50 max-h-[88dvh] w-[95vw] max-w-3xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-abyss-3 bg-abyss p-6 shadow-2xl outline-none"
             aria-describedby={undefined}
           >
             <div className="flex items-center justify-between border-b border-abyss-3 pb-3">
-              <Dialog.Title className="font-display text-lg font-semibold text-vellum">
+              <Dialog.Title className="text-lg font-semibold text-vellum">
                 Workspace plan
               </Dialog.Title>
               <Dialog.Close
@@ -112,14 +112,14 @@ export function WorkspacePlan() {
                     >
                       <div>
                         <div className="flex items-center justify-between">
-                          <span className="font-display font-semibold text-vellum">{planDef.name}</span>
+                          <span className="font-semibold text-vellum">{planDef.name}</span>
                           {active && <Check className="size-4 text-seaglass" />}
                         </div>
                         <div className="mt-1 font-mono text-xs text-lattice">
                           {planDef.max_repos >= 10000 ? "Unlimited" : planDef.max_repos} repos · $
                           {planDef.monthly_llm_budget_usd}/mo
                         </div>
-                        <ul className="mt-2.5 space-y-1 text-[11px] text-mist">
+                        <ul className="mt-2.5 space-y-1 text-xs text-mist">
                           {planDef.features.slice(0, 3).map((feat) => (
                             <li key={feat}>• {feat}</li>
                           ))}
@@ -211,7 +211,7 @@ export function WorkspacePlan() {
                   <button
                     type="submit"
                     disabled={createOrgMut.isPending || newOrgName.trim().length < 2}
-                    className="rounded-md bg-seaglass px-3.5 py-1.5 text-sm font-medium text-abyss disabled:opacity-50"
+                    className="qp-btn qp-btn-primary"
                   >
                     Create Workspace
                   </button>

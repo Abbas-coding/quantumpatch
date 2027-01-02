@@ -16,7 +16,7 @@ export function Tier2Checklist({ finding: f }: { finding: Finding }) {
   return (
     <section
       aria-labelledby="preconditions-title"
-      className="rounded-xl border border-abyss-3 bg-abyss-2/60 p-4 sm:p-5"
+      className="rounded-lg border border-abyss-3 bg-abyss-2/60 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="preconditions-title" className="font-medium">
