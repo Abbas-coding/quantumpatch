@@ -4,6 +4,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import { Loader2, Plus, X } from "lucide-react";
 import { normalizeRepoUrl } from "@/components/landing/Launcher";
+import { pendingRepo } from "@/lib/pendingRepo";
 import { useStartScan } from "./useStartScan";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
 
@@ -18,7 +19,8 @@ export function NewScan({ className, children }: { className?: string; children?
 
   function change(next: boolean) {
     setOpen(next);
-    if (!next) {
+    if (next) setUrl(pendingRepo());
+    else {
       setUrl("");
       setInvalid(false);
     }
@@ -31,7 +33,7 @@ export function NewScan({ className, children }: { className?: string; children?
       <Dialog.Trigger
         className={
           className ??
-          "inline-flex items-center gap-1.5 rounded-md bg-lattice px-3 py-1.5 text-sm font-medium text-abyss outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-vellum"
+          "qp-btn qp-btn-primary"
         }
       >
         {children ?? (
@@ -41,8 +43,8 @@ export function NewScan({ className, children }: { className?: string; children?
         )}
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[94vw] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-abyss-3 bg-abyss p-6 shadow-2xl outline-none">
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[94vw] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-abyss-3 bg-abyss p-6 shadow-2xl outline-none">
           <div className="flex items-center justify-between gap-4">
             <Dialog.Title className="text-lg font-semibold">New scan</Dialog.Title>
             <Dialog.Close aria-label="Close" className="rounded p-1 text-mist hover:bg-abyss-3 hover:text-vellum">
@@ -88,13 +90,13 @@ export function NewScan({ className, children }: { className?: string; children?
               </p>
             )}
             <div className="mt-5 flex justify-end gap-2">
-              <Dialog.Close className="rounded-md border border-abyss-3 px-3.5 py-2 text-sm text-mist hover:text-vellum">
+              <Dialog.Close className="qp-btn">
                 Cancel
               </Dialog.Close>
               <button
                 type="submit"
                 disabled={scan.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md bg-lattice px-4 py-2 text-sm font-medium text-abyss disabled:opacity-50"
+                className="qp-btn qp-btn-primary"
               >
                 {scan.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />}
                 {scan.isPending ? "Starting…" : "Start scan"}

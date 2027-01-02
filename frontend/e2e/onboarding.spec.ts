@@ -9,7 +9,7 @@ test("a new workspace reaches its first real scan report in under five minutes",
   await page.goto("/app");
   await page.getByLabel("GitHub repository", { exact: true }).fill("github.com/octocat/Hello-World");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Review and start your scan" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ready to scan?" })).toBeVisible();
   await page.getByRole("button", { name: "Start scan", exact: true }).click();
   await expect(page).toHaveURL(/\/scan\/[\w-]+/, { timeout: 30_000 });
   await expect(page.getByRole("tab", { name: "Readiness report" }))

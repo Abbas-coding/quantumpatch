@@ -4,11 +4,12 @@ import Link from "next/link";
 import { PRESET_REPOS } from "@/lib/mockData";
 import { normalizeRepoUrl } from "@/components/landing/Launcher";
 import { CurrentSession } from "@/components/auth/SessionGate";
+import { pendingRepo } from "@/lib/pendingRepo";
 import { useStartScan } from "./useStartScan";
-import { ArrowRight, FolderGit2 } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 export function FirstScan() {
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(pendingRepo);
   const [review, setReview] = useState(false);
   const repo = normalizeRepoUrl(url);
   const role = useContext(CurrentSession)?.active_org?.role;
@@ -24,12 +25,9 @@ export function FirstScan() {
       </p>
     );
   return (
-    <section className="rounded-xl border border-lattice/25 bg-gradient-to-br from-lattice/10 to-abyss p-6">
-      <div className="mb-4 flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-lattice">
-        <FolderGit2 size={16} /> First scan · {review ? 2 : 1} / 2
-      </div>
+    <section className="rounded-lg border border-abyss-3 bg-abyss-2 p-6">
       <h2 className="text-xl font-semibold">
-        {review ? "Review and start your scan" : "Choose a GitHub repository"}
+        {review ? "Ready to scan?" : "Run your first scan"}
       </h2>
       {review && repo ? (
         <div className="mt-3 space-y-4">
@@ -47,7 +45,7 @@ export function FirstScan() {
             Back
           </button>
           <button
-            className="rounded-lg bg-seaglass px-4 py-2 font-medium text-abyss disabled:opacity-50"
+            className="qp-btn qp-btn-primary"
             disabled={scan.isPending}
             onClick={() => scan.mutate({ repo_url: repo })}
           >
@@ -71,7 +69,7 @@ export function FirstScan() {
             />
             <button
               disabled={!repo}
-              className="flex items-center gap-2 rounded-lg bg-lattice px-4 py-2 text-sm font-medium text-abyss disabled:opacity-50"
+              className="qp-btn qp-btn-primary"
             >
               Continue <ArrowRight size={15} />
             </button>
