@@ -132,8 +132,8 @@ email if you cancel GitHub authorization or reload before accepting.
 | `src/lib/http.ts` | Same-origin requests, CSRF and API errors |
 | `src/lib/mockData.ts` | Mock scan, trace, fix, CBOM and PR data |
 | `src/app/providers.tsx` | TanStack Query + sonner; `toastError()` for `{detail, code}` errors |
-| `src/app/globals.css` | Palette tokens: brass, lattice, breach, seaglass, abyss, vellum, mist |
+| `src/app/globals.css` | Palette tokens (one accent; red, amber and green only for risk, review and fixed) and the shared `.qp-btn` |
 | `src/components/app/` | Application screens and panels |
-| `src/components/landing/` | Landing page (Three.js / GSAP) |
+| `src/components/landing/` | Landing page: scan form and sample results |
 
 See [`backend/API_CONTRACT.md`](../backend/API_CONTRACT.md) for the backend API.

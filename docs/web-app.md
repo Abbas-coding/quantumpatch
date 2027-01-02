@@ -26,16 +26,16 @@ to it, or **Add repository** for a new one.
 Select a finding to see the code, why it matters, how the risk adds up, and the proposed change.
 [Understanding your results](results.md) explains tiers, waves and scores.
 
-If it isn't a problem in your case, choose **Suppress / Accept Risk** and write down why.
+If it isn't a problem in your case, choose **Accept this risk or hide it** and write down why.
 
-The other tabs show how the scan worked, your **Dependencies**, and a **Compare** view against another scan. **PQC
-Advisor** answers questions about your findings, if AI is set up.
+The other tabs show the **Scan log**, your **Dependencies**, and a **Compare** view against another scan. **Ask
+a question** answers questions about your findings, if AI is set up.
 
 ## Fixing things
 
-1. Choose **Auto-fix verifiable issues**. Safe fixes are made on a copy, checked, and undone if a check fails. Your
+1. Choose **Fix what can be checked**. Safe fixes are made on a copy, checked, and undone if a check fails. Your
    repository isn't touched.
-2. Choose **Open Tier 1 and inventory PR**. You get one pull request on GitHub to review and merge as usual.
+2. Choose **Open pull request**. You get one pull request on GitHub to review and merge as usual.
 3. Bigger changes (Tier 2) each get their own pull request, if your project
    [allows them](policy.md#allow-bigger-fixes). They are labelled *preview* or *beta*.
 
