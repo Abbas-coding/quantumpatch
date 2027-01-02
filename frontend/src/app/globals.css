@@ -236,6 +236,16 @@ body {
   font-weight: 800;
   letter-spacing: -0.035em;
 }
+/*
+ * Every size on the landing page is in rem, so the base size follows the window: text, cards and spacing grow on a
+ * large monitor and tighten on a short laptop screen. Phones and tablets keep the browser's size. The :not() stops
+ * it reaching other pages, because Next keeps this one in the document, hidden, after a client navigation.
+ */
+@media (min-width: 64rem) {
+  html:has(.lp-page:not([style*="display: none"])) {
+    font-size: clamp(87.5%, min(0.97vw, 1.9svh), 150%);
+  }
+}
 /* The opening: the headline is the backdrop, and the scan panel in front of it is what you act on. */
 .lp-hero-title {
   font-size: 11vw;
