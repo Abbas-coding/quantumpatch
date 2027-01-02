@@ -1,0 +1,134 @@
+repo: vaultwarden
+findings:
+  - file: src/api/core/webauthn_login.rs
+    line: 228
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/api/test_seeder.rs
+    line: 213
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: src/api/test_seeder.rs
+    line: 215
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: src/api/test_seeder.rs
+    line: 222
+    algorithm: Weak-KDF
+    verdict: noise
+    why: "test code"
+  - file: src/api/test_seeder.rs
+    line: 519
+    algorithm: Weak-KDF
+    verdict: noise
+    why: "test code"
+  - file: src/api/test_seeder.rs
+    line: 537
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: src/auth.rs
+    line: 45
+    algorithm: JWT-RS256
+    verdict: real
+    why: "login tokens are signed with RS256"
+  - file: src/auth.rs
+    line: 80
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/auth.rs
+    line: 101
+    algorithm: RSA
+    verdict: real
+    why: "RSA key that signs login tokens"
+  - file: src/auth.rs
+    line: 102
+    algorithm: RSA
+    verdict: real
+    why: "RSA key that verifies login tokens"
+  - file: src/auth.rs
+    line: 110
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/config.rs
+    line: 1585
+    algorithm: ECDSA
+    verdict: noise
+    why: "a feature flag's name"
+  - file: src/config.rs
+    line: 1829
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/crypto.rs
+    line: 24
+    algorithm: RSA
+    verdict: real
+    why: "generates the server's RSA-2048 key (rsa 0.10 PrivateKey::new)"
+  - file: src/crypto.rs
+    line: 31
+    algorithm: RSA
+    verdict: real
+    why: "parses the server's RSA key"
+  - file: src/db/models/two_factor.rs
+    line: 195
+    algorithm: ECDSA
+    verdict: real
+    why: "P-256 passkey key for WebAuthn (COSE ES256)"
+  - file: src/db/models/webauthn_credential.rs
+    line: 294
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: src/db/models/webauthn_credential.rs
+    line: 294
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: src/static/scripts/datatables.js
+    line: 11565
+    algorithm: ECDSA
+    verdict: real
+    why: "imports an ECDSA P-256 key (licence check)"
+  - file: src/static/scripts/datatables.js
+    line: 11567
+    algorithm: ECDSA
+    verdict: real
+    why: "verifies an ECDSA signature (licence check)"
+  - file: src/static/scripts/jdenticon-3.3.0.js
+    line: 784
+    algorithm: SHA-1
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/static/scripts/jdenticon-3.3.0.js
+    line: 790
+    algorithm: SHA-1
+    verdict: noise
+    why: "defines sha1(); its use is on line 923"
+  - file: src/static/scripts/jdenticon-3.3.0.js
+    line: 852
+    algorithm: SHA-1
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/static/scripts/jdenticon-3.3.0.js
+    line: 919
+    algorithm: SHA-1
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/static/scripts/jdenticon-3.3.0.js
+    line: 923
+    algorithm: SHA-1
+    verdict: real
+    why: "SHA-1 of the value an identicon is drawn from"
+  - file: src/util.rs
+    line: 990
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+# Not counted: HMAC-SHA1 for Duo requests (still secure) and src/api/test_seeder.rs, built only with the
+# unsafe_test_mode feature.

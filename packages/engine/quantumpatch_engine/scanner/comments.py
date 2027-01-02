@@ -3,7 +3,8 @@
 A small lexer per language family that knows about line comments, block comments
 (including ones spanning many lines) and string literals (so `"http://x"` is not a
 comment). Python uses the standard tokenizer, and also counts docstrings and other bare
-string statements as comments. Config formats keep the simple rule: a line starting with
+string statements as comments. Rust has its own lexer: block comments nest, strings span
+lines, and `'` also starts a lifetime. Config formats keep the simple rule: a line starting with
 `#` or `;`.
 
 It is a heuristic, not a parser: unusual syntax can confuse it, but the damage is
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import io
+import re
 import sys
 import tokenize
 from bisect import bisect_right
@@ -62,6 +64,8 @@ class CommentMap:
         lines = text.splitlines()
         if language == "python":
             self._spans = _python_spans(text, lines)
+        elif language == "rust":
+            self._spans = _rust_spans(lines)
         elif language in SYNTAX:
             self._spans = _lex(lines, SYNTAX[language], ruby=language == "ruby")
         elif language in LINE_START_COMMENT:
@@ -106,6 +110,55 @@ def _python_spans(text: str, lines: list[str]) -> dict[int, list[Span]]:
                     start = _column(line, node.col_offset) if lineno == node.lineno else 0
                     end = _column(line, node.end_col_offset or 0) if lineno == last else len(line)
                     spans.setdefault(lineno, []).append((start, end))
+    return spans
+
+
+# What a Rust file has to be read past to find its comments, in the order to try them
+_RUST_TOKEN = re.compile(
+    r"""(?P<line>//[^\n]*)|(?P<block>/\*)|(?<![A-Za-z0-9_])(?:[bc]?r(?P<hashes>\#{0,255})")|(?P<string>")"""
+    r"""|'(?:\\(?:u\{[^}'\n]{0,10}\}|x..|.)|[^\\'\n])'""")   # a character, not the lifetime in `&'a str`
+_RUST_STRING_REST = re.compile(r'(?:[^"\\]|\\.)*+"', re.DOTALL)
+_RUST_BLOCK_EDGE = re.compile(r"/\*|\*/")
+
+
+def _rust_spans(lines: list[str]) -> dict[int, list[Span]]:
+    text = "\n".join(lines)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    spans: dict[int, list[Span]] = {}
+    pos = 0
+    while m := _RUST_TOKEN.search(text, pos):
+        pos = end = m.end()
+        if m.group("string"):
+            closed = _RUST_STRING_REST.match(text, pos)
+            if closed is None:
+                break   # never closed: the file doesn't compile, and nothing after it can be told apart
+            pos = closed.end()
+            continue
+        if m.group("hashes") is not None:
+            close = '"' + m.group("hashes")
+            at = text.find(close, pos)
+            if at < 0:
+                break
+            pos = at + len(close)
+            continue
+        if m.group("block"):
+            depth = 1
+            for edge in _RUST_BLOCK_EDGE.finditer(text, pos):
+                depth += 1 if edge.group() == "/*" else -1
+                if depth == 0:
+                    break
+            if depth:
+                break
+            pos = end = edge.end()
+        elif not m.group("line"):
+            continue
+        lineno = bisect_right(starts, m.start())
+        while lineno <= len(lines) and starts[lineno - 1] < end:
+            first = starts[lineno - 1]
+            spans.setdefault(lineno, []).append((max(0, m.start() - first), min(len(lines[lineno - 1]), end - first)))
+            lineno += 1
     return spans
 
 

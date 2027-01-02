@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   missing.
 - **Web app:** **New scan** at the top of every page, **Scan again** on a report and **Try again** on a failed scan, without leaving the workspace.
 - **Web app:** a short explanation of waves and tiers next to the findings.
+- **Rust:** `.rs` files are scanned, as syntax trees with the parsers installed. Finds quantum-vulnerable and weak cryptography from RustCrypto, the dalek crates, `ring`, `aws-lc-rs`, `openssl`, `hpke`, `jsonwebtoken` and others, also in macro arguments. Inline tests (`#[cfg(test)]`) count as test code. Findings are reported only: there are no automatic fixes for Rust yet.
 
 ### Changed
 - **Web app:** a new landing page. The scan form is the focus of the first screen, in front of a headline that says what the product does, and the page explains the rest in plain words. Two short scenes explain why it matters, as still pictures for people who turn off motion. The loading screen and WebGL scene are gone.
@@ -21,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Web app:** plainer names, such as **Scan log** (was Agent trace) and **Ask a question** (was PQC Advisor), and a simpler TLS page.
 - **Web app:** Repositories shows scanned and tracked repositories in one list, "Highest risk" shows the worst example of each algorithm with its total, and the menu fits on phones.
 - **Web app:** trying another standard or data lifetime on a report is now a preview. Nothing is saved until you choose **Apply to report**.
+- `benches/` folders and Rust's `tests.rs` / `*_test.rs` files count as test code.
 
 ### Fixed
 - **Web app:** the scan log's totals match the report.

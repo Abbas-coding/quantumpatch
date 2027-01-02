@@ -86,7 +86,7 @@ is a good sign, not a guarantee.
 
 - **Finds:** quantum-vulnerable algorithms (RSA, ECDH, ECDSA, Ed25519, DH, DSA) and ones already weak today (MD5, SHA-1,
   DES, 3DES, RC4, AES-ECB, old TLS versions, predictable random numbers).
-- **Reads:** Python, JavaScript/TypeScript, Go, Java, Kotlin, C# and C/C++ as syntax trees; PHP and Ruby by pattern;
+- **Reads:** Python, JavaScript/TypeScript, Go, Java, Kotlin, C#, C/C++ and Rust as syntax trees; PHP and Ruby by pattern;
   nginx, Terraform and Kubernetes settings; keys and certificates; dependency files.
 - **Accuracy:** 97% of known problems found on our [public benchmark](packages/engine/benchmarks/README.md), and 78% of
   what it shows is real.

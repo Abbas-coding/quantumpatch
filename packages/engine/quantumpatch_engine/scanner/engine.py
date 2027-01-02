@@ -1,4 +1,4 @@
-"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS, Java/Kotlin, Go, C# and C/C++ when installed, regex for everything."""
+"""Deterministic crypto scanner: Python AST, Tree-sitter for JS/TS, Java/Kotlin, Go, C#, C/C++ and Rust when installed, regex for everything."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from quantumpatch_engine.scanner import (
     go_ast,
     js_ast,
     jvm_ast,
+    rust_ast,
 )
 from quantumpatch_engine.scanner.comments import CommentMap
 from quantumpatch_engine.scanner.hybrid import find_kex_settings
@@ -51,7 +52,7 @@ EXT_LANG = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascript",
     ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript", ".java": "java", ".kt": "kotlin", ".go": "go", ".cs": "csharp",
     ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp",
-    ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
+    ".rs": "rust", ".php": "php", ".rb": "ruby", ".yml": "yaml", ".yaml": "yaml", ".json": "json", ".xml": "xml",
     ".properties": "properties", ".conf": "nginx", ".cnf": "config", ".toml": "toml", ".ini": "ini",
     ".cfg": "ini", ".env": "env", ".tf": "terraform", ".tfvars": "terraform", ".hcl": "terraform",
     ".pem": "pem", ".key": "pem", ".crt": "pem", ".cer": "pem", ".pub": "pem",
@@ -71,6 +72,7 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing", "fixtures
              # Gradle / Android source sets and Cypress (tool conventions)
              "androidtest", "integrationtest", "testfixtures", "cypress",
              # joined spellings of test helpers and fixtures
+             "benches",  # Cargo benchmarks
              "testutil", "testutils", "testhelpers", "testresources", "testfiles", "testassets"}
 # Folder names built on "test": test_resources, test-data, test_utils, integration_tests, e2e-tests,
 # api-fixtures. A bare "*_test" suffix is left out on purpose: "ab_test" can be product code.
@@ -80,7 +82,8 @@ TEST_DIR_RE = re.compile(r"^tests?[_-]\w[\w-]*$|^\w[\w-]*[_-](?:tests|specs|test
 _API_DOC_YAML = re.compile(r"^(?:openapi|swagger|asyncapi)\s*:\s*['\"]?\d", re.MULTILINE)
 _API_DOC_JSON = re.compile(r'^\s*\{[^{}]{0,2000}?"(?:openapi|swagger|asyncapi)"\s*:\s*"\d')
 TEST_FILE_RE = re.compile(
-    r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Tests?\.(?:java|kt|cs|c|cc|cpp|cxx|h|hpp)$|.*Spec\.kt$)"
+    r"(^test[_-].*|.*_test\.\w+$|.*\.(test|spec)\.\w+$|^conftest\.py$|.*Tests?\.(?:java|kt|cs|c|cc|cpp|cxx|h|hpp)$|.*Spec\.kt$"
+    r"|^(?:.*_)?tests?\.rs$)"
 )
 
 
@@ -408,7 +411,7 @@ def _self_named_constant(line: str) -> bool:
 
 _ANALYZERS = (
     ({"javascript", "typescript"}, js_ast.analyze), ({"java", "kotlin"}, jvm_ast.analyze), ({"go"}, go_ast.analyze),
-    ({"csharp"}, csharp_ast.analyze), ({"c", "cpp"}, c_ast.analyze),
+    ({"csharp"}, csharp_ast.analyze), ({"c", "cpp"}, c_ast.analyze), ({"rust"}, rust_ast.analyze),
     ({"nginx", "config", "terraform", "yaml"}, configs.analyze),
 )
 
@@ -448,7 +451,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
             if c:
                 found[(ls, algo)] = c
 
-    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin, Go, C#, C/C++) and structured config
+    # Optional Tree-sitter syntax tree (JS/TS, Java/Kotlin, Go, C#, C/C++, Rust) and structured config
     # parsers (nginx, Terraform HCL, Kubernetes/Helm YAML): their hits, and safe/non-crypto mentions.
     ast_analysis = _structured_analysis(text, rel_path, language)
     if ast_analysis:
@@ -490,7 +493,7 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     for rules, detector in passes:
         # whole-file prefilter: only run per-line matching for rules that hit somewhere in the file
         active = [r for r in rules
-                  if (not r.languages or language in r.languages)
+                  if (not r.languages or language in r.languages) and not (r.fallback and ast_analysis)
                   and (not r.requires or any(t in text for t in r.requires)) and r.pattern.search(short)]
         if not active:
             continue
@@ -537,7 +540,12 @@ def scan_text(rel_path: str, text: str, language: str | None = None,
     api_doc = is_api_description(text, language)
     in_doc = _api_doc_lines(lines) if api_doc and language == "yaml" else None
     seen: Counter[tuple[str, str]] = Counter()
+    # Rust keeps unit tests in the file they test
+    in_inline_test = getattr(ast_analysis, "in_test", lambda _line: False)
     for c in ordered:
+        if not c.in_test_file and in_inline_test(c.line_start):
+            c.in_test_file = c.likely_noise = True
+            c.rank_score = round(c.rank_score * 0.7, 3)
         if api_doc and c.detector != "key" and (in_doc is None or in_doc[c.line_start - 1:c.line_start] == [True]):
             c.likely_noise = True
         line_text = lines[c.line_start - 1] if 0 < c.line_start <= len(lines) else ""

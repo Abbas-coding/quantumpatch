@@ -89,14 +89,15 @@ class RegexRule:
     unless: re.Pattern[str] | None = None   # skip the line if this also matches it
     check: Callable[[str, re.Match[str], str], bool] | None = None  # (line, match, language) -> keep?
     requires: tuple[str, ...] = ()          # fast prefilter: skip files containing none of these strings
+    fallback: bool = False                  # only for files without a syntax tree, which would know better
 
 
 def _r(rule_id: str, algorithm: str, pattern: str, languages: set[str] | None = None,
        confidence: float = 0.8, flags: int = re.IGNORECASE, unless: str | None = None,
        check: Callable[[str, re.Match[str], str], bool] | None = None,
-       requires: tuple[str, ...] = ()) -> RegexRule:
+       requires: tuple[str, ...] = (), fallback: bool = False) -> RegexRule:
     return RegexRule(rule_id, algorithm, re.compile(pattern, flags), frozenset(languages or ()), confidence,
-                     re.compile(unless, re.IGNORECASE) if unless else None, check, requires)
+                     re.compile(unless, re.IGNORECASE) if unless else None, check, requires, fallback)
 
 
 # ---------------------------------------------------------------- PBKDF2 iteration count
@@ -174,7 +175,7 @@ def _weak_kdf(line: str, match: re.Match[str], language: str) -> bool:
     return iterations is not None and iterations < MIN_KDF_ITERATIONS
 
 
-CODE = {"python", "javascript", "typescript", "java", "kotlin", "go", "csharp", "c", "cpp", "php", "ruby"}
+CODE = {"python", "javascript", "typescript", "java", "kotlin", "go", "csharp", "c", "cpp", "php", "ruby", "rust"}
 JS = {"javascript", "typescript"}
 JVM = {"java", "kotlin"}
 CONFIG = {"config", "yaml", "json", "xml", "properties", "nginx", "toml", "ini", "env", "dockerfile", "terraform"}
@@ -240,6 +241,20 @@ REGEX_RULES: list[RegexRule] = [
     _r("kdf.fast_hash_password", "Weak-KDF", r"""(?:createHash\(\s*['"]sha-?(?:224|256|384|512|3-\d+)['"]\s*\)\s*\.update\(\s*[\w.]*(?:passw|passphrase|pwd)|\bsha(?:256|512)\.Sum(?:224|256|384|512)?\(\s*\[\]byte\(\s*[\w.]*(?:passw|passphrase|pwd)|DigestUtils\.sha(?:256|384|512)Hex\(\s*[\w.]*(?:passw|passphrase|pwd)|CryptoJS\.SHA(?:256|384|512|3)\(\s*[\w.]*(?:passw|passphrase|pwd))""", CODE, 0.75),
     _r("kdf.low_iter", "Weak-KDF", r"""(?:\bpbkdf2\w*|\bpbkdf2\.Key|\bPBEKeySpec)\s*\(""", CODE, 0.6,
        check=_weak_kdf),
+    # ---------------- Rust without the Tree-sitter parser: names that are hard to mistake (see rust_ast.py)
+    _r("rust.rsa", "RSA", r"""\b(?:RsaPrivateKey|RsaPublicKey|Rsa)::\w+|\bPkcs1v15Encrypt\b|\b(?:En|De)codingKey::from_rsa_\w+""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.rsa_sign", "RSA-Signature", r"""\bRSA_(?:PKCS1|PSS)_\w*SHA\d+|\bRsaKeyPair::\w+|\bPkcs1v15Sign\b""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.ecdsa", "ECDSA", r"""\bECDSA_P\d+K?1?_SHA\w+|\b(?:EcdsaKeyPair|EcKey|Secp256k1)::\w+|\b(?:p(?:192|224|256|384|521)|k256)::ecdsa::\w+::\w+|\b(?:En|De)codingKey::from_ec_\w+""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.ed25519", "Ed25519", r"""\bEd25519KeyPair::\w+|\bed25519_(?:dalek|compact)::\w+::\w+|\bsignature::ED25519\b|\bgenerate_ed(?:25519|448)\b|\bAlgorithm::EdDSA\b""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.ecdh", "ECDH", r"""\bagreement::(?:X25519|ECDH_P\d+)\b|\b(?:EphemeralSecret|ReusableSecret|StaticSecret)::\w+|\bgenerate_x(?:25519|448)\b""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.md5", "MD5", r"""\bmd5::compute\b|\bMd5::(?:new|digest|default)\b|\bMessageDigest::md5\b""", {"rust"}, 0.9, 0, fallback=True),
+    _r("rust.sha1", "SHA-1", r"""\bSha1::(?:new|digest|default|from)\b|\bdigest::SHA1_FOR_LEGACY_USE_ONLY\b|\bMessageDigest::sha1\b""", {"rust"}, 0.85, 0, unless=r"hmac|pbkdf2", fallback=True),
+    _r("rust.des", "DES", r"""\bCipher::des_(?:cbc|ecb)\b|\bdes::Des\b""", {"rust"}, 0.9, 0, fallback=True),
+    _r("rust.3des", "3DES", r"""\bCipher::des_ede3\w*|\bTdesE[de]e[23]\b""", {"rust"}, 0.9, 0, fallback=True),
+    _r("rust.rc4", "RC4", r"""\bCipher::rc4\b|\bRc4::new\w*""", {"rust"}, 0.9, 0, fallback=True),
+    _r("rust.aes_ecb", "AES-ECB", r"""\bCipher::aes_\d{3}_ecb\b|\becb::(?:En|De)cryptor\b""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.jwt_rs", "JWT-RS256", r"""\bAlgorithm::(?:RS|PS)(?:256|384|512)\b""", {"rust"}, 0.85, 0, fallback=True),
+    _r("rust.jwt_es", "JWT-ES256", r"""\bAlgorithm::ES(?:256|384)\b""", {"rust"}, 0.85, 0, fallback=True),
     # ---------------- key material
     _r("pem.rsa_key", "RSA", r"""-----BEGIN RSA (?:PRIVATE|PUBLIC) KEY-----""", None, 0.9, 0),
     _r("pem.ec_key", "ECDSA", r"""-----BEGIN EC PRIVATE KEY-----""", None, 0.9, 0),

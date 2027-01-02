@@ -1,8 +1,8 @@
 """Optional Tree-sitter parsers: the `parsers` extra (`pip install "./packages/engine[parsers]"` from a checkout).
 
 The scanner works without them, using its regex rules. With them, JavaScript/TypeScript,
-Java/Kotlin, Go, C# and C/C++ files are also read as syntax trees (see js_ast.py, jvm_ast.py,
-go_ast.py, csharp_ast.py and c_ast.py), which finds crypto the regex can't see (imported aliases,
+Java/Kotlin, Go, C#, C/C++ and Rust files are also read as syntax trees (see js_ast.py, jvm_ast.py,
+go_ast.py, csharp_ast.py, c_ast.py and rust_ast.py), which finds crypto the regex can't see (imported aliases,
 constants, parameter objects, library APIs) and tells code apart from log messages, comparisons and
 type declarations.
 
@@ -37,6 +37,7 @@ _GRAMMARS = {
     "csharp": ("tree_sitter_c_sharp", "language"),
     "c": ("tree_sitter_c", "language"),
     "cpp": ("tree_sitter_cpp", "language"),
+    "rust": ("tree_sitter_rust", "language"),
 }
 
 
@@ -73,6 +74,8 @@ def grammar_for(language: str, path: str) -> str | None:
         return "cpp" if path.lower().endswith(".h") else "c"
     if language == "cpp":
         return "cpp"
+    if language == "rust":
+        return "rust"
     return None
 
 
