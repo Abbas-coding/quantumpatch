@@ -1,7 +1,7 @@
-/** What Tier 2a and 2b are called, and how proven each one is (engine tier2.py TIER2_STAGES). */
+/** What Tier 2a and 2b are called in the app, and how proven each one is (engine tier2.py TIER2_STAGES). */
 
-export const TIER2A_LABEL = "Tier 2a · config (preview)";
-export const TIER2B_LABEL = "Tier 2b · in-repo (beta)";
+export const TIER2A_LABEL = "Settings change (preview)";
+export const TIER2B_LABEL = "Code change (beta)";
 
 export const TIER2_FEEDBACK_URL =
   "https://github.com/Abbas-coding/quantumpatch/issues/new?template=tier2_feedback.yml";

@@ -75,7 +75,7 @@ function PullRequest({
         type="button"
         disabled={pending || fixing}
         onClick={() => pr.mutate()}
-        className="inline-flex items-center gap-2 rounded-lg bg-seaglass px-3 py-2 text-sm font-medium text-abyss disabled:opacity-50"
+        className="qp-btn qp-btn-primary"
       >
         {pending ? <Loader2 size={16} className="animate-spin" /> : <GitPullRequest size={16} />}
         {pending ? "Opening pull request…" : "Open Tier 2 pull request"}
@@ -108,7 +108,7 @@ export function Tier2Change({
   return (
     <article
       aria-label={tierLabel(f)}
-      className="space-y-3 rounded-xl border border-seaglass/25 bg-seaglass/[0.04] p-4 text-sm"
+      className="space-y-3 rounded-lg border border-seaglass/25 bg-seaglass/[0.04] p-4 text-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="break-all font-medium">{config ? f.file_path : v.protocol || id}</h4>

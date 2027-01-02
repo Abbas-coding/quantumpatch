@@ -60,7 +60,7 @@ export function GitHubConnection() {
         </p>
       ) : manage && (
         <button type="button" onClick={() => connect.mutate()} disabled={connect.isPending}
-          className="mt-6 rounded-md bg-seaglass px-4 py-2 text-sm font-medium text-abyss disabled:opacity-50">
+          className="qp-btn qp-btn-primary mt-6">
           {connect.isPending ? "Opening GitHub…" : "Connect GitHub"}
         </button>
       )}

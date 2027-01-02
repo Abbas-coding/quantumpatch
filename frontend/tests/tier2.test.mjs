@@ -31,16 +31,16 @@ test("older findings preserve review and migration labels without inventing read
   assert.equal(old.tier2_class, "");
   assert.equal(old.tier2_reason, "");
   assert.deepEqual(old.tier2_preconditions, []);
-  assert.equal(tierLabel(old), "Tier 2 · review");
-  assert.equal(tierLabel(normalizeFinding({ fix_tier: "tier_1_auto" })), "Tier 1 · auto");
-  assert.equal(tierLabel(row()), "Tier 2a · config (preview)");
-  assert.equal(tierLabel(row(agent)), "Tier 2b · in-repo (beta)");
+  assert.equal(tierLabel(old), "You review");
+  assert.equal(tierLabel(normalizeFinding({ fix_tier: "tier_1_auto" })), "Automatic");
+  assert.equal(tierLabel(row()), "Settings change (preview)");
+  assert.equal(tierLabel(row(agent)), "Code change (beta)");
   for (const fields of [
     { data_impact: "stored" },
     { data_impact: "external" },
     { tier2_class: "cross_boundary" },
   ]) {
-    assert.equal(tierLabel(normalizeFinding(fields)), "Tier 2c · migrate");
+    assert.equal(tierLabel(normalizeFinding(fields)), "Needs a plan");
   }
 });
 

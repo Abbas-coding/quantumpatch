@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { fmtRelative, repoSlug } from "@/lib/format";
+import { fmtRelative, repoSlug, scoreColor } from "@/lib/format";
 import type { PortfolioTrendPoint } from "@/types";
 export function ReadinessTrend({
   points,
@@ -9,16 +9,63 @@ export function ReadinessTrend({
   points: PortfolioTrendPoint[];
   onSelect: (scanId: string) => void;
 }) {
-  const valid = points.filter((p) => p.score != null);
+  const scored = points.filter((p) => p.score != null);
+  // One repository at a time: joining different repositories would look like one score changing.
+  const repos = [...new Set(scored.map((p) => p.repo_url))];
+  const [choice, setChoice] = useState<string | null>(null);
+  const repo = choice && repos.includes(choice) ? choice : scored.at(-1)?.repo_url;
+  const valid = scored.filter((p) => p.repo_url === repo);
   const [hovered, setHovered] = useState<PortfolioTrendPoint | null>(null);
 
   if (valid.length === 0) {
     return (
       <div className="flex h-40 items-center justify-center rounded-md border border-dashed border-abyss-3 text-sm text-mist">
-        Run a scan on an onboarded repository to populate the org readiness trendline.
+        Scan a repository to see its score over time.
       </div>
     );
   }
+
+  const picker =
+    repos.length > 1 ? (
+      <select
+        aria-label="Repository"
+        value={repo}
+        onChange={(e) => {
+          setChoice(e.target.value);
+          setHovered(null);
+        }}
+        className="mb-2 max-w-full rounded-lg border border-abyss-3 bg-abyss px-3 py-1.5 text-sm"
+      >
+        {repos.map((r) => (
+          <option key={r} value={r}>
+            {repoSlug(r)}
+          </option>
+        ))}
+      </select>
+    ) : (
+      <p className="truncate text-sm text-mist">{repoSlug(repo ?? "")}</p>
+    );
+
+  // A flat line says nothing a sentence can't say better.
+  const latest = valid[valid.length - 1];
+  if (valid.every((p) => Number(p.score).toFixed(1) === Number(latest.score).toFixed(1)))
+    return (
+      <div>
+        {picker}
+        <p className="mt-3 text-4xl font-semibold tracking-tight" style={{ color: scoreColor(latest.score) }}>
+          {Number(latest.score).toFixed(1)}
+          <span className="ml-2 text-base font-normal tracking-normal text-mist">out of 100</span>
+        </p>
+        <p className="mt-2 max-w-[48ch] text-sm text-mist">
+          {valid.length === 1
+            ? `One scan so far, ${fmtRelative(latest.created_at)}. Scan again after making changes to see the score move.`
+            : `No change over the last ${valid.length} scans. Fix a finding and scan again to see it move.`}
+        </p>
+        <button type="button" className="qp-btn mt-4" onClick={() => onSelect(latest.scan_id)}>
+          Open latest scan
+        </button>
+      </div>
+    );
 
   const w = 720;
   const h = 150;
@@ -39,6 +86,7 @@ export function ReadinessTrend({
 
   return (
     <div className="relative">
+      {picker}
       <svg
         viewBox={`0 0 ${w} ${h}`}
         className="h-40 w-full overflow-visible"
@@ -88,13 +136,7 @@ export function ReadinessTrend({
             cy={c.y}
             r={hovered?.scan_id === c.scan_id ? 6 : 4.2}
             fill="var(--color-abyss)"
-            stroke={
-              c.score >= 75
-                ? "var(--color-seaglass)"
-                : c.score >= 50
-                  ? "var(--color-brass)"
-                  : "var(--color-breach)"
-            }
+            stroke={scoreColor(c.score)}
             strokeWidth="2.2"
             className="cursor-pointer transition-all"
             onClick={() => onSelect(c.scan_id)}

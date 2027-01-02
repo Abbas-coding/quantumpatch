@@ -13,6 +13,7 @@ import {
   type FindingsPage,
 } from "@/lib/findings";
 import { FindingRows } from "./FindingRows";
+import { LabelGuide } from "./LabelGuide";
 import { Suppressions } from "./Suppressions";
 import { useOrgFindings } from "./useOrgFindings";
 
@@ -67,7 +68,7 @@ function Filters({ params, page }: { params: URLSearchParams; page?: FindingsPag
             ...(key === "repo" ? repos.keys() : key === "algorithm" ? Object.keys(counts) : options[key]),
             ...active,
           ]);
-          const name = key === "repo" ? "Repository" : key[0].toUpperCase() + key.slice(1);
+          const name = key === "repo" ? "Repository" : key === "tier" ? "Fix" : key[0].toUpperCase() + key.slice(1);
           return (
             <Popover.Root key={key}>
               <Popover.Trigger
@@ -83,7 +84,7 @@ function Filters({ params, page }: { params: URLSearchParams; page?: FindingsPag
                   sideOffset={5}
                   collisionPadding={8}
                   aria-label={name}
-                  className="z-40 max-h-72 max-w-[90vw] min-w-48 overflow-auto rounded-xl border border-abyss-3 bg-abyss-2 p-2 text-sm text-vellum shadow-xl"
+                  className="z-40 max-h-72 max-w-[90vw] min-w-48 overflow-auto rounded-lg border border-abyss-3 bg-abyss-2 p-2 text-sm text-vellum shadow-xl"
                 >
                   {Array.from(values, (v) => (
                     <label
@@ -106,8 +107,8 @@ function Filters({ params, page }: { params: URLSearchParams; page?: FindingsPag
             </Popover.Root>
           );
         })}
-        <Link className="px-2 text-sm text-lattice hover:underline" href="/app/findings?status=all">
-          Clear filters
+        <Link className="px-2 text-sm text-lattice hover:underline" href="/app/findings">
+          Reset filters
         </Link>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -139,7 +140,7 @@ export function Findings() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Findings</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Findings</h1>
         <p className="mt-2 text-sm text-mist">
           Latest completed scan from each repository. Select an algorithm to inspect the evidence or a repository
           to open its scan.
@@ -165,7 +166,10 @@ export function Findings() {
       ) : (
         <>
           {page.items.length ? (
-            <FindingRows items={page.items} />
+            <>
+              <LabelGuide />
+              <FindingRows items={page.items} />
+            </>
           ) : (
             <p>
               No matching findings.{" "}

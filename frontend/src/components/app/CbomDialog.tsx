@@ -58,12 +58,12 @@ export function CbomDialog({ scanId, repoName }: { scanId: string; repoName: str
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="inline-flex items-center gap-2 rounded-md border border-lattice/40 px-4 py-2.5 text-sm font-medium text-lattice hover:bg-lattice/10 focus-visible:outline focus-visible:outline-lattice">
-        <FileJson className="size-4" /> Export CycloneDX 1.6 CBOM
+      <Dialog.Trigger className="qp-btn">
+        <FileJson className="size-4" /> Download inventory
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[86vh] w-[min(94vw,820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-pop_.3s_cubic-bezier(.16,1,.3,1)]">
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[86vh] w-[min(94vw,820px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-pop_.2s_cubic-bezier(.16,1,.3,1)]">
           <div className="flex items-start justify-between gap-4 border-b border-abyss-3 px-5 py-4">
             <div>
               <Dialog.Title className="text-lg font-semibold">Cryptographic bill of materials</Dialog.Title>
@@ -120,7 +120,7 @@ export function CbomDialog({ scanId, repoName }: { scanId: string; repoName: str
             <button
               onClick={download}
               disabled={!cbom.data}
-              className="inline-flex items-center gap-2 rounded-md bg-lattice px-3.5 py-2 text-sm font-semibold text-abyss hover:bg-lattice/90 disabled:opacity-40"
+              className="qp-btn qp-btn-primary"
             >
               <Download className="size-4" /> Download .json
             </button>

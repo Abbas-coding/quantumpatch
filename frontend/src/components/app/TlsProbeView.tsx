@@ -3,8 +3,7 @@
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { motion } from "motion/react";
-import { Globe, Loader2, Lock, Radio, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Globe, Loader2, Radio, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
@@ -19,26 +18,41 @@ const PRESETS = ["cloudflare.com", "google.com", "github.com", "pq.cloudflareres
 function verdictStyle(level: string | undefined, pqc: boolean) {
   if (pqc || level === "quantum-safe-kex") {
     return {
-      label: "Quantum-safe hybrid KEX",
-      badge: "border-seaglass/40 bg-seaglass/10 text-seaglass",
-      border: "border-seaglass/35 bg-seaglass/[0.04]",
+      label: "Quantum-safe key exchange",
+      tone: "text-seaglass",
       Icon: ShieldCheck,
     };
   }
   if (level === "weak" || level === "legacy-tls-accepted") {
     return {
-      label: level === "weak" ? "Weak TLS / Certificate" : "Classical · Legacy TLS accepted",
-      badge: "border-breach/40 bg-breach/10 text-breach",
-      border: "border-breach/35 bg-breach/[0.04]",
+      label: level === "weak" ? "Weak connection or certificate" : "Accepts outdated TLS versions",
+      tone: "text-breach",
       Icon: ShieldAlert,
     };
   }
   return {
-    label: "TLS 1.3 Classical (HNDL exposed)",
-    badge: "border-brass/40 bg-brass/10 text-brass",
-    border: "border-brass/35 bg-brass/[0.04]",
+    label: "Not quantum-safe yet",
+    tone: "text-brass",
     Icon: TriangleAlert,
   };
+}
+
+type Fact = [label: string, value: string, tone?: string];
+
+function Facts({ title, rows }: { title: string; rows: Fact[] }) {
+  return (
+    <section>
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <dl className="mt-2 text-sm">
+        {rows.map(([label, value, tone]) => (
+          <div key={label} className="flex justify-between gap-4 border-t border-abyss-3 py-2">
+            <dt className="shrink-0 text-mist">{label}</dt>
+            <dd className={`text-right break-all ${tone ?? ""}`}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 }
 
 export function TlsProbeView() {
@@ -75,7 +89,7 @@ function ProbeForm() {
       toast.success(
         res.pqc_hybrid_supported
           ? `${res.domain} supports ${res.negotiated_group}`
-          : `${res.domain} probed (${res.tls_version ?? "TLS"})`,
+          : `${res.domain} checked (${res.tls_version ?? "TLS"})`,
       );
     },
     onError: toastError,
@@ -95,22 +109,16 @@ function ProbeForm() {
   };
 
   return (
-    <div className="qp-lattice-ground flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col">
       <AppHeader />
 
       <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-        <section className="rounded-xl border border-abyss-3 bg-abyss-2/75 p-5 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight sm:text-2xl">
-                <Radio className="size-5 text-lattice" /> Live TLS 1.3 & ML-KEM Endpoint Probe
-              </h1>
-              <p className="mt-1 max-w-[70ch] text-sm text-mist">
-                Sends a raw TLS 1.3 ClientHello offering <span className="font-mono text-lattice">X25519MLKEM768</span>{" "}
-                plus legacy TLS 1.0–1.2 handshakes and inspects the leaf certificate for classical RSA/ECDSA exposure.
-              </p>
-            </div>
-          </div>
+        <section>
+          <h1 className="text-2xl font-semibold tracking-tight">TLS endpoints</h1>
+          <p className="mt-2 max-w-[70ch] text-sm text-mist">
+            Check whether a live website’s traffic is protected from quantum computers, which TLS versions it accepts
+            and what its certificate uses.
+          </p>
 
           <form
             onSubmit={(e) => {
@@ -128,7 +136,7 @@ function ProbeForm() {
                 onChange={(e) => setDomain(e.target.value)}
                 placeholder="cloudflare.com"
                 disabled={!run || probe.isPending}
-                className="w-full rounded-md border border-abyss-3 bg-abyss py-2.5 pl-9 pr-3 font-mono text-sm text-vellum placeholder:text-mist/60 outline-none focus:border-lattice"
+                className="w-full rounded-md border border-abyss-3 bg-abyss py-2.5 pl-9 pr-3 font-mono text-sm text-vellum outline-none focus:border-lattice"
               />
             </div>
             <input
@@ -143,22 +151,22 @@ function ProbeForm() {
             <button
               type="submit"
               disabled={!run || probe.isPending || !domain.trim()}
-              className="inline-flex items-center gap-2 rounded-md bg-signal px-5 py-2.5 text-sm font-semibold text-[#031019] hover:bg-[#6dd5ff] disabled:cursor-not-allowed disabled:opacity-50"
+              className="qp-btn qp-btn-primary"
             >
-              {probe.isPending ? <Loader2 className="size-4 animate-spin" /> : <Radio className="size-4" />}
-              {probe.isPending ? "Probing TLS…" : "Probe endpoint"}
+              {probe.isPending ? <Loader2 className="size-4 animate-spin" /> : <Radio className="size-4" aria-hidden />}
+              {probe.isPending ? "Checking…" : "Check website"}
             </button>
           </form>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-mist">Quick targets:</span>
+            <span className="text-xs text-mist">Try one:</span>
             {PRESETS.map((host) => (
               <button
                 key={host}
                 type="button"
                 disabled={!run || probe.isPending}
                 onClick={() => runProbe(host, 443)}
-                className="rounded-full border border-abyss-3 bg-abyss px-3 py-1 font-mono text-xs text-mist transition-colors hover:border-lattice/50 hover:text-vellum"
+                className="rounded-md border border-abyss-3 px-2.5 py-1 text-sm text-mist hover:text-vellum"
               >
                 {host}
               </button>
@@ -169,140 +177,74 @@ function ProbeForm() {
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
           <section className="min-w-0">
             {active && style ? (
-              <motion.div
-                key={`${active.domain}:${active.port}:${active.created_at ?? ""}`}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25 }}
-                className="space-y-5 rounded-xl border border-abyss-3 bg-abyss-2/75 p-5 sm:p-6"
-              >
-                <div className={`rounded-lg border p-4 ${style.border}`}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${style.badge}`}>
-                      <style.Icon className="size-3.5" />
-                      {style.label}
-                    </span>
-                    <span className="font-mono text-xs text-mist">
-                      {active.domain}:{active.port}
-                      {raw.probe_ms ? ` · ${String(raw.probe_ms)} ms` : ""}
-                    </span>
-                  </div>
-                  <p className="mt-2.5 text-sm leading-relaxed text-vellum">
-                    {String(raw.verdict ?? "Handshake completed.")}
-                  </p>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  <div className="rounded-lg border border-abyss-3 bg-abyss p-3.5">
-                    <div className="text-xs text-mist">Negotiated TLS</div>
-                    <div className="mt-1 font-mono text-base font-medium text-vellum">
-                      {active.tls_version ?? "—"}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-abyss-3 bg-abyss p-3.5">
-                    <div className="text-xs text-mist">Key Exchange Group</div>
-                    <div
-                      className={`mt-1 font-mono text-base font-medium ${
-                        active.pqc_hybrid_supported ? "text-seaglass" : "text-brass"
-                      }`}
-                    >
-                      {active.negotiated_group ?? "classical ECDHE"}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-abyss-3 bg-abyss p-3.5">
-                    <div className="text-xs text-mist">Cipher Suite</div>
-                    <div className="mt-1 truncate font-mono text-sm font-medium text-vellum" title={active.cipher ?? ""}>
-                      {active.cipher ?? "—"}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-abyss-3 bg-abyss p-3.5">
-                    <div className="text-xs text-mist">Leaf Certificate Key</div>
-                    <div className="mt-1 font-mono text-base font-medium text-vellum">
-                      {active.cert_algo ?? "—"}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-lg border border-abyss-3 bg-abyss p-4">
-                    <h2 className="text-sm font-semibold">Protocol Acceptance Matrix</h2>
-                    <div className="mt-3 grid grid-cols-2 gap-2">
-                      {(["TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1.0"] as const).map((ver) => {
-                        const accepted = legacy[ver];
-                        const isLegacy = ver === "TLSv1.0" || ver === "TLSv1.1";
-                        const tone =
-                          accepted == null
-                            ? "border-abyss-3 text-mist"
-                            : ver === "TLSv1.3"
-                              ? accepted
-                                ? "border-seaglass/40 bg-seaglass/10 text-seaglass"
-                                : "border-breach/40 bg-breach/10 text-breach"
-                              : isLegacy && accepted
-                                ? "border-breach/40 bg-breach/10 text-breach"
-                                : "border-abyss-3 text-vellum/80";
-                        return (
-                          <div key={ver} className={`flex items-center justify-between rounded-md border px-3 py-2 text-xs ${tone}`}>
-                            <span className="font-mono font-medium">{ver}</span>
-                            <span>{accepted === true ? "Accepted" : accepted === false ? "Rejected" : "—"}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg border border-abyss-3 bg-abyss p-4">
-                    <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-                      <Lock className="size-3.5 text-lattice" /> Leaf Certificate Details
-                    </h2>
-                    <dl className="mt-3 space-y-1.5 text-xs">
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-mist">Subject CN</dt>
-                        <dd className="truncate font-mono text-vellum">{String(cert.subject_cn ?? active.domain)}</dd>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-mist">Issuer</dt>
-                        <dd className="truncate font-mono text-vellum">{String(cert.issuer_org ?? cert.issuer_cn ?? "—")}</dd>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-mist">Signature</dt>
-                        <dd className="truncate font-mono text-vellum">{String(cert.signature_algorithm ?? "—")}</dd>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <dt className="text-mist">Expiry</dt>
-                        <dd className={`font-mono ${cert.expired ? "text-breach" : "text-seaglass"}`}>
-                          {cert.days_to_expiry != null ? `${String(cert.days_to_expiry)} days left` : "—"}
-                        </dd>
-                      </div>
-                    </dl>
-                  </div>
-                </div>
-
+              <div className="rounded-lg border border-abyss-3 bg-abyss-2 p-5 sm:p-6">
+                <h2 className="text-lg font-semibold break-all">
+                  {active.domain}
+                  {active.port !== 443 && `:${active.port}`}
+                </h2>
+                <p className={`mt-1 flex items-center gap-2 font-medium ${style.tone}`}>
+                  <style.Icon className="size-4 shrink-0" aria-hidden />
+                  {style.label}
+                </p>
+                <p className="mt-2 max-w-[70ch] text-sm text-mist">{String(raw.verdict ?? "Handshake completed.")}</p>
                 {Boolean(raw.recommendation) && (
-                  <div className="rounded-lg border border-lattice/25 bg-lattice/[0.04] px-4 py-3 text-sm text-vellum/90">
-                    <span className="font-medium text-lattice">Recommendation: </span>
+                  <p className="mt-4 max-w-[70ch] text-sm">
+                    <span className="font-semibold">What to do: </span>
                     {String(raw.recommendation)}
-                  </div>
+                  </p>
                 )}
-              </motion.div>
+                <div className="mt-6 grid gap-x-10 gap-y-6 md:grid-cols-2">
+                  <Facts
+                    title="Connection"
+                    rows={[
+                      ["TLS version", active.tls_version ?? "—"],
+                      ["Key exchange", active.negotiated_group ?? "Classical", active.pqc_hybrid_supported ? "text-seaglass" : "text-brass"],
+                      ["Cipher", active.cipher ?? "—"],
+                      ...(["TLSv1.2", "TLSv1.1", "TLSv1.0"] as const).map((ver): Fact => {
+                        const accepted = legacy[ver];
+                        const old = ver !== "TLSv1.2";
+                        return [
+                          ver.replace("v", " "),
+                          accepted == null ? "Not checked" : accepted ? "Accepted" : "Refused",
+                          old && accepted ? "text-breach" : "",
+                        ];
+                      }),
+                    ]}
+                  />
+                  <Facts
+                    title="Certificate"
+                    rows={[
+                      ["Issued to", String(cert.subject_cn ?? active.domain)],
+                      ["Issued by", String(cert.issuer_org ?? cert.issuer_cn ?? "—")],
+                      ["Key", active.cert_algo ?? "—"],
+                      ["Signature", String(cert.signature_algorithm ?? "—")],
+                      [
+                        "Expires",
+                        cert.expired ? "Expired" : cert.days_to_expiry != null ? `In ${String(cert.days_to_expiry)} days` : "—",
+                        cert.expired ? "text-breach" : "",
+                      ],
+                    ]}
+                  />
+                </div>
+              </div>
             ) : (
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-abyss-3 bg-abyss-2/70 px-6 py-16 text-center text-sm text-mist">
+              <div className="flex flex-col items-center gap-2 rounded-lg border border-abyss-3 bg-abyss-2 px-6 py-16 text-center text-sm text-mist">
                 <Radio className="size-7 text-lattice" />
-                Probe any public domain above to inspect live hybrid PQC (`X25519MLKEM768`) negotiation.
+                Enter a website above to see if its traffic is safe from quantum computers.
               </div>
             )}
           </section>
 
-          <aside className="rounded-xl border border-abyss-3 bg-abyss-2/75 p-4">
-            <h2 className="text-sm font-semibold">Recent Endpoint Probes</h2>
-            <p className="mt-0.5 text-xs text-mist">Persisted history · click to inspect</p>
-            <div className="mt-3 space-y-2">
+          <aside className="rounded-lg border border-abyss-3 bg-abyss-2 p-4">
+            <h2 className="text-sm font-semibold">Recent checks</h2>
+            <div className="mt-3 space-y-1">
               {history.isPending && (
                 <div className="flex items-center gap-2 py-4 text-xs text-mist">
-                  <Loader2 className="size-3.5 animate-spin" /> Loading probe history…
+                  <Loader2 className="size-3.5 animate-spin" /> Loading…
                 </div>
               )}
               {history.data?.length === 0 && (
-                <p className="py-4 text-xs text-mist">No probes recorded yet.</p>
+                <p className="py-4 text-xs text-mist">No checks yet.</p>
               )}
               {history.data?.map((item, idx) => {
                 const isSelected = active?.id ? active.id === item.id : active?.domain === item.domain && idx === 0;
@@ -311,28 +253,28 @@ function ProbeForm() {
                     key={item.id ?? `${item.domain}-${idx}`}
                     type="button"
                     onClick={() => setSelected(item)}
-                    className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    className={`w-full rounded-md px-3 py-2.5 text-left ${
                       isSelected
-                        ? "border-lattice/50 bg-abyss-3/60"
-                        : "border-abyss-3 bg-abyss/70 hover:border-lattice/30"
+                        ? "bg-abyss-3/70"
+                        : "hover:bg-abyss-3/40"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-xs font-medium text-vellum">
+                      <span className="truncate text-sm font-medium">
                         {item.domain}:{item.port}
                       </span>
                       <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                        className={`shrink-0 text-xs ${
                           item.pqc_hybrid_supported
-                            ? "bg-seaglass/15 text-seaglass"
-                            : "bg-brass/15 text-brass"
+                            ? "text-seaglass"
+                            : "text-brass"
                         }`}
                       >
-                        {item.pqc_hybrid_supported ? "PQC hybrid" : item.tls_version ?? "TLS"}
+                        {item.pqc_hybrid_supported ? "Quantum-safe" : item.tls_version ?? "TLS"}
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-mist">
-                      <span className="truncate font-mono">{item.negotiated_group ?? "classical"}</span>
+                    <div className="mt-1 flex items-center justify-between text-xs text-mist">
+                      <span className="truncate">{item.negotiated_group ?? "classical"}</span>
                       <span>{item.created_at ? fmtRelative(item.created_at) : "just now"}</span>
                     </div>
                   </button>

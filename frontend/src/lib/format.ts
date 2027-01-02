@@ -7,7 +7,7 @@ export const isGithubRepoUrl = (url: string) =>
   /^https?:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(url.trim());
 
 export const fmtUsd = (n: number | undefined) =>
-  n == null ? "—" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(3)}`;
+  n == null ? "—" : n === 0 ? "$0.00" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(3)}`;
 
 export const fmtDuration = (ms: number | undefined) =>
   !ms ? "—" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
@@ -50,22 +50,22 @@ export const severityTone: Record<Severity, string> = {
 export const STATUS_LABEL: Record<ScanStatus, string> = {
   queued: "Queued",
   scanning: "Scanning",
-  analyzing: "AI analysing",
+  analyzing: "Analysing",
   fixing: "Fixing",
   done: "Complete",
   error: "Failed",
 };
 
 export const WAVE_LABEL = {
-  1: "Wave 1 · Auto-fix now",
-  2: "Wave 2 · High-risk asymmetric",
+  1: "Wave 1 · Quick fixes",
+  2: "Wave 2 · Highest risk",
   3: "Wave 3 · Scheduled",
 } as const;
 
 export const PROFILE_LABEL: Record<string, string> = {
   NIST_PQC: "NIST IR 8547",
   CNSA_2_0: "NSA CNSA 2.0",
-  EU_PQC: "EU hybrid",
+  EU_PQC: "EU PQC roadmap",
   nist_8547: "NIST IR 8547",
   cnsa_2_0: "NSA CNSA 2.0",
 };

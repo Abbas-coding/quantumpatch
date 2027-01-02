@@ -45,18 +45,18 @@ export function ReportDialog({ scanId, repoName }: { scanId: string; repoName: s
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="inline-flex items-center gap-2 rounded-md border border-abyss-3 bg-abyss-2 px-3.5 py-2.5 text-sm font-medium text-vellum/90 hover:border-lattice/50 hover:text-vellum focus-visible:outline focus-visible:outline-lattice">
-        <FileText className="size-4 text-lattice" /> Executive report
+      <Dialog.Trigger className="qp-btn">
+        <FileText className="size-4 text-lattice" /> Summary report
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[86dvh] w-[min(94vw,820px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-pop_.22s_cubic-bezier(.16,1,.3,1)]"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[86dvh] w-[min(94vw,820px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-pop_.22s_cubic-bezier(.16,1,.3,1)]"
         >
           <header className="flex items-center justify-between gap-4 border-b border-abyss-3 px-5 py-4">
             <div className="min-w-0">
-              <Dialog.Title className="text-base font-semibold">Executive PQC & Mosca HNDL Report</Dialog.Title>
+              <Dialog.Title className="text-base font-semibold">Summary report</Dialog.Title>
               <p className="mt-0.5 truncate font-mono text-xs text-mist">{repoName}</p>
             </div>
             <div className="flex items-center gap-2">
@@ -73,7 +73,7 @@ export function ReportDialog({ scanId, repoName }: { scanId: string; repoName: s
                   <button
                     type="button"
                     onClick={downloadMd}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-lattice px-2.5 py-1.5 text-xs font-semibold text-abyss hover:bg-lattice/90"
+                    className="qp-btn qp-btn-primary"
                   >
                     <Download className="size-3.5" /> Download .md
                   </button>
@@ -129,26 +129,26 @@ export function ReportDialog({ scanId, repoName }: { scanId: string; repoName: s
 
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   <div className="rounded-md border border-abyss-3 bg-abyss-2 px-3 py-2.5">
-                    <div className="text-[11px] text-mist">Before → After</div>
+                    <div className="text-xs text-mist">Before → After</div>
                     <div className="mt-0.5 font-mono text-base font-medium text-vellum">
                       {summary.before_score ?? "—"} → {summary.after_score ?? summary.before_score ?? "—"}
                     </div>
                   </div>
                   <div className="rounded-md border border-abyss-3 bg-abyss-2 px-3 py-2.5">
-                    <div className="text-[11px] text-mist">Confirmed</div>
+                    <div className="text-xs text-mist">Confirmed</div>
                     <div className="mt-0.5 font-mono text-base font-medium text-vellum">
                       {summary.confirmed_findings}
                     </div>
                   </div>
                   <div className="rounded-md border border-abyss-3 bg-abyss-2 px-3 py-2.5">
-                    <div className="text-[11px] text-mist">Tier 1 · Tier 2</div>
+                    <div className="text-xs text-mist">Tier 1 · Tier 2</div>
                     <div className="mt-0.5 font-mono text-base font-medium text-vellum">
                       <span className="text-seaglass">{summary.tier_1_count}</span> ·{" "}
                       <span className="text-brass">{summary.tier_2_count}</span>
                     </div>
                   </div>
                   <div className="rounded-md border border-abyss-3 bg-abyss-2 px-3 py-2.5">
-                    <div className="text-[11px] text-mist">FPs filtered</div>
+                    <div className="text-xs text-mist">FPs filtered</div>
                     <div className="mt-0.5 font-mono text-base font-medium text-seaglass">
                       {summary.false_positives}
                     </div>

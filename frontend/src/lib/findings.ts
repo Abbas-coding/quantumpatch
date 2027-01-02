@@ -39,12 +39,12 @@ export function labelFor(key: Dimension, value: string) {
   if (key === "wave") return "Wave " + value;
   if (key === "tier")
     return value === "tier_1_auto"
-      ? "Tier 1 · auto"
+      ? "Automatic"
       : value === "tier_2c"
-        ? "Tier 2c · migrate"
+        ? "Needs a plan"
         : value === "tier_2a"
           ? TIER2A_LABEL
-          : "Tier 2 · review";
+          : "You review";
   if (key === "repo" || key === "algorithm") return value;
   return value.charAt(0).toUpperCase() + value.slice(1);
 }

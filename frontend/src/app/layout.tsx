@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Doto, IBM_Plex_Mono, Instrument_Sans } from "next/font/google";
+import { IBM_Plex_Mono, Instrument_Sans } from "next/font/google";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -8,13 +8,6 @@ const sans = Instrument_Sans({
   variable: "--font-text",
   subsets: ["latin"],
   axes: ["wdth"],
-});
-
-/** Display face: dot-matrix. The dots read as lattice points, the core idea of post-quantum crypto. */
-const display = Doto({
-  variable: "--font-dots",
-  subsets: ["latin"],
-  axes: ["ROND"],
 });
 
 /** Code, trace and file paths only. */
@@ -34,7 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${sans.variable} ${display.variable} ${mono.variable} h-full antialiased`}
+      className={`${sans.variable} ${mono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         <Providers>{children}</Providers>

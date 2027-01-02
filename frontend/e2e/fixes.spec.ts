@@ -83,7 +83,7 @@ test("the workspace menu leads to the page, which starts empty", async ({ page }
   expect((await answer).status()).toBe(200);
   await expect(link).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "Fixes & pull requests" })).toBeVisible();
-  await expect(page.getByText("No fixes yet.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No fixes yet" })).toBeVisible();
 });
 
 test("fixes are grouped by repository and each says where it stands", async ({ page }, info) => {
@@ -98,7 +98,7 @@ test("fixes are grouped by repository and each says where it stands", async ({ p
   ]);
 
   const ready = card(page, agent.title);
-  await expect(ready.getByText("Tier 2b · in-repo (beta)")).toBeVisible();
+  await expect(ready.getByText("Code change (beta)")).toBeVisible();
   await expect(ready.getByText("Beta: an AI wrote this change.", { exact: false })).toBeVisible();
   await expect(ready.getByRole("link", { name: "Give feedback" })).toHaveAttribute("href", /template=tier2_feedback\.yml$/);
   await expect(card(page, config.title).getByText("Preview: a rule-based change", { exact: false })).toBeVisible();

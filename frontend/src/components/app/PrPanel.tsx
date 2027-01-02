@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { motion, useReducedMotion } from "motion/react";
 import { ExternalLink, GitPullRequest, Loader2 } from "lucide-react";
 import type { GitHubPRResponse, ScanDetail } from "@/types";
 import { api } from "@/lib/api";
@@ -14,7 +13,6 @@ import { isVerified, repoSlug } from "@/lib/format";
 
 export function PrPanel({ scan }: { scan: ScanDetail }) {
   const qc = useQueryClient();
-  const reduce = useReducedMotion();
   const { run } = useWorkspaceAccess();
   const fixed = scan.after_score != null;
   const verified = scan.findings.filter(
@@ -38,13 +36,13 @@ export function PrPanel({ scan }: { scan: ScanDetail }) {
   const prUrl = pr.data?.pr_url ?? scan.pr_url;
 
   return (
-    <section aria-labelledby="ship-title" className="rounded-lg border border-abyss-3 bg-abyss-2/70 px-4 py-4 sm:px-5">
+    <section aria-labelledby="ship-title" className="rounded-lg border border-abyss-3 bg-abyss-2 px-4 py-4 sm:px-5">
       <h2 id="ship-title" className="text-base font-semibold">
-        Ship it
+        Export and open a pull request
       </h2>
       <p className="mt-1 max-w-[60ch] text-sm text-mist">
-        Export the inventory for compliance, then open a pull request with the verified patches.
-        Tier 2 code changes are submitted separately.
+        Download the inventory for an audit, or open a pull request with the verified fixes.
+        Changes that need review get their own pull requests.
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -56,23 +54,20 @@ export function PrPanel({ scan }: { scan: ScanDetail }) {
             onClick={() => pr.mutate()}
             disabled={!run || !fixed || pr.isPending || scan.status === "fixing"}
             title={fixed ? undefined : "Run auto-fix first"}
-            className="inline-flex items-center gap-2 rounded-md bg-vellum px-4 py-2.5 text-sm font-semibold text-abyss hover:bg-white disabled:cursor-not-allowed disabled:bg-abyss-3 disabled:text-mist"
+            className="qp-btn qp-btn-primary"
           >
             {pr.isPending ? <Loader2 className="size-4 animate-spin" /> : <GitPullRequest className="size-4" />}
-            {pr.isPending ? "Opening pull request…" : "Open Tier 1 and inventory PR"}
+            {pr.isPending ? "Opening pull request…" : "Open pull request"}
           </button>
         )}
       </div>
-      {!fixed && !prUrl && <p className="mt-2 text-xs text-mist">Run auto-fix first so the PR only carries verified patches.</p>}
+      {!fixed && !prUrl && <p className="mt-2 text-xs text-mist">Run auto-fix first so the pull request only contains checked changes.</p>}
 
       {prUrl && (
-        <motion.a
+        <a
           href={prUrl}
           target="_blank"
           rel="noreferrer"
-          initial={reduce ? false : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
           className="group mt-4 flex items-center gap-4 rounded-lg border border-seaglass/35 bg-seaglass/[0.06] px-4 py-3.5 hover:border-seaglass/60"
         >
           <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-seaglass/15">
@@ -89,7 +84,7 @@ export function PrPanel({ scan }: { scan: ScanDetail }) {
             </span>
           </span>
           <ExternalLink className="size-4 shrink-0 text-mist group-hover:text-vellum" />
-        </motion.a>
+        </a>
       )}
     </section>
   );
