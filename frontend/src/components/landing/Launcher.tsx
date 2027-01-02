@@ -8,6 +8,7 @@ import { PRESET_REPOS } from "@/lib/mockData";
 import { rememberRepo } from "@/lib/pendingRepo";
 import { toastError } from "@/app/providers";
 
+const INPUT_ID = "repo-url";
 const GITHUB_REPO = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/;
 
 /** Returns a canonical https://github.com/owner/repo URL, or null if it isn't one. */
@@ -16,8 +17,8 @@ export function normalizeRepoUrl(input: string): string | null {
   return m ? `https://github.com/${m[1]}/${m[2]}` : null;
 }
 
-/** The landing page's scan form: paste a repository, or try a sample. `prominent` is the large one on a blue panel. */
-export function Launcher({ inputId, prominent = false }: { inputId: string; prominent?: boolean }) {
+/** The landing page's scan form: paste a repository, or try a sample. */
+export function Launcher() {
   const router = useRouter();
   const errorId = useId();
   const hintId = useId();
@@ -53,7 +54,7 @@ export function Launcher({ inputId, prominent = false }: { inputId: string; prom
           ? "That doesn’t look like a GitHub repository. Use github.com/owner/repo."
           : "Paste a GitHub repository address to scan.",
       );
-      document.getElementById(inputId)?.focus();
+      document.getElementById(INPUT_ID)?.focus();
       return;
     }
     setError(null);
@@ -63,14 +64,14 @@ export function Launcher({ inputId, prominent = false }: { inputId: string; prom
   const busy = pending !== null;
 
   return (
-    <div className={prominent ? "lp-on-blue" : "max-w-2xl"}>
+    <div className="lp-on-blue">
       <form onSubmit={onSubmit} noValidate aria-busy={busy}>
-        <label htmlFor={inputId} className={prominent ? "sr-only" : "mb-2 block text-sm font-medium"}>
+        <label htmlFor={INPUT_ID} className="sr-only">
           GitHub repository
         </label>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
-            id={inputId}
+            id={INPUT_ID}
             name="repo_url"
             type="url"
             inputMode="url"
@@ -86,11 +87,7 @@ export function Launcher({ inputId, prominent = false }: { inputId: string; prom
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : hintId}
             disabled={busy}
-            className={`w-full min-w-0 shrink-0 rounded-lg border px-4 font-mono sm:w-auto sm:flex-1 sm:shrink ${
-              prominent
-                ? "h-12 border-transparent bg-white text-base text-abyss aria-invalid:border-abyss sm:text-lg"
-                : "h-12 border-mist/50 bg-abyss-2 text-base aria-invalid:border-breach"
-            }`}
+            className="h-12 w-full min-w-0 shrink-0 rounded-lg border border-transparent bg-white px-4 font-mono text-base text-abyss aria-invalid:border-abyss sm:w-auto sm:flex-1 sm:shrink sm:text-lg"
           />
           <button type="submit" className="qp-btn qp-btn-primary h-12 px-6 text-base" disabled={busy}>
             {pending === "custom" && <LoaderCircle className="size-4 animate-spin" aria-hidden />}
@@ -98,21 +95,21 @@ export function Launcher({ inputId, prominent = false }: { inputId: string; prom
           </button>
         </div>
         {error ? (
-          <p id={errorId} role="alert" className={`mt-2 text-sm ${prominent ? "font-semibold" : "text-breach"}`}>
+          <p id={errorId} role="alert" className="mt-2 text-sm font-semibold">
             {error}
           </p>
         ) : (
-          <p id={hintId} className={`mt-2 text-sm ${prominent ? "" : "text-mist"}`}>
+          <p id={hintId} className="mt-2 text-sm">
             Scanning only reads your code. It works without an AI key.
           </p>
         )}
       </form>
       <div
-        className={`flex flex-wrap items-center gap-2 text-sm ${prominent ? "mt-3" : "mt-4"}`}
+        className="mt-3 flex flex-wrap items-center gap-2 text-sm"
         role="group"
         aria-label="Try a sample repository"
       >
-        <span className={`mr-1 w-full sm:w-auto ${prominent ? "" : "text-mist"}`}>No repository handy? Scan a sample:</span>
+        <span className="mr-1 w-full sm:w-auto">No repository handy? Scan a sample:</span>
         {PRESET_REPOS.map((p) => (
           <button
             key={p.url}

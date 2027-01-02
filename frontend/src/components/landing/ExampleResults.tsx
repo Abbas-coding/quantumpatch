@@ -5,7 +5,6 @@ import { Tabs } from "radix-ui";
 type Line = { n?: number; text: string; kind?: "hit" | "del" | "add" };
 type Example = {
   id: string;
-  algorithm: string;
   file: string;
   state: "review" | "auto" | "plan" | "safe";
   risk: string;
@@ -26,13 +25,12 @@ const STATE = {
 const EXAMPLES: Example[] = [
   {
     id: "rsa",
-    algorithm: "RSA-2048",
     file: "introduction/views.py:388",
     state: "review",
     risk: "Critical",
-    what: "Login tokens signed with RSA",
-    why: "A quantum computer could work out the signing key and create valid logins for anyone.",
-    action: "Move to ML-DSA-65, the NIST standard. Every service that checks these tokens has to change too, so you get a proposed change to review. It is never applied on its own.",
+    what: "Login tokens",
+    why: "A quantum computer could fake a login for anyone.",
+    action: "Other services check these tokens too, so you get a suggested change to review first.",
     code: [
       { n: 386, text: "def issue_token(payload):" },
       { n: 387, text: "    private_key = rsa.generate_private_key(", kind: "hit" },
@@ -43,13 +41,12 @@ const EXAMPLES: Example[] = [
   },
   {
     id: "md5",
-    algorithm: "MD5",
     file: "introduction/views.py:214",
     state: "auto",
     risk: "High",
-    what: "Password reset links built on MD5",
-    why: "MD5 is already broken today, and this value is what lets someone take over an account.",
-    action: "Replace it with SHA-256. The change is checked, the file is scanned again, and the edit is undone if either step fails.",
+    what: "Password reset links",
+    why: "These links use an old method that is already broken, so an attacker could take over an account.",
+    action: "It is replaced with a modern method, ready for you to approve.",
     code: [
       { n: 212, text: "def gen_reset_token(email):" },
       { n: 213, text: "    raw = (email + str(time.time())).encode()" },
@@ -59,13 +56,12 @@ const EXAMPLES: Example[] = [
   },
   {
     id: "password",
-    algorithm: "MD5",
     file: "introduction/views.py:212",
     state: "plan",
     risk: "High",
-    what: "Stored passwords hashed with MD5",
-    why: "The hashes are easy to crack if the database leaks. But swapping the algorithm would lock every user out.",
-    action: "QuantumPatch refuses the quick swap. It gives you a migration plan: store a stronger hash the next time each person signs in, then retire the old one.",
+    what: "Stored passwords",
+    why: "They are easy to crack if the database leaks, but a quick swap would lock every user out.",
+    action: "You get a step-by-step plan that upgrades each password the next time its owner signs in.",
     code: [
       { n: 212, text: "hashed = hashlib.md5(password.encode()).hexdigest()", kind: "hit" },
       { n: 213, text: "if hashed == user.password_hash:" },
@@ -74,13 +70,12 @@ const EXAMPLES: Example[] = [
   },
   {
     id: "etag",
-    algorithm: "MD5",
     file: "introduction/static_cache.py:8",
     state: "safe",
     risk: "None",
-    what: "A cache label for public files",
-    why: "MD5 is only used to name public files here. Nothing secret depends on it.",
-    action: "Nothing to do. It is set aside with the reason, so you can check the decision.",
+    what: "Labels for public files",
+    why: "It looks risky, but nothing secret depends on it here.",
+    action: "Nothing. It is set aside, with the reason.",
     code: [{ n: 8, text: "etag = hashlib.md5(file_bytes).hexdigest()" }],
   },
 ];
@@ -105,21 +100,16 @@ export function ExampleResults() {
             className="flex w-full flex-col justify-start border-abyss-3 px-4 py-3.5 text-left -outline-offset-2 hover:bg-abyss-3/40 data-[state=active]:bg-abyss-3/70 lg:border-b lg:px-5 lg:py-4 lg:last:border-b-0"
           >
             <span className="flex flex-col items-baseline justify-between gap-x-3 sm:flex-row">
-              <span className="font-medium">{e.algorithm}</span>
+              <span className="font-medium">{e.what}</span>
               <span className={`text-sm ${STATE[e.state].tone}`}>{STATE[e.state].label}</span>
             </span>
-            <span className="mt-0.5 block text-sm text-mist">{e.what}</span>
+            <span className="mt-0.5 block text-sm text-mist">Risk: {e.risk}</span>
           </Tabs.Trigger>
         ))}
       </Tabs.List>
       {EXAMPLES.map((e) => (
         <Tabs.Content key={e.id} value={e.id} data-play="run" className="min-w-0 p-5 -outline-offset-2 sm:p-7 lg:min-h-[23rem]">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h3 className="text-xl font-semibold tracking-tight">{e.what}</h3>
-            <p className="text-sm text-mist">
-              Risk: <span className="text-vellum">{e.risk}</span>
-            </p>
-          </div>
+          <h3 className="text-xl font-semibold tracking-tight">{e.what}</h3>
           <p className="mt-1 font-mono text-sm break-all text-mist">{e.file}</p>
           <pre
             tabIndex={0}

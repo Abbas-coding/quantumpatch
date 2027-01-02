@@ -260,23 +260,6 @@ body {
 .lp-on-blue input::placeholder { color: #5a6580; }
 .lp-on-blue :focus-visible { outline-color: var(--color-abyss); }
 
-/* The old algorithm is struck out as its row scrolls in (where the browser can do it). */
-.lp-old {
-  background: linear-gradient(var(--color-breach), var(--color-breach)) 0 54% / 100% 0.09em no-repeat;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .lp-old {
-      animation: lp-strike linear both;
-      animation-timeline: view();
-      animation-range: entry 60% cover 24%;
-    }
-  }
-}
-@keyframes lp-strike { from { background-size: 0 0.09em; } to { background-size: 100% 0.09em; } }
-
 /* Play once when the element appears. */
 .lp-grow { transform-origin: left; }
 [data-play="run"] .lp-wipe { animation: lp-reveal 0.6s 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }

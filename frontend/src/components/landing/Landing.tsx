@@ -11,12 +11,10 @@ import { display } from "./font";
 const REPO = "https://github.com/Abbas-coding/quantumpatch";
 const DOCS = `${REPO}/blob/main/docs`;
 
-const CHANGES = [
-  { from: "MD5, SHA-1", to: "SHA-256", how: "Fixed for you", note: "Unless stored data depends on it" },
-  { from: "DES, 3DES", to: "AES-256-GCM", how: "Fixed for you", note: "Unless stored data depends on it" },
-  { from: "TLS 1.2 and older", to: "TLS 1.3", how: "Fixed for you", note: "In code and settings it can check" },
-  { from: "RSA, ECDSA signatures", to: "ML-DSA", how: "You review", note: "Every verifier has to change too" },
-  { from: "ECDH, DH key exchange", to: "ML-KEM", how: "You review", note: "Both sides have to support it" },
+const PROMISES = [
+  { title: "Most urgent first", text: "You always know what to fix next, and why it matters." },
+  { title: "Fixes are checked", text: "Every automatic fix is checked and scanned again. If something is wrong, it is undone." },
+  { title: "You stay in control", text: "Fixes arrive as a pull request. Nothing is merged until you approve it." },
 ];
 
 const wrap = "w-full px-4 sm:px-[4vw]";
@@ -74,31 +72,19 @@ export function Landing() {
           <div className="lp-hero-panel relative w-full max-w-[46rem] self-center rounded-2xl bg-signal p-5 text-abyss sm:-mt-[min(2.5svh,1.1vw)] sm:px-6">
             <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">Scan your GitHub repository</h2>
             <p className="mt-0.5 mb-3 text-sm text-pretty">
-              Find encryption that quantum computers could break, see what to fix first, and get a pull request.
+              Find weak encryption, see what to fix first, and get fixes ready for your review.
             </p>
-            <Launcher inputId="repo-url" prominent />
+            <Launcher />
           </div>
         </section>
         <Story />
-
-        <section aria-labelledby="start-title" className="bg-seaglass text-abyss">
-          <div className={`${wrap} grid items-end gap-x-[6vw] gap-y-12 py-14 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,40rem)]`}>
-            <h2 id="start-title" className={h2}>
-              See what your code uses
-            </h2>
-            <div className="rounded-xl bg-abyss p-5 text-vellum sm:p-8">
-              <Launcher inputId="repo-url-end" />
-            </div>
-          </div>
-        </section>
 
         <section id="how" aria-labelledby="how-title" className={`${wrap} pt-20 sm:pt-28`}>
           <h2 id="how-title" className={h2}>
             Every problem, with a clear next step
           </h2>
           <p className="mt-6 mb-10 max-w-[60ch] text-lg text-pretty text-mist">
-            You get one list, most urgent first, and a clear answer for each: fixed for you, yours to review, or nothing
-            to worry about. This is sample data.{" "}
+            A few examples from a sample project.{" "}
             <Link href="/demo" className={textLink}>
               Open the full demo
             </Link>
@@ -106,46 +92,27 @@ export function Landing() {
           <ExampleResults />
         </section>
 
-        <section aria-labelledby="change-title" className={`${wrap} pt-20 sm:pt-28`}>
-          <h2 id="change-title" className={h2}>
-            What changes in your code
-          </h2>
-          <table className="mt-10 w-full text-left">
-            <caption className="sr-only">What QuantumPatch replaces, and how</caption>
-            <thead className="sr-only">
-              <tr>
-                <th scope="col">Found</th>
-                <th scope="col">Replaced with</th>
-                <th scope="col">How</th>
-              </tr>
-            </thead>
-            <tbody>
-              {CHANGES.map((c) => (
-                <tr key={c.from} className="lp-swap grid gap-x-8 border-t border-abyss-3 py-5 sm:py-7 lg:table-row lg:py-0">
-                  <th scope="row" className="lp-display text-[clamp(1.5rem,3.3vw,3.75rem)] leading-none lg:py-7 lg:pr-8">
-                    <span className="lp-old">{c.from}</span>
-                  </th>
-                  <td className="lp-display pt-1 text-[clamp(1.5rem,3.3vw,3.75rem)] leading-none whitespace-nowrap text-seaglass lg:py-7 lg:pr-8">
-                    {c.to}
-                  </td>
-                  <td className="pt-3 align-middle lg:py-7">
-                    <span className={c.how === "You review" ? "text-brass" : "text-seaglass"}>{c.how}</span>
-                    <span className="mt-0.5 block text-sm text-mist">{c.note}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="mt-4 grid gap-x-[6vw] gap-y-5 border-t border-abyss-3 pt-8 text-lg text-pretty text-mist lg:grid-cols-2">
-            <p>
-              Every automatic fix has to pass a syntax check and a second scan, or it is undone. If a change could lock
-              users out or break another system, you get a plan instead.
-            </p>
-            <p>
-              In our{" "}
-              <a href={`${REPO}/blob/main/packages/engine/benchmarks/README.md`} className={textLink}>public benchmark</a>{" "}
-              it finds 97% of known problems, and 78% of what it reports is real. No scanner finds everything, so{" "}
-              <a href={`${DOCS}/results.md`} className={textLink}>learn how to read your results</a>.
+        <section aria-label="What you can count on" className={`${wrap} pt-20 sm:pt-28`}>
+          <ul>
+            {PROMISES.map((p) => (
+              <li
+                key={p.title}
+                className="grid items-baseline gap-x-[4vw] gap-y-2 border-t border-abyss-3 py-7 sm:py-9 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
+              >
+                <h2 className="lp-display text-[clamp(1.9rem,4.6vw,5rem)] leading-none text-balance">{p.title}</h2>
+                <p className="max-w-[44ch] text-lg text-pretty text-mist">{p.text}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-abyss-3 pt-8">
+            <a href="#launch" className="qp-btn qp-btn-primary h-12 px-6 text-base">
+              Scan your repository
+            </a>
+            <p className="text-mist">
+              No scanner finds everything.{" "}
+              <a href={`${REPO}/blob/main/packages/engine/benchmarks/README.md`} className={textLink}>
+                See how this one performs
+              </a>
             </p>
           </div>
         </section>
@@ -160,11 +127,9 @@ export function Landing() {
                 <CopyCommand command="uvx quantumpatch scan ." />
               </div>
               <p className="max-w-[60ch] text-lg text-pretty">
-                The same scan runs in your terminal, with no account and no AI, so your code never leaves your machine. Add it to your{" "}
-                <a href={`${DOCS}/ci.md`} className="font-medium underline underline-offset-4">CI checks</a>, or use it from an{" "}
-                <a href={`${REPO}/blob/main/packages/mcp/README.md`} className="font-medium underline underline-offset-4">AI assistant</a>. It
-                reads Python, JavaScript, TypeScript, Go, Java, Kotlin, C#, C, C++, PHP and Ruby, plus nginx, Terraform,
-                Kubernetes, certificates and dependency files.
+                The same scan, with no account and no AI, so your code never leaves your machine. See{" "}
+                <a href={`${DOCS}/README.md`} className="font-medium underline underline-offset-4">the guides</a> for supported
+                languages and automatic checks.
               </p>
             </div>
           </div>

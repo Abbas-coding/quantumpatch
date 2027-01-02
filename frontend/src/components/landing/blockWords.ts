@@ -164,9 +164,9 @@ export function createBlockWords(
 
     // The years race past while the scene scrolls in.
     const word = swap
-      ? mask(cols < 100 ? "RSA" : "RSA-2048")
+      ? mask(cols < 100 ? "RISK" : "AT RISK")
       : mask(String(years.from + Math.round((years.to - years.from) * clamp((f - 0.06) / 0.36))));
-    const next = swap ? mask(cols < 100 ? "ML-KEM" : "ML-KEM-768") : null;
+    const next = swap ? mask(cols < 100 ? "SAFE" : "SECURE") : null;
     const front = (f - 0.4) * 2.6 - 0.1;
 
     for (let i = 0; i < n; i++) {

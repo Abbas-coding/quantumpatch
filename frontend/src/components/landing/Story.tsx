@@ -102,19 +102,19 @@ export function Story() {
         <Scene long="h-[130svh]">
           <h2 className={say}>Today’s encryption has an end date.</h2>
           <p className={more}>
-            A large enough quantum computer could break RSA and elliptic-curve encryption. US guidance plans to stop
-            allowing both after 2035 (
+            A large enough quantum computer could break much of the encryption that protects logins, payments and private
+            data. US guidance plans to retire the most common kinds after 2035 (
             <a className="text-signal underline underline-offset-4" href="https://csrc.nist.gov/pubs/ir/8547/ipd">
-              NIST IR 8547
+              see the plan
             </a>
-            ), and replacing them across a codebase takes time.
+            ), and changing them takes time.
           </p>
         </Scene>
         <Scene long="h-[150svh]">
-          <h2 className={say}>The replacements are ready.</h2>
+          <h2 className={say}>Stronger protection is ready.</h2>
           <p className={more}>
-            ML-KEM and ML-DSA are published standards, designed to resist quantum computers. QuantumPatch shows you
-            where your code needs them.
+            New standards built to resist quantum computers already exist. QuantumPatch shows you where your code needs
+            them.
           </p>
         </Scene>
       </div>

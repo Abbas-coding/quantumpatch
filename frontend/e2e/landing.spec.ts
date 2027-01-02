@@ -28,7 +28,7 @@ test("the sample findings work with the keyboard", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("tab", { name: /Login tokens/ }).focus();
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("heading", { name: "Password reset links built on MD5" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Password reset links" })).toBeVisible();
 });
 
 test("the landing page fits a phone", async ({ page }) => {

@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Web app:** a short explanation of waves and tiers next to the findings.
 
 ### Changed
-- **Web app:** a new landing page. The scan form is the focus of the first screen, in front of a headline that says what the product does. Two short scenes explain why it matters, as still pictures for people who turn off motion. The loading screen and WebGL scene are gone.
+- **Web app:** a new landing page. The scan form is the focus of the first screen, in front of a headline that says what the product does, and the page explains the rest in plain words. Two short scenes explain why it matters, as still pictures for people who turn off motion. The loading screen and WebGL scene are gone.
 - **Web app:** plain labels such as "Automatic", "You review" and "Needs a plan" in place of tier numbers, a navy theme with one accent colour, one button style and larger small text.
 - **Web app:** a report starts with the score, the counts and the next step. Long lists of findings are grouped by file, and can be grouped by algorithm.
 - **Web app:** plainer names, such as **Scan log** (was Agent trace) and **Ask a question** (was PQC Advisor), and a simpler TLS page.
