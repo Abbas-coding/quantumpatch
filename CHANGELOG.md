@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   only read that repository, from the GitHub App installation connected to the organization (or the server's
   `GITHUB_BOT_TOKEN`). Only on plans that include private repositories. If the clone fails, the scan says what is
   missing.
+- **Rust:** `.rs` files are scanned, as syntax trees with the parsers installed. Finds quantum-vulnerable and weak cryptography from RustCrypto, the dalek crates, `ring`, `aws-lc-rs`, `openssl`, `hpke`, `jsonwebtoken` and others, also in macro arguments. Inline tests (`#[cfg(test)]`) count as test code. Findings are reported only: there are no automatic fixes for Rust yet.
+
+### Changed
+- `benches/` folders and Rust's `tests.rs` / `*_test.rs` files count as test code.
 
 ## [0.1.0] - 2026-12-23
 

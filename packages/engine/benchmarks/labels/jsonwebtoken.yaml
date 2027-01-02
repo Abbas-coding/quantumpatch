@@ -1,0 +1,2074 @@
+repo: jsonwebtoken
+findings:
+  - file: examples/ed25519.rs
+    line: 2
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 16
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 21
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 25
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 30
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 32
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 47
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 52
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 56
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 68
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: examples/ed25519.rs
+    line: 71
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: src/algorithms.rs
+    line: 12
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/algorithms.rs
+    line: 26
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 27
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 28
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 29
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 30
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 31
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 33
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 34
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 52
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/algorithms.rs
+    line: 54
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/algorithms.rs
+    line: 82
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 83
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 84
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 85
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 86
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 87
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 88
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 89
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 90
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 101
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 102
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 103
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 104
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 105
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 106
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 107
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 108
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/algorithms.rs
+    line: 125
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: src/algorithms.rs
+    line: 126
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: src/algorithms.rs
+    line: 127
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: src/algorithms.rs
+    line: 128
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: src/algorithms.rs
+    line: 129
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: src/algorithms.rs
+    line: 130
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 2
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 10
+    algorithm: ECDSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 11
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 26
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 83
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 83
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 84
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 84
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 86
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 86
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 87
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/ecdsa.rs
+    line: 87
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/eddsa.rs
+    line: 19
+    algorithm: Ed25519
+    verdict: real
+    why: "signs, verifies or loads a key with Ed25519"
+  - file: src/crypto/aws_lc/eddsa.rs
+    line: 33
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/eddsa.rs
+    line: 51
+    algorithm: Ed25519
+    verdict: real
+    why: "signs, verifies or loads a key with Ed25519"
+  - file: src/crypto/aws_lc/eddsa.rs
+    line: 60
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 4
+    algorithm: ECDSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 16
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 22
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 42
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 42
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 43
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 43
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 47
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 64
+    algorithm: Ed25519
+    verdict: real
+    why: "signs, verifies or loads a key with Ed25519"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 87
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 87
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 88
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 88
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 89
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 90
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 91
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 92
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 93
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 94
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 95
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 109
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 109
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 110
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 110
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 111
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 112
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 113
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 114
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 115
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 116
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/mod.rs
+    line: 117
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 2
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 13
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 19
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 29
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 33
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 114
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 114
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 115
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 115
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 116
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 116
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 117
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 117
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 118
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 118
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 119
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 119
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 121
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 121
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 122
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 122
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 123
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 123
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 124
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 124
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 125
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 125
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 126
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/aws_lc/rsa.rs
+    line: 126
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/mod.rs
+    line: 54
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/mod.rs
+    line: 136
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/mod.rs
+    line: 139
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 2
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 8
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 12
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 83
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 83
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 84
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 84
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 86
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 86
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 87
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/rust_crypto/ecdsa.rs
+    line: 87
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/eddsa.rs
+    line: 7
+    algorithm: Ed25519
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/rust_crypto/eddsa.rs
+    line: 20
+    algorithm: Ed25519
+    verdict: real
+    why: "signs, verifies or loads a key with Ed25519"
+  - file: src/crypto/rust_crypto/eddsa.rs
+    line: 34
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/eddsa.rs
+    line: 47
+    algorithm: Ed25519
+    verdict: real
+    why: "signs, verifies or loads a key with Ed25519"
+  - file: src/crypto/rust_crypto/eddsa.rs
+    line: 65
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 7
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 8
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 18
+    algorithm: ECDSA
+    verdict: noise
+    why: "an import"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 24
+    algorithm: RSA
+    verdict: real
+    why: "signs, verifies or loads a key with RSA"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 31
+    algorithm: RSA
+    verdict: real
+    why: "signs, verifies or loads a key with RSA"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 41
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 42
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 53
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 54
+    algorithm: ECDSA
+    verdict: real
+    why: "signs, verifies or loads a key with ECDSA"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 74
+    algorithm: Ed25519
+    verdict: real
+    why: "signs, verifies or loads a key with Ed25519"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 96
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 96
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 97
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 97
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 98
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 99
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 100
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 101
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 102
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 103
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 104
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 118
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 118
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 119
+    algorithm: ECDSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 119
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 120
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 121
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 122
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 123
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 124
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 125
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/mod.rs
+    line: 126
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 2
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 5
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 32
+    algorithm: RSA
+    verdict: real
+    why: "signs, verifies or loads a key with RSA"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 35
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 38
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 53
+    algorithm: RSA
+    verdict: real
+    why: "signs, verifies or loads a key with RSA"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 59
+    algorithm: RSA
+    verdict: real
+    why: "signs, verifies or loads a key with RSA"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 120
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 122
+    algorithm: RSA-Signature
+    verdict: real
+    why: "signs, verifies or loads a key with RSA-Signature"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 135
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 136
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 137
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 138
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 139
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 140
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 142
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 143
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 144
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 145
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 146
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/crypto/rust_crypto/rsa.rs
+    line: 147
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/decoding.rs
+    line: 52
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 114
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 126
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 136
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 144
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 156
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 185
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/decoding.rs
+    line: 221
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/decoding.rs
+    line: 222
+    algorithm: RSA
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/decoding.rs
+    line: 225
+    algorithm: ECDSA
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/encoding.rs
+    line: 59
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/encoding.rs
+    line: 60
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/encoding.rs
+    line: 75
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/encoding.rs
+    line: 86
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/encoding.rs
+    line: 106
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/encoding.rs
+    line: 111
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/encoding.rs
+    line: 139
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/errors.rs
+    line: 43
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/errors.rs
+    line: 47
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/errors.rs
+    line: 142
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/header.rs
+    line: 191
+    algorithm: SHA-1
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/header.rs
+    line: 385
+    algorithm: Ed25519
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/header.rs
+    line: 386
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 162
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 164
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 187
+    algorithm: SHA-1
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 188
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 192
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 207
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 208
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 209
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 210
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 211
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 212
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 213
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 214
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 217
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 218
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 230
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 231
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 232
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 233
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 234
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 235
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 236
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 237
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 238
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 251
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 252
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 253
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 254
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 255
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 256
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 257
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 258
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 259
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 314
+    algorithm: SHA-1
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 341
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 342
+    algorithm: ECDSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 345
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 346
+    algorithm: ECDSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 348
+    algorithm: ECDSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 349
+    algorithm: ECDSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 374
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 378
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 380
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 383
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 386
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 390
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 394
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/jwk.rs
+    line: 459
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 509
+    algorithm: RSA
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 510
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: src/jwk.rs
+    line: 583
+    algorithm: RSA
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 631
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 798
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: src/jwk.rs
+    line: 799
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: src/jwk.rs
+    line: 838
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 839
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 840
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 841
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 842
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 843
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 844
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 845
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 846
+    algorithm: Ed25519
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/jwk.rs
+    line: 873
+    algorithm: RSA
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 876
+    algorithm: RSA
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 878
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 879
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 888
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: src/jwk.rs
+    line: 891
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: src/jwk.rs
+    line: 893
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 894
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 908
+    algorithm: Ed25519
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jwk.rs
+    line: 909
+    algorithm: Ed25519
+    verdict: noise
+    why: "the algorithm's name; the call next to it or the crate's own type is the use"
+  - file: src/jws.rs
+    line: 35
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 3
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 16
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 18
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 35
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 37
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 61
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 62
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/pem/decoder.rs
+    line: 68
+    algorithm: RSA
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: src/pem/decoder.rs
+    line: 185
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: src/pem/decoder.rs
+    line: 209
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: tests/dangerous.rs
+    line: 22
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/dangerous.rs
+    line: 39
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 27
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 27
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 29
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 29
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 41
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 41
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 46
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 47
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 65
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 67
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 72
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 73
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 93
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 95
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 100
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 101
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 121
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 125
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 131
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 133
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 139
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 158
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 160
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 165
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 166
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 180
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 181
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 186
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/mod.rs
+    line: 189
+    algorithm: JWT-ES256
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/private_ecdsa_key.pem
+    line: 1
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/private_jwtio.pem
+    line: 1
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/private_jwtio_pkcs8.pem
+    line: 1
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/public_ecdsa_key.pem
+    line: 1
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/ecdsa/public_jwtio.pem
+    line: 1
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 27
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 29
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 41
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 46
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 47
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 65
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 67
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 72
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 73
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 92
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 94
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 99
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 100
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 129
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 131
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 137
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 150
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 152
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 173
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 175
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/mod.rs
+    line: 195
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/private_ed25519_key.pem
+    line: 1
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/eddsa/public_ed25519_key.pem
+    line: 1
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: tests/header/cert_chain.pem
+    line: 1
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "test code"
+  - file: tests/header/cert_chain.pem
+    line: 1
+    algorithm: SHA-1
+    verdict: noise
+    why: "test code"
+  - file: tests/header/cert_chain.pem
+    line: 30
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "test code"
+  - file: tests/header/cert_chain.pem
+    line: 30
+    algorithm: SHA-1
+    verdict: noise
+    why: "test code"
+  - file: tests/header/cert_chain.pem
+    line: 60
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "test code"
+  - file: tests/header/cert_chain.pem
+    line: 60
+    algorithm: SHA-1
+    verdict: noise
+    why: "test code"
+  - file: tests/hmac.rs
+    line: 236
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/hmac.rs
+    line: 247
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/hmac.rs
+    line: 261
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/lib.rs
+    line: 2
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/certificate_jwtio.crt
+    line: 1
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/certificate_jwtio.csr
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/certificate_rsa_key_pkcs1.crt
+    line: 1
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/certificate_rsa_key_pkcs1.csr
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/certificate_rsa_key_pkcs8.crt
+    line: 1
+    algorithm: RSA-Signature
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/certificate_rsa_key_pkcs8.csr
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 14
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 15
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 16
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 17
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 18
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 19
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 39
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 44
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 53
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 71
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 76
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 85
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 100
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 102
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 123
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 127
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 136
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 159
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 161
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 166
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 167
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 186
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 190
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 195
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 197
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 203
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 225
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 230
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 238
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 254
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 255
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 257
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/mod.rs
+    line: 260
+    algorithm: JWT-RS256
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/private_jwtio.pem
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/private_rsa_key_pkcs1.pem
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/private_rsa_key_pkcs8.pem
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/public_jwtio.pem
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/public_rsa_key_pkcs1.pem
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: tests/rsa/public_rsa_key_pkcs8.pem
+    line: 1
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+# Not counted: `$signing_key::from_pkcs8_der` in the macro bodies and UnparsedPublicKey::new(algorithm, ..),
+# whose algorithm is picked where the macro is called, and components made from a key that is already loaded.
