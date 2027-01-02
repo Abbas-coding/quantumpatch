@@ -67,7 +67,8 @@ export function codeCells(cols: number, rows: number, replaced: boolean): Cells 
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
 export type BlockWords = {
-  resize(): void;
+  /** `top` and `bottom` bound the free space above the caption, where the word has to fit. */
+  resize(top: number, bottom: number): void;
   /** `at` is the place in the story: 0–1 the date, 1–2 the replacement. `keep` is the caption, which stays dark. */
   draw(at: number, keep: DOMRect[]): void;
 };
@@ -96,8 +97,10 @@ export function createBlockWords(
   let hash = new Float32Array(0), drawn = new Int16Array(0);
   let before: Uint8Array = new Uint8Array(0), after = before;
   const masks = new Map<string, Uint8Array>();
+  let free = { top: 0, bottom: 0 };
 
-  function resize() {
+  function resize(top: number, bottom: number) {
+    free = { top, bottom };
     const box = canvas.parentElement!.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     [cw, ch] = box.width < 640 ? [5, 8] : box.width < 1600 ? [9, 14] : [11, 17];
@@ -130,19 +133,26 @@ export function createBlockWords(
     });
   }
 
-  /** Which blocks a word covers, set as large as fits in the upper part of the screen. */
+  /** Which blocks a word covers, set as large as fits in the free space above the caption. */
   function mask(text: string): Uint8Array {
     const hit = masks.get(text);
     if (hit) return hit;
     const out = new Uint8Array(cols * rows);
     sctx!.setTransform(1, 0, 0, 1, 0, 0);
     sctx!.font = `800 100px ${family}`;
-    const px = Math.min(((cols * cw * 0.92) / sctx!.measureText(text).width) * 100, rows * ch * 0.5);
+    // Capitals and digits are about 0.72 of the font size tall.
+    const px = Math.min(
+      ((cols * cw * 0.92) / sctx!.measureText(text).width) * 100,
+      rows * ch * 0.5,
+      Math.max(60, free.bottom - free.top) / 0.72,
+    );
+    const half = px * 0.36;
+    const middle = Math.max(free.top + half, Math.min(rows * ch * 0.35, free.bottom - half));
     stencil.width = cols;
     stencil.height = rows;
     sctx!.setTransform(1 / cw, 0, 0, 1 / ch, 0, 0);
     sctx!.font = `800 ${px}px ${family}`;
-    sctx!.fillText(text, cols * cw * 0.04, rows * ch * 0.35 + px * 0.36);
+    sctx!.fillText(text, cols * cw * 0.04, middle + half);
     const data = sctx!.getImageData(0, 0, cols, rows).data;
     for (let i = 0; i < out.length; i++) out[i] = data[i * 4 + 3] > 120 ? 1 : 0;
     masks.set(text, out);

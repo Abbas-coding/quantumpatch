@@ -7,7 +7,7 @@ const never = () => () => {};
 const thisYear = () => new Date().getFullYear();
 const CUTOFF = 2035;
 
-const say = "lp-display text-[clamp(2.1rem,5.4vw,5.5rem)] leading-[0.95] text-balance";
+const say = "lp-display text-[clamp(2.1rem,min(5.4vw,11svh),5.5rem)] leading-[0.95] text-balance";
 const more = "mt-4 max-w-[58ch] text-pretty text-vellum/85 sm:text-lg";
 
 function Scene({ long, children }: { long: string; children: ReactNode }) {
@@ -60,7 +60,12 @@ export function Story() {
       const nowSize = `${parent.clientWidth}x${parent.clientHeight}`;
       if (nowSize !== size) {
         size = nowSize;
-        words!.resize();
+        // The free space runs from under the page header to above the taller caption, as they sit while pinned.
+        const header = document.querySelector("header")?.offsetHeight ?? 0;
+        const caption = Math.min(
+          ...quiet.map((q) => parent.clientHeight - parseFloat(getComputedStyle(q.parentElement!).paddingBottom) - q.offsetHeight),
+        );
+        words!.resize(header + 16, caption - 32);
       }
       const goal = place();
       const gap = goal - at;

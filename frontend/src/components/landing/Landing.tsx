@@ -23,7 +23,7 @@ const textLink = "text-signal underline decoration-signal/40 underline-offset-4 
 
 export function Landing() {
   return (
-    <div className={display.variable}>
+    <div className={`lp-page ${display.variable}`}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-abyss-2 focus:px-4 focus:py-2"
