@@ -60,7 +60,7 @@ export function CodeBlock({
   }, [code, lang, startLine, highlightLines]);
 
   return (
-    <div className={`qp-code overflow-x-auto font-mono text-[13px] leading-6 ${className}`}>
+    <div className={`qp-code overflow-x-auto font-mono text-sm leading-6 ${className}`}>
       {html ? (
         <div dangerouslySetInnerHTML={{ __html: html }} />
       ) : (

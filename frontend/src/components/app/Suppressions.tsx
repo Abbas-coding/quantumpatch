@@ -26,7 +26,7 @@ export function Suppressions() {
   if (suppressionsQ.isError) return <p role="alert">Could not load suppressions.</p>;
   if (suppressionsQ.isPending) return <p>Loading suppressions…</p>;
   return (
-    <section className="overflow-x-auto rounded-xl border border-abyss-3 bg-abyss-2/40">
+    <section className="overflow-x-auto rounded-lg border border-abyss-3 bg-abyss-2/40">
       <table className="w-full min-w-[700px] border-collapse text-left text-sm">
         <thead>
           <tr className="border-b border-abyss-3 text-xs uppercase tracking-wider text-mist">

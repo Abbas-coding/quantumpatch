@@ -60,14 +60,14 @@ export function CiConfigDialog({ scanId }: { scanId: string }) {
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="inline-flex items-center gap-2 rounded-md border border-abyss-3 bg-abyss-2 px-3.5 py-2.5 text-sm font-medium text-vellum/90 hover:border-lattice/50 hover:text-vellum focus-visible:outline focus-visible:outline-lattice">
-        <GitBranch className="size-4 text-signal" /> CI / MCP setup
+      <Dialog.Trigger className="qp-btn">
+        <GitBranch className="size-4 text-lattice" /> Set up in CI
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/65 data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[86dvh] w-[min(94vw,820px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-pop_.22s_cubic-bezier(.16,1,.3,1)]"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[86dvh] w-[min(94vw,820px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-pop_.22s_cubic-bezier(.16,1,.3,1)]"
         >
           <header className="flex items-center justify-between gap-4 border-b border-abyss-3 px-5 py-4">
             <div>

@@ -44,7 +44,7 @@ function FixCard({ item }: { item: FixItem }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-lattice/40 px-1.5 py-0.5 font-mono text-[11px] text-lattice">
+            <span className="rounded border border-lattice/40 px-1.5 py-0.5 font-mono text-xs text-lattice">
               {KIND_LABELS[item.kind]}
             </span>
             <span className="break-words font-medium">{item.title}</span>
@@ -72,7 +72,7 @@ function FixCard({ item }: { item: FixItem }) {
           )}
           {canOpenTier2(item) && run && (
             <button type="button" disabled={open.isPending} onClick={() => open.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-seaglass px-3 py-1.5 text-sm font-medium text-abyss disabled:opacity-50">
+              className="qp-btn qp-btn-primary">
               <GitPullRequest size={15} /> {open.isPending ? "Opening…" : "Open Tier 2 pull request"}
             </button>
           )}
@@ -88,8 +88,8 @@ function FixCard({ item }: { item: FixItem }) {
 export function Fixes() {
   const fixes = useQuery({ queryKey, queryFn: ({ signal }) => getFixes(signal), staleTime: 0 });
   return (
-    <section className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      <h1 className="font-display text-2xl font-semibold">Fixes &amp; pull requests</h1>
+    <section>
+      <h1 className="text-2xl font-semibold tracking-tight">Fixes &amp; pull requests</h1>
       <p className="mt-1 text-sm text-mist">
         Every fix from each repository’s latest scan: verified changes waiting for their pull request first, then open
         pull requests, then what wasn’t applied and why.
@@ -100,9 +100,13 @@ export function Fixes() {
             Couldn’t load fixes. <button className="underline" onClick={() => void fixes.refetch()}>Try again</button>
           </p>
         ) : fixes.data.items.length === 0 ? (
-          <p className="mt-8 text-sm text-mist">
-            No fixes yet. Run a fix from a scan’s report, or start with <Link href="/app/repos" className="text-lattice hover:underline">Repositories</Link>.
-          </p>
+          <div className="mt-8 rounded-lg border border-abyss-3 bg-abyss-2 p-6">
+            <h2 className="font-semibold">No fixes yet</h2>
+            <p className="mt-1 max-w-[60ch] text-sm text-mist">
+              Open a scan’s report and choose “Fix what can be checked”. The changes appear here, ready for a pull request.
+            </p>
+            <Link href="/app/repos" className="qp-btn mt-4">Go to Repositories</Link>
+          </div>
         ) : (
           <>
             <ul aria-label="Fix counts" className="mt-6 flex flex-wrap gap-2 text-sm">

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Check, CircleSlash, Loader2, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { FixResponse, ScanDetail, TraceEvent } from "@/types";
@@ -92,7 +91,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       title={method}
-      className={`rounded px-1.5 py-0.5 text-[11px] ${codemod ? "bg-seaglass/10 text-seaglass" : "bg-lattice/10 text-lattice"}`}
+      className={`rounded px-1.5 py-0.5 text-xs ${codemod ? "bg-seaglass/10 text-seaglass" : "bg-lattice/10 text-lattice"}`}
     >
       {codemod ? "Codemod" : "AI patch"}
     </span>
@@ -102,14 +101,14 @@ function MethodBadge({ method }: { method: string }) {
 function Step({ label, state }: { label: string; state: "idle" | "run" | "ok" | "fail" }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors duration-500 ${
+      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${
         state === "ok"
           ? "bg-seaglass/15 text-seaglass"
           : state === "fail"
             ? "bg-breach/15 text-breach"
             : state === "run"
               ? "bg-lattice/10 text-lattice"
-              : "bg-abyss-3/60 text-mist/60"
+              : "bg-abyss-3/60 text-mist"
       }`}
     >
       {state === "run" ? (
@@ -132,7 +131,6 @@ const STAGE_TONE: Record<string, string> = {
 
 export function FixPanel({ scan }: { scan: ScanDetail }) {
   const qc = useQueryClient();
-  const reduceMotion = useReducedMotion();
   const tier1 = scan.findings.filter((f) => !f.is_false_positive && f.fix_tier === "tier_1_auto");
   const tier2 = scan.findings.filter((f) => !f.is_false_positive && f.fix_tier === "tier_2_review");
   const { run } = useWorkspaceAccess();
@@ -226,16 +224,16 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
   const showRows = fix.isPending || Object.keys(rows).length > 0;
 
   return (
-    <section aria-labelledby="autofix-title" className="rounded-lg border border-abyss-3 bg-abyss-2/70">
+    <section aria-labelledby="autofix-title" className="rounded-lg border border-abyss-3 bg-abyss-2">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
         <div className="max-w-[60ch]">
           <h2 id="autofix-title" className="text-base font-semibold">
-            Auto-fix and self-verify
+            Fix automatically
           </h2>
           <p className="mt-1 text-sm text-mist">
-            {tier1.length > 0 && "Tier 1 patches must pass syntax checks and a re-scan. "}
-            {ready.length > 0 && `${ready.length} Tier 2 ${ready.length === 1 ? "finding is" : "findings are"} ready for isolated verification. `}
-            {tier2.length > 0 && (ready.length ? "Verified Tier 2 changes get separate pull requests." : "Open a Tier 2 finding to review its migration requirements.")}
+            {tier1.length > 0 && "Each fix has to pass a syntax check and a second scan, or it is undone. "}
+            {ready.length > 0 && `${ready.length} bigger ${ready.length === 1 ? "change is" : "changes are"} ready to be tried and tested. `}
+            {tier2.length > 0 && (ready.length ? "Each one gets its own pull request." : "Open any other finding to see what it needs.")}
 
             {!tier1.length && !tier2.length && "No active findings."}
           </p>
@@ -243,7 +241,7 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
         <button
           onClick={() => fix.mutate()}
           disabled={!run || fix.isPending || scan.status === "fixing" || alreadyFixed || !eligible}
-          className="inline-flex items-center gap-2 rounded-md bg-signal px-4 py-2.5 text-sm font-semibold text-[#031019] transition-colors hover:bg-[#6dd5ff] disabled:cursor-not-allowed disabled:bg-abyss-3 disabled:text-mist"
+          className="qp-btn qp-btn-primary"
         >
           {fix.isPending || scan.status === "fixing" ? (
             <>
@@ -254,23 +252,17 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
               <Check className="size-4" /> Fixes verified
             </>
           ) : !eligible ? (
-            <>Review-only repo</>
+            <>Nothing to fix automatically</>
           ) : (
             <>
-              <Wand2 className="size-4" /> {!tier1.length && !ready.length ? "Generate review diffs" : "Auto-fix verifiable issues"}
+              <Wand2 className="size-4" /> {!tier1.length && !ready.length ? "Generate review diffs" : "Fix what can be checked"}
             </>
           )}
         </button>
       </div>
 
-      <AnimatePresence initial={false}>
         {showRows && (
-          <motion.div
-            initial={reduceMotion ? false : { height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className="overflow-hidden border-t border-abyss-3"
-          >
+          <div className="border-t border-abyss-3">
             <ul>
               {tier1.map((f) => {
                 const r = rows[f.id] ?? { phase: "queued" as Phase };
@@ -303,7 +295,7 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
                       </span>
                       <span className="ml-2 font-mono text-xs text-mist">{f.file_path}</span>
                       {r.note && (r.phase === "self_heal" || r.healed || r.phase === "failed" || r.phase === "skipped") && (
-                        <span className={`mt-0.5 block font-mono text-[11px] ${r.phase === "failed" ? "text-breach/90" : "text-brass/90"}`}>
+                        <span className={`mt-0.5 block font-mono text-xs ${r.phase === "failed" ? "text-breach/90" : "text-brass/90"}`}>
                           {r.note}
                         </span>
                       )}
@@ -312,15 +304,15 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
                       <Step label="Syntax" state={syntaxState} />
                       <Step label="Re-scan" state={rescanState} />
                       {r.healed && r.phase !== "failed" && (
-                        <span className="inline-flex items-center gap-1 rounded bg-lattice/15 px-1.5 py-0.5 text-[11px] text-lattice">
+                        <span className="inline-flex items-center gap-1 rounded bg-lattice/15 px-1.5 py-0.5 text-xs text-lattice">
                           <Sparkles className="size-3" /> {r.phase === "verified" ? "AI self-healed" : "Self-healing"}
                         </span>
                       )}
                       {r.phase === "failed" && (
-                        <span className="rounded bg-breach/15 px-1.5 py-0.5 text-[11px] text-breach">Reverted</span>
+                        <span className="rounded bg-breach/15 px-1.5 py-0.5 text-xs text-breach">Reverted</span>
                       )}
                       {r.phase === "skipped" && (
-                        <span className="rounded bg-brass/15 px-1.5 py-0.5 text-[11px] text-brass">Needs AI or review</span>
+                        <span className="rounded bg-brass/15 px-1.5 py-0.5 text-xs text-brass">Needs AI or review</span>
                       )}
                       {r.method && r.phase !== "skipped" && <MethodBadge method={r.method} />}
                     </span>
@@ -330,7 +322,7 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
             </ul>
 
             {log.length > 0 && (
-              <div className="border-t border-abyss-3 bg-[#070a11] px-4 py-2.5 font-mono text-[12px] sm:px-5" aria-live="polite">
+              <div className="border-t border-abyss-3 bg-abyss px-4 py-2.5 font-mono text-xs sm:px-5" aria-live="polite">
                 {log.map((l) => (
                   <div key={l.id} className="flex gap-3 truncate py-0.5">
                     <span className={`w-[76px] shrink-0 ${STAGE_TONE[l.stage.toLowerCase()] ?? "text-mist"}`}>{l.stage}</span>
@@ -339,9 +331,8 @@ export function FixPanel({ scan }: { scan: ScanDetail }) {
                 ))}
               </div>
             )}
-          </motion.div>
+          </div>
         )}
-      </AnimatePresence>
     </section>
   );
 }

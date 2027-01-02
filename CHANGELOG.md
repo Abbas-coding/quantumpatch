@@ -11,10 +11,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   only read that repository, from the GitHub App installation connected to the organization (or the server's
   `GITHUB_BOT_TOKEN`). Only on plans that include private repositories. If the clone fails, the scan says what is
   missing.
+- **Web app:** **New scan** at the top of every page, **Scan again** on a report and **Try again** on a failed scan, without leaving the workspace.
+- **Web app:** a short explanation of waves and tiers next to the findings.
 - **Rust:** `.rs` files are scanned, as syntax trees with the parsers installed. Finds quantum-vulnerable and weak cryptography from RustCrypto, the dalek crates, `ring`, `aws-lc-rs`, `openssl`, `hpke`, `jsonwebtoken` and others, also in macro arguments. Inline tests (`#[cfg(test)]`) count as test code. Findings are reported only: there are no automatic fixes for Rust yet.
 
 ### Changed
+- **Web app:** a new landing page. The scan form is the focus of the first screen, in front of a headline that says what the product does, and the page explains the rest in plain words. Two short scenes explain why it matters, as still pictures for people who turn off motion. The loading screen and WebGL scene are gone.
+- **Web app:** plain labels such as "Automatic", "You review" and "Needs a plan" in place of tier numbers, a navy theme with one accent colour, one button style and larger small text.
+- **Web app:** a report starts with the score, the counts and the next step. Long lists of findings are grouped by file, and can be grouped by algorithm.
+- **Web app:** plainer names, such as **Scan log** (was Agent trace) and **Ask a question** (was PQC Advisor), and a simpler TLS page.
+- **Web app:** Repositories shows scanned and tracked repositories in one list, "Highest risk" shows the worst example of each algorithm with its total, and the menu fits on phones.
+- **Web app:** trying another standard or data lifetime on a report is now a preview. Nothing is saved until you choose **Apply to report**.
 - `benches/` folders and Rust's `tests.rs` / `*_test.rs` files count as test code.
+
+### Fixed
+- **Web app:** the scan log's totals match the report.
+- **Web app:** a repository typed on the landing page is kept while you sign in.
+- **Web app:** missing pages and unexpected errors have their own page with a way back.
+- **Web app:** the report no longer says AI dismissed findings when built-in rules did.
+- **Web app:** a failed scan of a private repository shows which setup step is missing.
+- **Web app:** readiness scores have their colour again on Overview and Repositories, the readiness trend no longer joins different repositories into one line, and years left to a deadline are counted from the current year.
 
 ## [0.1.0] - 2026-12-23
 

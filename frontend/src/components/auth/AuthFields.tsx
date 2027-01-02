@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
-import { LogoMark } from "@/components/app/AppHeader";
+import { LogoMark } from "@/components/app/LogoMark";
 
 export const field = "mt-2 block h-12 w-full rounded-md border border-mist/60 bg-abyss-2 px-3 text-base text-vellum caret-lattice outline-none focus:border-lattice focus:ring-1 focus:ring-lattice";
 export const link = "font-medium text-lattice underline-offset-4 hover:underline";
@@ -17,7 +17,7 @@ export function AuthScreen({ heading, description, children }: {
     <main className="mx-auto flex min-h-dvh w-full max-w-[30rem] flex-col justify-center px-6 py-10 sm:px-10">
       <Link href="/" className="mb-10 flex w-fit items-center gap-2 text-lg font-semibold tracking-tight">
         <LogoMark size={30} />
-        <span>Quantum<span className="text-lattice">Patch</span></span>
+        <span>QuantumPatch</span>
       </Link>
       <h1 className="break-words text-3xl font-semibold tracking-tight">{heading}</h1>
       <p className="mt-2 text-pretty break-words text-mist">{description}</p>
@@ -84,7 +84,7 @@ export function PasswordField({ creating, label = "Password", name = "password",
 
 export function SubmitButton({ pending, action }: { pending: boolean; action: string }) {
   return (
-    <button type="submit" className="flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-brass px-4 text-base font-semibold text-abyss hover:brightness-110 disabled:opacity-70">
+    <button type="submit" className="qp-btn qp-btn-primary w-full min-h-12 text-base">
       {pending ? <LoaderCircle size={18} className="animate-spin motion-reduce:animate-none" /> : null}
       {pending ? "Please wait…" : action}
       {!pending && <ArrowRight size={18} />}

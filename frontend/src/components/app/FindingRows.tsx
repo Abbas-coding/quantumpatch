@@ -4,26 +4,46 @@ import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { severityTone } from "@/lib/format";
+import { severityTone, WAVE_LABEL } from "@/lib/format";
 import type { OrgFinding } from "@/lib/findings";
 import { FindingDrawer } from "./FindingDrawer";
 import { TierBadge } from "./FindingsTable";
 
-export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo?: boolean }) {
+/** Finding details opened from a workspace list, outside the scan's own page. */
+export function OrgFindingDrawer({
+  finding,
+  demo = false,
+  onClose,
+}: {
+  finding: OrgFinding | null;
+  demo?: boolean;
+  onClose: () => void;
+}) {
   const { run } = useWorkspaceAccess();
-  const [selected, setSelected] = useState<string | null>(null);
-  const current = items.find((f) => f.id === selected);
-  const id = current?.scan_id;
+  const id = finding?.scan_id;
   const scan = useQuery({ queryKey: ["scan", id], queryFn: () => api.getScan(id!), enabled: !!id && !demo });
   return (
+    <FindingDrawer
+      finding={finding}
+      shelfLife={demo ? undefined : scan.data?.data_shelf_life_years}
+      readOnly={demo || !run || scan.data?.status === "fixing"}
+      onClose={onClose}
+    />
+  );
+}
+
+export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo?: boolean }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const current = items.find((f) => f.id === selected);
+  return (
     <>
-      <div className="overflow-x-auto rounded-xl border border-abyss-3">
+      <div className="overflow-x-auto rounded-lg border border-abyss-3">
         <table className="w-full text-left text-sm whitespace-nowrap">
           <thead className="bg-abyss-2 text-xs text-mist">
             <tr>
-              {["Risk", "Algorithm & location", "Repository", "Severity", "Wave", "Remediation", "Status"].map(
-                (h) => (
-                  <th className="px-4 py-3 font-medium" key={h}>
+              {["Risk", "Algorithm & location", "Repository", "Severity", "Wave", "Fix", "Status"].map(
+                (h, i) => (
+                  <th className={"px-4 py-3 font-medium " + (i > 1 ? "hidden md:table-cell" : "")} key={h}>
                     {h}
                   </th>
                 ),
@@ -46,12 +66,12 @@ export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo
                     onClick={() => setSelected(f.id)}
                   >
                     {f.algorithm}
-                    <span title={f.file_path} className="mt-1 block max-w-64 truncate font-mono text-xs text-mist">
+                    <span title={f.file_path} className="mt-1 block max-w-[60vw] truncate font-mono md:max-w-64 text-xs text-mist">
                       {f.file_path}:{f.line_start}
                     </span>
                   </button>
                 </td>
-                <td className="px-4">
+                <td className="hidden px-4 md:table-cell">
                   {demo ? (
                     f.repo_name
                   ) : (
@@ -64,23 +84,18 @@ export function FindingRows({ items, demo = false }: { items: OrgFinding[]; demo
                     </Link>
                   )}
                 </td>
-                <td className={"px-4 capitalize " + severityTone[f.severity]}>{f.severity}</td>
-                <td className="px-4 font-mono text-mist">W{f.migration_wave}</td>
-                <td className="px-4">
+                <td className={"hidden px-4 capitalize md:table-cell " + severityTone[f.severity]}>{f.severity}</td>
+                <td className="hidden px-4 text-mist md:table-cell">{WAVE_LABEL[f.migration_wave].replace("Wave ", "")}</td>
+                <td className="hidden px-4 md:table-cell">
                   <TierBadge finding={f} />
                 </td>
-                <td className="px-4 text-mist capitalize">{f.status === "fixed" && f.verification_json.tier2_auto ? "Verified" : f.status}</td>
+                <td className="hidden px-4 text-mist capitalize md:table-cell">{f.status === "fixed" && f.verification_json.tier2_auto ? "Verified" : f.status}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <FindingDrawer
-        finding={current ?? null}
-        shelfLife={demo ? undefined : scan.data?.data_shelf_life_years}
-        readOnly={demo || !run || scan.data?.status === "fixing"}
-        onClose={() => setSelected(null)}
-      />
+      <OrgFindingDrawer finding={current ?? null} demo={demo} onClose={() => setSelected(null)} />
     </>
   );
 }

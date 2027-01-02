@@ -65,7 +65,7 @@ export function PatchRefiner({ scanId, finding }: { scanId: string; finding: Fin
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-lattice">
           <Wand2 className="size-3.5" /> Interactive AI Patch Refiner
         </span>
-        <span className="font-mono text-[10.5px] text-mist">
+        <span className="font-mono text-xs text-mist">
           {finding.fix_tier === "tier_1_auto" ? "Re-runs syntax + scan check" : "Updates review diff only"}
         </span>
       </div>
@@ -77,7 +77,7 @@ export function PatchRefiner({ scanId, finding }: { scanId: string; finding: Fin
             type="button"
             disabled={refine.isPending}
             onClick={() => setInstruction(prompt)}
-            className="rounded-full border border-abyss-3 bg-abyss-2 px-2.5 py-1 text-[11px] text-mist transition-colors hover:border-lattice/50 hover:text-vellum"
+            className="rounded-full border border-abyss-3 bg-abyss-2 px-2.5 py-1 text-xs text-mist transition-colors hover:border-lattice/50 hover:text-vellum"
           >
             {prompt}
           </button>
@@ -91,12 +91,12 @@ export function PatchRefiner({ scanId, finding }: { scanId: string; finding: Fin
           onChange={(e) => setInstruction(e.target.value)}
           placeholder="Refine this patch (e.g. 'use Argon2id' or 'target Go 1.24 crypto/mlkem')..."
           disabled={refine.isPending}
-          className="min-w-0 flex-1 rounded-md border border-abyss-3 bg-abyss px-3 py-2 text-xs text-vellum placeholder:text-mist/60 outline-none focus:border-lattice"
+          className="min-w-0 flex-1 rounded-md border border-abyss-3 bg-abyss px-3 py-2 text-xs text-vellum outline-none focus:border-lattice"
         />
         <button
           type="submit"
           disabled={refine.isPending || instruction.trim().length < 3}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-lattice px-3.5 py-2 text-xs font-semibold text-abyss transition-colors hover:bg-lattice/90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="qp-btn qp-btn-primary shrink-0"
         >
           {refine.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
           {refine.isPending ? "Refining…" : "Refine patch"}

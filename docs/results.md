@@ -67,6 +67,9 @@ to see whether you're improving; it is not a certificate.
 | `tier_2c` | Something depends on the old algorithm: stored passwords, saved files, another company's system | Never automatic. You get a migration plan |
 | `tier_2_review` | It needs a design decision by a person | Shows the problem and the replacement |
 
+The web app shows `tier_1_auto` as **Automatic**, `tier_2a` as **Settings change**, `tier_2b` as **Code change**,
+`tier_2c` as **Needs a plan** and `tier_2_review` as **You review**.
+
 Tier 2 pull requests are off until you [allow them](policy.md#allow-bigger-fixes).
 
 ## Common questions

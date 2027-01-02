@@ -2,9 +2,9 @@
 
 import { tierLabel } from "@/lib/tier2";
 import { sandboxChip } from "@/lib/sandbox";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Tabs } from "radix-ui";
-import { Check, ChevronRight, Search, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Search, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { Finding } from "@/types";
 import { isVerified, SEVERITY_ORDER, severityTone, splitPath } from "@/lib/format";
 
@@ -16,7 +16,7 @@ export function TierBadge({ finding }: { finding: Finding }) {
     : finding.tier2_class === "config" || finding.tier2_class === "in_repo"
       ? "border-lattice/35 text-lattice" : "border-brass/35 text-brass";
   return (
-    <span title={finding.tier2_reason} className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] ${tone}`}>
+    <span title={finding.tier2_reason} className={`inline-flex rounded border px-1.5 py-0.5 text-xs ${tone}`}>
       {tierLabel(finding)}
     </span>
   );
@@ -26,7 +26,7 @@ export function VerifyBadges({ f }: { f: Finding }) {
   const v = f.verification_json;
   if (v.skipped) {
     return (
-      <span title={v.skip_reason ?? undefined} className="rounded bg-brass/15 px-1.5 py-0.5 text-[11px] text-brass">
+      <span title={v.skip_reason ?? undefined} className="rounded bg-brass/15 px-1.5 py-0.5 text-xs text-brass">
         No safe auto-fix
       </span>
     );
@@ -34,7 +34,7 @@ export function VerifyBadges({ f }: { f: Finding }) {
   if (v.reverted) {
     return (
       <span title={v.sandbox_ok === false ? v.sandbox_reason : undefined}
-            className="rounded bg-breach/15 px-1.5 py-0.5 text-[11px] text-breach">
+            className="rounded bg-breach/15 px-1.5 py-0.5 text-xs text-breach">
         {v.sandbox_ok === false ? "Reverted · broke the build" : "Reverted · needs review"}
       </span>
     );
@@ -48,16 +48,16 @@ export function VerifyBadges({ f }: { f: Finding }) {
   const healed = v.self_healed ?? (v.attempts ?? 0) > 1;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <span className={`rounded px-1.5 py-0.5 text-[11px] ${v.syntax_ok ? "bg-seaglass/15 text-seaglass" : "bg-breach/15 text-breach"}`}>
+      <span className={`rounded px-1.5 py-0.5 text-xs ${v.syntax_ok ? "bg-seaglass/15 text-seaglass" : "bg-breach/15 text-breach"}`}>
         Syntax {v.syntax_ok ? "✓" : "✗"}
       </span>
-      <span className={`rounded px-1.5 py-0.5 text-[11px] ${v.rescan_clean ? "bg-seaglass/15 text-seaglass" : "bg-breach/15 text-breach"}`}>
+      <span className={`rounded px-1.5 py-0.5 text-xs ${v.rescan_clean ? "bg-seaglass/15 text-seaglass" : "bg-breach/15 text-breach"}`}>
         Re-scan {v.rescan_clean ? "✓" : "✗"}
       </span>
       {chip && (
         <span
           title={v.sandbox_reason}
-          className={`rounded px-1.5 py-0.5 text-[11px] ${
+          className={`rounded px-1.5 py-0.5 text-xs ${
             chip.tone === "ok" ? "bg-seaglass/15 text-seaglass" : chip.tone === "bad" ? "bg-breach/15 text-breach" : "bg-abyss-3 text-mist"
           }`}
         >
@@ -65,7 +65,7 @@ export function VerifyBadges({ f }: { f: Finding }) {
         </span>
       )}
       {healed && (
-        <span className="inline-flex items-center gap-1 rounded bg-lattice/15 px-1.5 py-0.5 text-[11px] text-lattice">
+        <span className="inline-flex items-center gap-1 rounded bg-lattice/15 px-1.5 py-0.5 text-xs text-lattice">
           <Sparkles className="size-3" /> Self-healed
         </span>
       )}
@@ -87,6 +87,10 @@ function RiskBar({ value }: { value: number }) {
   );
 }
 
+type GroupBy = "none" | "file" | "algorithm";
+/** Long lists start grouped, so one noisy file doesn't bury the rest. */
+const GROUP_FROM = 25;
+
 export function FindingsTable({
   findings,
   onOpen,
@@ -106,6 +110,16 @@ export function FindingsTable({
   };
   const [tierFilter, setTierFilter] = useState<TierFilter>("all");
   const [query, setQuery] = useState("");
+  const [groupBy, setGroupBy] = useState<GroupBy>(() =>
+    findings.filter((f) => !f.is_false_positive).length > GROUP_FROM ? "file" : "none",
+  );
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggle = (key: string) =>
+    setExpanded((old) => {
+      const next = new Set(old);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   const counts = useMemo(() => {
     const active = findings.filter((f) => !f.is_false_positive);
@@ -143,16 +157,28 @@ export function FindingsTable({
     );
   }, [findings, filter, tierFilter, query]);
 
+  // Rows are already sorted by risk, so groups come out most urgent first.
+  const groups = useMemo(() => {
+    const map = new Map<string, Finding[]>();
+    for (const f of rows) {
+      const key = groupBy === "none" ? "" : groupBy === "file" ? f.file_path : f.algorithm;
+      const list = map.get(key);
+      if (list) list.push(f);
+      else map.set(key, [f]);
+    }
+    return [...map];
+  }, [rows, groupBy]);
+
   const TABS: { v: FindingsFilter; label: string }[] = [
-    { v: "active", label: "Confirmed" },
+    { v: "active", label: "All" },
     { v: "1", label: "Wave 1" },
     { v: "2", label: "Wave 2" },
     { v: "3", label: "Wave 3" },
-    { v: "dismissed", label: "Dismissed by AI" },
+    { v: "dismissed", label: "False alarms" },
   ];
 
   return (
-    <section aria-labelledby="findings-title" className="rounded-lg border border-abyss-3 bg-abyss-2/70">
+    <section aria-labelledby="findings-title" className="rounded-lg border border-abyss-3 bg-abyss-2">
       <div className="flex flex-col gap-3 border-b border-abyss-3 px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 id="findings-title" className="text-base font-semibold">
@@ -164,9 +190,9 @@ export function FindingsTable({
                 <Tabs.Trigger
                   key={t.v}
                   value={t.v}
-                  className="whitespace-nowrap rounded-md px-2.5 py-1 text-[13px] text-mist outline-none hover:text-vellum focus-visible:ring-1 focus-visible:ring-lattice data-[state=active]:bg-abyss-3 data-[state=active]:text-vellum"
+                  className="whitespace-nowrap rounded-md px-2.5 py-1 text-sm text-mist outline-none hover:text-vellum focus-visible:ring-1 focus-visible:ring-lattice data-[state=active]:bg-abyss-3 data-[state=active]:text-vellum"
                 >
-                  {t.label} <span className="font-mono text-[11px] opacity-70">{counts[t.v]}</span>
+                  {t.label} <span className="font-mono text-xs opacity-70">{counts[t.v]}</span>
                 </Tabs.Trigger>
               ))}
             </Tabs.List>
@@ -180,8 +206,9 @@ export function FindingsTable({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search algorithm, file path, or PQC target…"
-              className="w-full rounded-md border border-abyss-3 bg-abyss py-1.5 pl-8 pr-7 text-xs text-vellum placeholder:text-mist/60 outline-none focus:border-lattice"
+              aria-label="Search this scan’s findings"
+              placeholder="Search by file or algorithm"
+              className="w-full rounded-md border border-abyss-3 bg-abyss py-1.5 pl-8 pr-7 text-sm text-vellum"
             />
             {query && (
               <button
@@ -195,17 +222,18 @@ export function FindingsTable({
             )}
           </div>
           {filter !== "dismissed" && (
-            <div className="inline-flex rounded-md border border-abyss-3 bg-abyss p-0.5 text-[11px]">
+            <div className="inline-flex rounded-md border border-abyss-3 bg-abyss p-0.5 text-xs">
               {(
                 [
-                  ["all", "All tiers"],
-                  ["tier_1_auto", "Tier 1 auto"],
-                  ["tier_2_review", "All Tier 2"],
+                  ["all", "All fixes"],
+                  ["tier_1_auto", "Automatic"],
+                  ["tier_2_review", "Needs review"],
                 ] as const
               ).map(([val, lbl]) => (
                 <button
                   key={val}
                   type="button"
+                  aria-pressed={tierFilter === val}
                   onClick={() => setTierFilter(val)}
                   className={`rounded px-2.5 py-1 transition-colors ${
                     tierFilter === val ? "bg-abyss-3 text-vellum" : "text-mist hover:text-vellum"
@@ -216,39 +244,78 @@ export function FindingsTable({
               ))}
             </div>
           )}
+          <label className="flex items-center gap-2 text-sm text-mist">
+            Group by
+            <select
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value as GroupBy)}
+              className="rounded-md border border-abyss-3 bg-abyss px-2 py-1.5 text-sm text-vellum"
+            >
+              <option value="none">Nothing</option>
+              <option value="file">File</option>
+              <option value="algorithm">Algorithm</option>
+            </select>
+          </label>
         </div>
       </div>
 
       {rows.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-sm text-mist">
           <ShieldCheck className="size-6 text-seaglass" />
-          {filter === "dismissed" ? "The AI dismissed nothing in this scan." : "Nothing in this wave."}
+          {filter === "dismissed" ? "No false alarms in this scan." : query || tierFilter !== "all" ? "Nothing matches. Clear the search or choose All fixes." : filter === "active" ? "No weak encryption found in this scan." : "Nothing in this wave."}
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
+          <table className="w-full text-left md:min-w-[640px] text-sm">
             <thead className="text-xs text-mist">
               <tr className="border-b border-abyss-3">
                 <th className="px-4 py-2 font-normal">Risk</th>
                 <th className="px-2 py-2 font-normal">Algorithm</th>
                 <th className="px-2 py-2 font-normal">Location</th>
-                <th className="px-2 py-2 font-normal">{filter === "dismissed" ? "Why dismissed" : "Target"}</th>
-                <th className="px-2 py-2 font-normal">{filter === "dismissed" ? "" : "Fix"}</th>
-                <th className="w-8" />
+                <th className="hidden px-2 py-2 font-normal md:table-cell">{filter === "dismissed" ? "Why it was set aside" : "Replace with"}</th>
+                <th className="hidden px-2 py-2 font-normal md:table-cell">{filter === "dismissed" ? "" : "Fix"}</th>
+                <th className="w-8"><span className="sr-only">Open</span></th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((f) => (
+              {groups.map(([group, members]) => (
+                <Fragment key={group}>
+                  {groupBy !== "none" && (
+                    <tr className="border-b border-abyss-3 bg-abyss/50">
+                      <th colSpan={6} scope="rowgroup" className="p-0 font-normal">
+                        <button
+                          type="button"
+                          aria-expanded={expanded.has(group)}
+                          onClick={() => toggle(group)}
+                          className="flex w-full items-center gap-3 px-4 py-3 text-left -outline-offset-2 hover:bg-abyss-3/40"
+                        >
+                          {expanded.has(group) ? (
+                            <ChevronDown className="size-4 shrink-0 text-mist" aria-hidden />
+                          ) : (
+                            <ChevronRight className="size-4 shrink-0 text-mist" aria-hidden />
+                          )}
+                          <span className={`min-w-0 flex-1 break-all ${groupBy === "file" ? "font-mono text-sm" : "font-medium"}`}>
+                            {group}
+                          </span>
+                          <span className="shrink-0 text-sm text-mist">
+                            {members.length} {members.length === 1 ? "finding" : "findings"}
+                            <span className="hidden sm:inline">, highest risk {Math.round(Math.max(...members.map((f) => f.risk_score)))}</span>
+                          </span>
+                        </button>
+                      </th>
+                    </tr>
+                  )}
+                  {(groupBy === "none" || expanded.has(group)) && members.map((f) => (
                 <tr
                   key={f.id}
                   onClick={() => onOpen(f)}
                   onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(f))}
                   tabIndex={0}
-                  className="group cursor-pointer border-b border-abyss-3/60 last:border-0 hover:bg-abyss-3/40 focus-visible:bg-abyss-3/40 focus-visible:outline-none"
+                  className="group cursor-pointer border-b border-abyss-3/60 last:border-0 hover:bg-abyss-3/40 -outline-offset-2 focus-visible:bg-abyss-3/40"
                 >
                   <td className="px-4 py-3">
                     {isVerified(f) ? (
-                      <span className="inline-flex items-center gap-1 text-[13px] text-seaglass">
+                      <span className="inline-flex items-center gap-1 text-sm text-seaglass">
                         <Check className="size-3.5" /> {f.verification_json.tier2_auto ? "Verified" : "Fixed"}
                       </span>
                     ) : (
@@ -262,20 +329,20 @@ export function FindingsTable({
                     <div className="text-xs capitalize text-mist">{f.severity}</div>
                   </td>
                   <td className="max-w-[220px] px-2 py-3">
-                    <div className="flex font-mono text-[13px] text-vellum/90" title={f.file_path}>
+                    <div className="flex font-mono text-sm text-vellum/90" title={f.file_path}>
                       <span className="truncate text-mist">{splitPath(f.file_path).dir}</span>
                       <span className="shrink-0">{splitPath(f.file_path).base}</span>
                     </div>
                     <div className="font-mono text-xs text-mist">L{f.line_start}{f.line_end > f.line_start ? `–${f.line_end}` : ""}</div>
                   </td>
-                  <td className="max-w-[260px] px-2 py-3">
+                  <td className="hidden max-w-[260px] px-2 py-3 md:table-cell">
                     {f.is_false_positive ? (
-                      <span className="line-clamp-2 text-[13px] text-mist">{f.data_context}</span>
+                      <span className="line-clamp-2 text-sm text-mist">{f.data_context}</span>
                     ) : (
-                      <span className="text-[13px] text-lattice">{f.recommended_target || "—"}</span>
+                      <span className="text-sm text-lattice">{f.recommended_target || "—"}</span>
                     )}
                   </td>
-                  <td className="px-2 py-3">
+                  <td className="hidden px-2 py-3 md:table-cell">
                     {!f.is_false_positive && (
                       <div className="flex flex-col items-start gap-1">
                         <TierBadge finding={f} />
@@ -284,9 +351,11 @@ export function FindingsTable({
                     )}
                   </td>
                   <td className="pr-3">
-                    <ChevronRight className="size-4 text-mist opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+                    <ChevronRight className="size-4 text-mist" />
                   </td>
                 </tr>
+                  ))}
+                </Fragment>
               ))}
             </tbody>
           </table>

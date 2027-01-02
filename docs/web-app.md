@@ -10,12 +10,14 @@ The web app is for working through findings as a team. This guide is for the peo
 
 ## Your first scan
 
-1. Choose **Start scan**, or **Quick Scan** under **Repositories**.
+1. Choose **New scan** at the top of any page.
 2. Paste the repository's address, e.g. `https://github.com/owner/repo`.
 3. Choose **Start scan**. Most scans take seconds; with AI turned on, a few minutes.
 
-To keep an eye on a project, use **Repositories → Add repository** (administrators). It then shows up in the lists below
-with its latest result.
+To repeat a scan, choose **Scan again** on its report or under **Repositories**. If a scan failed, choose **Try again**.
+
+**Repositories** lists everything you have scanned. To keep an eye on a project, an administrator chooses **Track** next
+to it, or **Add repository** for a new one.
 
 ## Reading a scan
 
@@ -24,16 +26,16 @@ with its latest result.
 Select a finding to see the code, why it matters, how the risk adds up, and the proposed change.
 [Understanding your results](results.md) explains tiers, waves and scores.
 
-If it isn't a problem in your case, choose **Suppress / Accept Risk** and write down why.
+If it isn't a problem in your case, choose **Accept this risk or hide it** and write down why.
 
-The other tabs show how the scan worked, your **Dependencies**, and a **Compare** view against another scan. **PQC
-Advisor** answers questions about your findings, if AI is set up.
+The other tabs show the **Scan log**, your **Dependencies**, and a **Compare** view against another scan. **Ask
+a question** answers questions about your findings, if AI is set up.
 
 ## Fixing things
 
-1. Choose **Auto-fix verifiable issues**. Safe fixes are made on a copy, checked, and undone if a check fails. Your
+1. Choose **Fix what can be checked**. Safe fixes are made on a copy, checked, and undone if a check fails. Your
    repository isn't touched.
-2. Choose **Open Tier 1 and inventory PR**. You get one pull request on GitHub to review and merge as usual.
+2. Choose **Open pull request**. You get one pull request on GitHub to review and merge as usual.
 3. Bigger changes (Tier 2) each get their own pull request, if your project
    [allows them](policy.md#allow-bigger-fixes). They are labelled *preview* or *beta*.
 
@@ -62,7 +64,7 @@ organizations on the server, the administrator says which organization may use i
 | Page | What it answers |
 |---|---|
 | **Overview** | How are we doing, and is it improving? |
-| **Repositories** | Which projects do we follow, and how ready is each? |
+| **Repositories** | Which projects have we scanned or do we follow, and how ready is each? |
 | **Findings** | What's open across all projects? Filter by severity, wave, tier or project |
 | **Fixes & PRs** | What can we merge? |
 | **TLS endpoints** | Are our live websites ready? |

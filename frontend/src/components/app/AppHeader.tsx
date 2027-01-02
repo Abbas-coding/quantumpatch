@@ -7,45 +7,18 @@ import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown, History, Loader2 } from "lucide-react";
 import { api, USE_MOCK } from "@/lib/api";
+import { LogoMark } from "./LogoMark";
+import { NewScan } from "./NewScan";
 import { UserMenu } from "./UserMenu";
 import { CurrentSession } from "@/components/auth/SessionGate";
 import { fmtRelative, repoSlug, scoreColor, STATUS_LABEL } from "@/lib/format";
 import type { ScanStatus } from "@/types";
 
-export function LogoMark({ size = 22 }: { size?: number }) {
-  // A 4×4 lattice of points inside an orbit; one point is patched (seaglass).
-  const pts = [4.5, 9.5, 14.5, 19.5];
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden>
-      <circle cx="12" cy="12" r="11.2" stroke="var(--color-lattice)" strokeOpacity="0.45" strokeWidth="0.9" />
-      {pts.map((x) =>
-        pts.map((y) => {
-          const d = Math.hypot(x - 12, y - 12);
-          if (d > 10) return null;
-          const patched = x === 14.5 && y === 9.5;
-          return (
-            <circle
-              key={`${x}-${y}`}
-              cx={x}
-              cy={y}
-              r={patched ? 2.1 : 1.35}
-              fill={patched ? "var(--color-seaglass)" : "var(--color-lattice)"}
-              fillOpacity={patched ? 1 : 0.85}
-            />
-          );
-        }),
-      )}
-    </svg>
-  );
-}
-
 export function StatusDot({ status }: { status: ScanStatus }) {
-  const running = !["done", "error"].includes(status);
   const color =
     status === "error" ? "bg-breach" : status === "done" ? "bg-seaglass" : "bg-lattice";
   return (
     <span className="relative inline-flex size-2">
-      {running && <span className={`absolute inset-0 animate-ping rounded-full ${color} opacity-60`} />}
       <span className={`relative inline-flex size-2 rounded-full ${color}`} />
     </span>
   );
@@ -72,9 +45,9 @@ export function AppHeader({
   });
 
   return (
-    <header className="sticky top-0 z-30 border-b border-abyss-3 bg-abyss/85 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-abyss-3 bg-abyss">
       <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-3 px-4 sm:gap-5 sm:px-6">
-        <Link href="/" aria-label="QuantumPatch home" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+        <Link href="/app" aria-label="QuantumPatch overview" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
           <LogoMark />
           <span className="hidden md:inline">QuantumPatch</span>
         </Link>
@@ -92,17 +65,11 @@ export function AppHeader({
         )}
 
         <div className="ml-auto flex items-center gap-2">
-          <span
-            className={`hidden rounded-full border px-2.5 py-0.5 font-mono text-[11px] xl:inline ${
-              USE_MOCK ? "border-brass/40 text-brass" : "border-seaglass/40 text-seaglass"
-            }`}
-            title={USE_MOCK ? "Running on mock data" : "Connected to live engine"}
-          >
-            {USE_MOCK ? "mock data" : "live engine"}
-          </span>
+          {USE_MOCK && <span className="hidden text-sm text-brass xl:inline">Sample data</span>}
 
+          {showHistory && <NewScan />}
           {showHistory && <DropdownMenu.Root>
-            <DropdownMenu.Trigger aria-label="Scan history" className="flex items-center gap-1.5 rounded-md border border-abyss-3 px-2.5 py-1.5 text-sm text-vellum/90 outline-none hover:border-lattice/50 focus-visible:border-lattice">
+            <DropdownMenu.Trigger aria-label="Scan history" className="qp-btn px-2.5">
               <History className="size-4 text-mist" />
               <span className="hidden sm:inline">History</span>
               <ChevronDown className="size-3.5 text-mist" />
@@ -111,10 +78,10 @@ export function AppHeader({
               <DropdownMenu.Content
                 align="end"
                 sideOffset={8}
-                className="z-50 w-[min(92vw,380px)] rounded-lg border border-abyss-3 bg-abyss-2/95 p-1.5 shadow-2xl shadow-black/50 backdrop-blur-md"
+                className="z-50 w-[min(92vw,380px)] rounded-lg border border-abyss-3 bg-abyss-2 p-1.5 shadow-2xl shadow-black/50"
               >
-                <DropdownMenu.Label className="px-2.5 py-1.5 font-mono text-[11px] text-mist">
-                  Scan history · replays instantly
+                <DropdownMenu.Label className="px-2.5 py-1.5 text-xs text-mist">
+                  Recent scans
                 </DropdownMenu.Label>
                 {history.isPending && (
                   <div className="flex items-center gap-2 px-2.5 py-3 text-sm text-mist">
@@ -137,7 +104,7 @@ export function AppHeader({
                   >
                     <StatusDot status={s.status} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[13px]">{repoSlug(s.repo_url)}</div>
+                      <div className="truncate font-mono text-sm">{repoSlug(s.repo_url)}</div>
                       <div className="text-xs text-mist">
                         {s.status === "error" ? s.error_message : fmtRelative(s.created_at)}
                       </div>
@@ -155,13 +122,6 @@ export function AppHeader({
                     )}
                   </DropdownMenu.Item>
                 ))}
-                <DropdownMenu.Separator className="my-1 h-px bg-abyss-3" />
-                <DropdownMenu.Item
-                  onSelect={() => router.push("/#launch")}
-                  className="cursor-pointer rounded-md px-2.5 py-2 text-sm text-signal outline-none data-[highlighted]:bg-abyss-3"
-                >
-                  New scan
-                </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}

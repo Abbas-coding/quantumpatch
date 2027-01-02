@@ -56,12 +56,12 @@ function FindingSuppressionPanel({ finding }: { finding: Finding }) {
   });
 
   return (
-    <section aria-labelledby="suppress-h" className="rounded-lg border border-abyss-3 bg-abyss-2/50 p-4">
+    <section aria-labelledby="suppress-h" className="rounded-lg border border-abyss-3 bg-abyss-2 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldOff className="size-4 text-brass" />
           <h3 id="suppress-h" className="text-sm font-medium text-vellum/90">
-            Suppress / Accept Risk
+            Accept this risk or hide it
           </h3>
         </div>
         {savedId ? (
@@ -74,7 +74,7 @@ function FindingSuppressionPanel({ finding }: { finding: Finding }) {
             onClick={() => setOpen((v) => !v)}
             className="rounded border border-abyss-3 px-2.5 py-1 text-xs text-vellum/85 transition-colors hover:border-brass/50 hover:text-brass"
           >
-            {open ? "Cancel" : "Record exception"}
+            {open ? "Cancel" : "Add an exception"}
           </button>
         )}
       </div>
@@ -93,24 +93,24 @@ function FindingSuppressionPanel({ finding }: { finding: Finding }) {
               onChange={(e) => setKind(e.target.value as SuppressionKind)}
               className="rounded border border-abyss-3 bg-abyss px-2.5 py-1.5 text-xs text-vellum outline-none focus:border-lattice"
             >
-              <option value="risk_accepted">risk_accepted</option>
-              <option value="false_positive">false_positive</option>
-              <option value="wont_fix">wont_fix</option>
+              <option value="risk_accepted">Accept the risk</option>
+              <option value="false_positive">False alarm</option>
+              <option value="wont_fix">Won’t fix</option>
             </select>
             <input
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="Justification (e.g. non-secret checksum, migrating in Q3)..."
+              placeholder="Why? For example: moving off this in Q3"
               className="min-w-[220px] flex-1 rounded border border-abyss-3 bg-abyss px-2.5 py-1.5 text-xs text-vellum outline-none focus:border-lattice"
             />
             <button
               type="submit"
               disabled={suppressMut.isPending}
-              className="inline-flex items-center gap-1 rounded bg-brass px-3 py-1.5 text-xs font-medium text-abyss disabled:opacity-50"
+              className="qp-btn qp-btn-primary"
             >
               {suppressMut.isPending && <Loader2 className="size-3 animate-spin" />}
-              Save Suppression
+              Save exception
             </button>
           </div>
         </form>
@@ -123,13 +123,13 @@ function Factor({ label, value, hint }: { label: string; value: number; hint: st
   return (
     <div>
       <div className="flex items-baseline justify-between">
-        <span className="text-[13px] text-vellum/90">{label}</span>
+        <span className="text-sm text-vellum/90">{label}</span>
         <span className="font-mono text-sm tabular-nums text-vellum">{value.toFixed(1)}</span>
       </div>
       <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-abyss-3">
         <div className="h-full rounded-full bg-lattice" style={{ width: `${value * 10}%` }} />
       </div>
-      <div className="mt-1 text-[11px] text-mist">{hint}</div>
+      <div className="mt-1 text-xs text-mist">{hint}</div>
     </div>
   );
 }
@@ -153,14 +153,14 @@ export function FindingDrawer({
   return (
     <Dialog.Root open={!!f} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=open]:animate-[qp-fade_.2s_ease-out]" />
         <Dialog.Content
           className="qp-scroll fixed inset-y-0 right-0 z-50 flex w-full max-w-[880px] flex-col overflow-y-auto border-l border-abyss-3 bg-abyss shadow-2xl shadow-black outline-none data-[state=open]:animate-[qp-slide_.35s_cubic-bezier(.16,1,.3,1)]"
           aria-describedby={undefined}
         >
           {f && (
             <>
-              <header className="sticky top-0 z-10 border-b border-abyss-3 bg-abyss/95 px-5 py-4 backdrop-blur sm:px-7">
+              <header className="sticky top-0 z-10 border-b border-abyss-3 bg-abyss px-5 py-4 sm:px-7">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <Dialog.Title className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xl font-semibold tracking-tight">
@@ -173,7 +173,7 @@ export function FindingDrawer({
                         </span>
                       )}
                     </Dialog.Title>
-                    <p className="mt-1 truncate font-mono text-[13px] text-mist">
+                    <p className="mt-1 truncate font-mono text-sm text-mist">
                       {f.file_path}:{f.line_start}
                       {f.line_end > f.line_start ? `–${f.line_end}` : ""}
                     </p>
@@ -188,7 +188,7 @@ export function FindingDrawer({
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
                   {f.is_false_positive ? (
                     <span className="inline-flex items-center gap-1 rounded border border-seaglass/30 px-1.5 py-0.5 text-seaglass">
-                      <ShieldCheck className="size-3" /> Dismissed by AI
+                      <ShieldCheck className="size-3" /> Dismissed
                     </span>
                   ) : (
                     <>
@@ -232,12 +232,12 @@ export function FindingDrawer({
                       {f.data_impact === "stored" ? "Existing data depends on this" : f.data_impact === "external" ? "Another system depends on this" : "Coordinated migration required"}
                     </h3>
                     <p className="mt-2 max-w-[72ch] text-[15px] leading-relaxed text-vellum/90">
-                      {capitalize(f.data_impact_reason || f.tier2_reason || "This change crosses a trust boundary.")}
-                      {" "}Tier 2c requires a migration plan and is never auto-patched.
+                      {capitalize(f.data_impact_reason || f.tier2_reason || "This change crosses a trust boundary").replace(/\.?$/, ".")}
+                      {" "}It needs a migration plan, so it is never changed automatically.
                     </p>
                     {f.data_impact_plan && (
                       <>
-                        <h4 className="mt-4 text-[13px] text-mist">Migration plan</h4>
+                        <h4 className="mt-4 text-sm text-mist">Migration plan</h4>
                         <p className="mt-1 max-w-[72ch] text-[14px] leading-relaxed text-vellum/90">{f.data_impact_plan}</p>
                       </>
                     )}
@@ -246,10 +246,10 @@ export function FindingDrawer({
 
                 <section aria-labelledby="ai-h" className="rounded-lg border border-lattice/20 bg-lattice/[0.04] p-4 sm:p-5">
                   <h3 id="ai-h" className="text-sm font-medium text-lattice">
-                    AI reasoning
+                    Reasoning
                   </h3>
                   <p className="mt-2 max-w-[72ch] text-[15px] leading-relaxed text-vellum/90">{f.ai_reasoning}</p>
-                  <dl className="mt-4 grid gap-3 text-[13px] sm:grid-cols-2">
+                  <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                     {f.data_context && (
                       <div>
                         <dt className="text-mist">What it protects</dt>

@@ -28,11 +28,11 @@ export function normalizeTier2(raw: Record<string, unknown>) {
 }
 
 export function tierLabel(f: Finding) {
-  if (isTier2c(f)) return "Tier 2c · migrate";
-  if (f.fix_tier === "tier_1_auto") return "Tier 1 · auto";
+  if (isTier2c(f)) return "Needs a plan";
+  if (f.fix_tier === "tier_1_auto") return "Automatic";
   if (f.tier2_class === "config") return TIER2A_LABEL;
   if (f.tier2_class === "in_repo") return TIER2B_LABEL;
-  return "Tier 2 · review";
+  return "You review";
 }
 
 export function supportsTier2Change(f: Finding) {
