@@ -394,7 +394,7 @@ export function Repositories() {
                     onChange={(e) => setIsPrivate(e.target.checked)}
                     className="accent-lattice"
                   />
-                  Private repository (Pro+ plans)
+                  Private repository (Pro+ plans; needs the GitHub App)
                 </label>
                 <div className="flex items-center gap-2 text-xs text-mist">
                   <span>Shelf life:</span>

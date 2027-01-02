@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Private repositories in the web app:** scans clone a private repository with a one-hour GitHub token that can
+  only read that repository, from the GitHub App installation connected to the organization (or the server's
+  `GITHUB_BOT_TOKEN`). Only on plans that include private repositories. If the clone fails, the scan says what is
+  missing.
+
 ## [0.1.0] - 2026-12-23
 
 First public release (alpha).
