@@ -122,15 +122,33 @@ def _cache_dir(owner: str, repo: str) -> Path:
     return safe_path(_clone_root() / "_cache", f"{owner}/{repo}".lower())
 
 
-def _auth_env(token: str) -> dict[str, str]:
-    """Git settings that send `token` to github.com as an HTTP header, for this one command only: nothing goes into
-    the clone address, the command line or .git/config, where logs, error messages or a later step could show it.
-    (The way actions/checkout does it.)"""
-    count = int(os.environ.get("GIT_CONFIG_COUNT", "0") or 0)
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    return {"GIT_CONFIG_COUNT": str(count + 1),
-            f"GIT_CONFIG_KEY_{count}": "http.https://github.com/.extraheader",
-            f"GIT_CONFIG_VALUE_{count}": f"Authorization: basic {basic}"}
+# Programs git would run to ask for a password. An editor's terminal (VS Code) sets GIT_ASKPASS to one that answers
+# with the user's own GitHub login; SSH settings could do the same through an ssh-agent.
+_PROMPT_VARS = ("GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND")
+
+
+def _git_env(token: str | None = None) -> dict[str, str]:
+    """Environment for the git commands of one clone. Git may use only what QuantumPatch gives it: never the server
+    machine's own GitHub access (a credential helper such as `store`, a password prompt program, or a global
+    `url.<...>.insteadOf` rule pointing at SSH), which would let any scan read every private repository that
+    machine's account can. So the global and system git config files are skipped (set anything the clones need with
+    GIT_CONFIG_COUNT/KEY/VALUE variables, which still apply) and credential helpers are switched off.
+
+    `token` goes to github.com as an HTTP header, for this one command only: nothing goes into the clone address, the
+    command line or .git/config, where logs, error messages or a later step could show it. (The way actions/checkout
+    does it.)"""
+    env = {k: v for k, v in os.environ.items() if k not in _PROMPT_VARS}
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull})
+    settings = [("credential.helper", "")]   # an empty value clears the helpers configured anywhere else
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        settings.append(("http.https://github.com/.extraheader", f"Authorization: basic {basic}"))
+    count = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+    for i, (key, value) in enumerate(settings, start=count):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+    env["GIT_CONFIG_COUNT"] = str(count + len(settings))
+    return env
 
 
 def _git_fetch_commit(url: str, commit: str, dest: Path, timeout: int, env: dict[str, str]) -> str | None:
@@ -155,7 +173,7 @@ def _git_fetch_commit(url: str, commit: str, dest: Path, timeout: int, env: dict
 def _git_clone(owner: str, repo: str, dest: Path, timeout: int, token: str | None = None,
                commit: str | None = None) -> str | None:
     """Run the shallow clone (of the default branch, or of `commit`); return an error message or None on success."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", **(_auth_env(token) if token else {})}
+    env = _git_env(token)
     if commit:
         return _git_fetch_commit(f"https://github.com/{owner}/{repo}.git", commit, dest, timeout, env)
     deadline = time.monotonic() + timeout
