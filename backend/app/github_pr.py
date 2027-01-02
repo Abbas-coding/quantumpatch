@@ -58,6 +58,18 @@ def _token() -> str:
     return token
 
 
+async def _refuse_pull_request_scans(scan: ScanDetail) -> None:
+    """A scan of an open pull request analysed that pull request's code, not the default branch's: a fix made from it
+    would carry the unmerged changes into a pull request against the default branch."""
+    from app import db
+
+    meta = await db.get_scan_tenant_meta(scan.id)
+    if meta and meta.get("pr_number"):
+        raise GitHubPRError(f"This scan is of pull request #{meta['pr_number']}, not of the default branch. Fix pull "
+                            "requests are made from a scan of the default branch: start one from Repositories.",
+                            "PULL_REQUEST_SCAN", 409)
+
+
 async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, str]:
     """(token, mode): mode "app" (installation token for this repo only) or "token" (GITHUB_BOT_TOKEN)."""
     from app import db
@@ -353,6 +365,7 @@ async def _decorate_pr(client: httpx.AsyncClient, scan: ScanDetail, full_name: s
 async def create_pull_request(scan: ScanDetail, req: GitHubPRRequest | None = None) -> GitHubPRResponse:
     req = req or GitHubPRRequest()
     owner, repo = parse_github_url(scan.repo_url)
+    await _refuse_pull_request_scans(scan)
     status = getattr(scan.status, "value", scan.status)
     if status == "error" or not scan.repo_local_path:
         raise GitHubPRError("Scan did not complete successfully; re-run the scan before opening a PR.",
@@ -592,6 +605,7 @@ async def create_tier2_pull_request(scan: ScanDetail, change_id: str) -> GitHubP
     if not re.fullmatch(CHANGE_ID_RE, change_id):
         raise GitHubPRError(f"Invalid Tier 2 change id: {change_id!r}", "INVALID_CHANGE", 422)
     owner, repo = parse_github_url(scan.repo_url)
+    await _refuse_pull_request_scans(scan)
     if not scan.repo_local_path or not Path(scan.repo_local_path).exists():
         raise GitHubPRError("The scan's workspace is gone; re-run the scan and the fix.", "SCAN_NOT_READY", 409)
     saved = await asyncio.to_thread(load_saved_change, scan.repo_local_path, change_id)

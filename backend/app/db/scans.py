@@ -167,6 +167,8 @@ async def get_scan_tenant_meta(scan_id: str) -> dict[str, Any] | None:
         "org_id": row.org_id or DEFAULT_ORG_ID,
         "repo_id": row.repo_id,
         "repo_url": row.repo_url,
+        "commit_sha": row.commit_sha,
+        "pr_number": row.pr_number,
     }
 
 

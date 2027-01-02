@@ -68,6 +68,10 @@ async def github_app_webhook(request: Request) -> dict[str, object]:
 
     repo_info = payload.get("repository") or {}
     full_name = str(repo_info.get("full_name") or "").strip()
+    # Pushes keep the default branch's results current; other branches are scanned through their pull requests.
+    if event_name == "push" and (payload.get("deleted")
+                                 or payload.get("ref") != f"refs/heads/{repo_info.get('default_branch') or 'main'}"):
+        return {"ok": True, "event": event_name, "ignored": True, "reason": "not a push to the default branch"}
     raw_url = str(repo_info.get("html_url") or (f"https://github.com/{full_name}" if full_name else ""))
     try:
         repo_url = validate_github_repo_url(raw_url)

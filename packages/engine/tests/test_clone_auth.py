@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
 from quantumpatch_engine.scanner import git_ops
 
 TOKEN = "ghs_secret_installation_token"
