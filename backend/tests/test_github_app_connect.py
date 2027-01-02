@@ -267,7 +267,7 @@ async def test_webhooks_never_connect_and_unconnected_installations_dont_scan(mo
     monkeypatch.setattr("app.api.routers.webhooks.dispatch_scan", fake_dispatch)
     await db.init_db()
     org = await db.create_org(name="Acme", slug="acme")
-    push = {"installation": {"id": 71}, "after": "abc",
+    push = {"installation": {"id": 71}, "after": "abc", "ref": "refs/heads/main",
             "repository": {"full_name": "x/y", "html_url": "https://github.com/x/y", "default_branch": "main"}}
     async with browser() as c:
         r = await _webhook(c, "installation", {"action": "created", "installation": {"id": 71, "account": {"login": "x"}}})

@@ -555,7 +555,7 @@ async def test_a_webhook_leaves_a_removed_repository_alone(org, monkeypatch: pyt
     monkeypatch.setattr(db, "get_installation_by_github_id", installation)
     repo = await db.upsert_repository(org_id=org["id"], full_name="acme/api", repo_url="https://github.com/acme/api")
     await db.delete_repository(org["id"], repo["id"])
-    body = json.dumps({"installation": {"id": 5}, "after": "a" * 40, "repository": {
+    body = json.dumps({"installation": {"id": 5}, "after": "a" * 40, "ref": "refs/heads/main", "repository": {
         "full_name": "Acme/API", "html_url": "https://github.com/Acme/API"}}).encode()
     signature = "sha256=" + hmac.new(b"hook", body, hashlib.sha256).hexdigest()
     async with client() as c:

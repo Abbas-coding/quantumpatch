@@ -673,12 +673,18 @@ async def recon_node(state: ScanGraphState) -> ScanGraphState:
         payload={"repo_url": repo_url},
     )
     owner, repo = parse_github_url(repo_url)
+    meta = await get_scan_tenant_meta(scan_id) or {}
+    commit = meta.get("commit_sha") or None     # set by webhooks: the pull request's head, or the pushed commit
+    if commit:
+        what = f"pull request #{meta['pr_number']}" if meta.get("pr_number") else "the pushed commit"
+        await emit_event(scan_id=scan_id, event_type=TraceEventType.OBSERVATION, stage="recon",
+                         message=f"Scanning {what}: commit {commit[:12]}")
     token, hint = await clone_access(scan_id, owner, repo)
     if token:
         await emit_event(scan_id=scan_id, event_type=TraceEventType.OBSERVATION, stage="recon",
                          message=f"{owner}/{repo} is private: cloning with a read-only token for this repository only")
     try:
-        repo_local_path = str(await clone_repo(repo_url, scan_id, token))
+        repo_local_path = str(await clone_repo(repo_url, scan_id, token, commit))
     except CloneError as exc:
         if token is None and hint and exc.code == "CLONE_FAILED":
             raise CloneError(f"{exc.detail}. If the repository is private: {hint}", exc.code) from exc

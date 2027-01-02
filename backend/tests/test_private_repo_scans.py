@@ -11,10 +11,11 @@ import json
 import httpx
 import jwt
 import pytest
-from app import db
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from quantumpatch_engine.scanner import CloneError
+
+from app import db
 
 repo_access = importlib.import_module("app.vcs.repo_access")
 github_app = importlib.import_module("app.vcs.github_app")
@@ -146,7 +147,7 @@ async def test_recon_passes_the_token_to_the_clone_and_never_shows_it(monkeypatc
     scan_id, _ = await scan_in()
     seen: list[str | None] = []
 
-    async def clone(url: str, sid: str, token: str | None = None):
+    async def clone(url: str, sid: str, token: str | None = None, commit: str | None = None):
         seen.append(token)
         return tmp_path
     monkeypatch.setattr(scan_graph, "clone_repo", clone)
@@ -162,7 +163,7 @@ async def test_a_failed_clone_without_a_token_says_what_is_missing(monkeypatch: 
     fake.installed = False
     scan_id, _ = await scan_in()
 
-    async def clone(url: str, sid: str, token: str | None = None):
+    async def clone(url: str, sid: str, token: str | None = None, commit: str | None = None):
         raise CloneError("git clone failed: fatal: could not read Username", "CLONE_FAILED")
     monkeypatch.setattr(scan_graph, "clone_repo", clone)
     with pytest.raises(CloneError) as err:

@@ -18,6 +18,10 @@ MAX_CLONE_TOTAL_MB = float(os.getenv("MAX_CLONE_TOTAL_MB", "150"))  # hard bound
 CLONE_TIMEOUT_S = int(os.getenv("CLONE_TIMEOUT_S", "90"))
 CACHED_CLONE_TIMEOUT_S = int(os.getenv("CACHED_CLONE_TIMEOUT_S", "20"))
 
+# A full commit id (SHA-1, or SHA-256 repositories), and nothing else: it goes on git's command line, where a value
+# starting with "-" would be read as an option.
+_COMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
 _GITHUB_URL = re.compile(
     r"^https://github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
 )
@@ -37,7 +41,7 @@ CACHE_ROOT = CLONE_ROOT / "_cache"
 
 
 class CloneError(Exception):
-    """Raised with an API-friendly code: INVALID_REPO_URL | CLONE_FAILED | REPO_TOO_LARGE."""
+    """Raised with an API-friendly code: INVALID_REPO_URL | INVALID_COMMIT | CLONE_FAILED | REPO_TOO_LARGE."""
 
     def __init__(self, detail: str, code: str) -> None:
         super().__init__(detail)
@@ -129,9 +133,31 @@ def _auth_env(token: str) -> dict[str, str]:
             f"GIT_CONFIG_VALUE_{count}": f"Authorization: basic {basic}"}
 
 
-def _git_clone(owner: str, repo: str, dest: Path, timeout: int, token: str | None = None) -> str | None:
-    """Run the shallow clone; return an error message or None on success."""
+def _git_fetch_commit(url: str, commit: str, dest: Path, timeout: int, env: dict[str, str]) -> str | None:
+    """Download just one commit (e.g. a pull request's head, which may not be on any branch of the repository) and
+    check it out. GitHub serves any commit reachable from its refs, pull requests included."""
+    deadline = time.monotonic() + timeout
+    dest.mkdir(parents=True)
+    for cmd in (["init", "-q"], ["remote", "add", "origin", url]):
+        if subprocess.run([*_GIT, "-C", str(dest), *cmd], capture_output=True, env=env, timeout=30).returncode != 0:
+            return f"git {cmd[0]} failed"
+    error = _git_within_limits([*_GIT, "-C", str(dest), "fetch", "--depth", "1", "--no-tags", "origin", commit],
+                               dest, deadline, env)
+    if error is not None:
+        return f"git fetch timed out after {timeout}s" if error == "timeout" else f"git fetch of {commit} failed: {error}"
+    _check_tree_size(dest, env, deadline, commit)
+    error = _git_within_limits([*_GIT, "-C", str(dest), "checkout", "--force", "--quiet", commit], dest, deadline, env)
+    if error is not None:
+        return f"git checkout timed out after {timeout}s" if error == "timeout" else f"git checkout failed: {error}"
+    return None
+
+
+def _git_clone(owner: str, repo: str, dest: Path, timeout: int, token: str | None = None,
+               commit: str | None = None) -> str | None:
+    """Run the shallow clone (of the default branch, or of `commit`); return an error message or None on success."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", **(_auth_env(token) if token else {})}
+    if commit:
+        return _git_fetch_commit(f"https://github.com/{owner}/{repo}.git", commit, dest, timeout, env)
     deadline = time.monotonic() + timeout
     error = _git_within_limits([
         *_GIT, "clone", "--no-checkout", "--depth", "1", "--single-branch", "--no-tags",
@@ -183,10 +209,10 @@ def _git_within_limits(cmd: list[str], dest: Path, deadline: float, env: dict[st
         return lines[-1] if lines else "unknown error"
 
 
-def _check_tree_size(dest: Path, env: dict[str, str], deadline: float) -> None:
+def _check_tree_size(dest: Path, env: dict[str, str], deadline: float, rev: str = "HEAD") -> None:
     """Refuse a tree above the limits before it is checked out. A few kilobytes of git objects can describe
     millions of files or terabytes of content, because identical blobs and folders are stored once."""
-    proc = subprocess.Popen([*_GIT, "-C", str(dest), "ls-tree", "-r", "-l", "--full-tree", "HEAD"], env=env,
+    proc = subprocess.Popen([*_GIT, "-C", str(dest), "ls-tree", "-r", "-l", "--full-tree", rev], env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     size = files = 0
     try:
@@ -206,22 +232,25 @@ def _check_tree_size(dest: Path, env: dict[str, str], deadline: float) -> None:
         proc.wait()
 
 
-def clone_repo_sync(repo_url: str, scan_id: str, token: str | None = None) -> Path:
+def clone_repo_sync(repo_url: str, scan_id: str, token: str | None = None, commit: str | None = None) -> Path:
     """Shallow clone with an offline-safe fallback. `token` (a GitHub token that may read the repository) makes
-    private repositories possible; such clones never use or fill the shared cache."""
+    private repositories possible; `commit` (a full commit id) checks out that commit instead of the default branch.
+    Either way, the shared cache is neither used nor filled."""
     owner, repo = parse_github_url(repo_url)
+    if commit is not None and not _COMMIT.fullmatch(commit):
+        raise CloneError("Invalid commit id: expected 40 or 64 lowercase hexadecimal characters", "INVALID_COMMIT")
     clone_root = _clone_root()
     clone_root.mkdir(parents=True, exist_ok=True)
     dest = safe_path(clone_root, f"{scan_id}_{owner}_{repo}")
     cache = _cache_dir(owner, repo)
     # Off unless asked for (offline demos): otherwise a repository that was deleted or made private since would
     # still be scanned, from a copy that anyone's earlier scan left here.
-    use_cache = not token and os.getenv("QP_CLONE_CACHE", "false").strip().lower() in {"1", "true", "yes", "on"}
+    use_cache = not token and not commit and os.getenv("QP_CLONE_CACHE", "false").strip().lower() in {"1", "true", "yes", "on"}
     has_cache = use_cache and (cache / ".git").is_dir()
     remove_clone(dest)
 
     try:
-        err = _git_clone(owner, repo, dest, CACHED_CLONE_TIMEOUT_S if has_cache else CLONE_TIMEOUT_S, token)
+        err = _git_clone(owner, repo, dest, CACHED_CLONE_TIMEOUT_S if has_cache else CLONE_TIMEOUT_S, token, commit)
     except CloneError:
         remove_clone(dest)
         raise
@@ -263,6 +292,6 @@ def clone_repo_sync(repo_url: str, scan_id: str, token: str | None = None) -> Pa
 clone_repo_sync.last_source = "network"
 
 
-async def clone_repo(repo_url: str, scan_id: str, token: str | None = None) -> Path:
+async def clone_repo(repo_url: str, scan_id: str, token: str | None = None, commit: str | None = None) -> Path:
     """Async wrapper: shallow-clone into clone_root/<scan_id>_<owner>_<repo>; returns local path."""
-    return await asyncio.to_thread(clone_repo_sync, repo_url, scan_id, token)
+    return await asyncio.to_thread(clone_repo_sync, repo_url, scan_id, token, commit)
