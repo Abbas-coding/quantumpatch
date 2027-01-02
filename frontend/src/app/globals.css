@@ -1,35 +1,80 @@
 @import "tailwindcss";
 
 /*
- * QuantumPatch palette — tied to the subject:
- *  Brass    #e8a948  legacy/classical crypto, warmth, primary action
- *  Lattice  #9db4ff  post-quantum (lattice-based ML-KEM / ML-DSA)
- *  Breach   #ff5a6e  vulnerable / Shor-broken
- *  Seaglass #7ee0c3  verified / fixed / quantum-safe
- *  Signal   #46c8ff  primary action (shared with the landing)
- *  Abyss    #0a0e17  ground
- *  Vellum   #e6e8ee  text
+ * QuantumPatch palette: deep navy and one accent. Every other colour carries a meaning.
+ *  Signal / Lattice  #6cb2ff  the accent: primary actions, links, selection, recommended algorithms
+ *  Breach            #ff7a85  at risk, failed
+ *  Brass             #e8b15c  needs review, caution
+ *  Seaglass          #6fd3ae  fixed, verified, safe
+ *  Abyss             #0b1224  ground (-0 menu, -2 raised surface, -3 borders and hover)
+ *  Vellum / Mist              text / secondary text (both pass 4.5:1 on every surface)
  */
 @theme {
-  --color-brass: #e8a948;
-  --color-lattice: #9db4ff;
-  --color-breach: #ff5a6e;
-  --color-seaglass: #7ee0c3;
-  --color-signal: #46c8ff;
-  --color-abyss: #0a0e17;
-  --color-abyss-2: #111725;
-  --color-abyss-3: #1a2233;
-  --color-vellum: #e6e8ee;
-  --color-mist: #8b93a7;
+  --color-brass: #e8b15c;
+  --color-lattice: #6cb2ff;
+  --color-breach: #ff7a85;
+  --color-seaglass: #6fd3ae;
+  --color-signal: #6cb2ff;
+  --color-abyss-0: #070c19;
+  --color-abyss: #0b1224;
+  --color-abyss-2: #131c33;
+  --color-abyss-3: #2a3654;
+  --color-vellum: #edf0f7;
+  --color-mist: #a7b1c9;
 
   --font-sans: var(--font-text), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-dots), var(--font-text), ui-sans-serif, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
-/* Doto with fully round dots so numerals read as lattice points. */
-.font-display {
-  font-variation-settings: "ROND" 100;
+/* The one button shape. Utilities can still adjust width or spacing. */
+@layer components {
+  .qp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.25rem;
+    padding: 0.375rem 0.875rem;
+    border: 1px solid var(--color-abyss-3);
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    color: var(--color-vellum);
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  .qp-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--color-mist) 60%, transparent);
+    background: color-mix(in srgb, var(--color-abyss-3) 50%, transparent);
+  }
+  .qp-btn-primary,
+  .qp-btn-primary:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--color-signal);
+    color: var(--color-abyss);
+    font-weight: 600;
+  }
+  .qp-btn-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-signal) 86%, white);
+  }
+  .qp-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+/* One focus ring everywhere, for keyboard users. */
+:where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--color-signal);
+}
+@layer base {
+  :focus-visible {
+    outline-offset: 2px;
+  }
+}
+::placeholder {
+  color: #909bb5;
+  opacity: 1;
 }
 
 html {
@@ -44,18 +89,6 @@ body {
 
 ::selection {
   background: color-mix(in srgb, var(--color-lattice) 35%, transparent);
-}
-
-/* ---------- App surfaces ---------- */
-
-/* Faint lattice dot grid: the post-quantum motif, kept quiet. */
-.qp-lattice-ground {
-  background-color: var(--color-abyss);
-  background-image: radial-gradient(
-    color-mix(in srgb, var(--color-lattice) 14%, transparent) 1px,
-    transparent 1px
-  );
-  background-size: 28px 28px;
 }
 
 .qp-code pre.shiki {
@@ -73,11 +106,10 @@ body {
   width: 3ch;
   margin-right: 1.25rem;
   text-align: right;
-  color: color-mix(in srgb, var(--color-mist) 55%, transparent);
+  color: color-mix(in srgb, var(--color-mist) 80%, transparent);
 }
 .qp-code .line.qp-hl {
-  background: color-mix(in srgb, var(--color-breach) 12%, transparent);
-  box-shadow: inset 2px 0 0 var(--color-breach);
+  background: color-mix(in srgb, var(--color-breach) 14%, transparent);
 }
 
 /* diff2html, re-skinned onto our palette */
@@ -181,12 +213,6 @@ body {
   border-radius: 9999px;
   background: var(--color-lattice);
   border: 2px solid var(--color-abyss);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-lattice) 25%, transparent);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-.qp-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-lattice) 35%, transparent);
 }
 .qp-slider::-moz-range-thumb {
   width: 16px;
@@ -194,7 +220,6 @@ body {
   border-radius: 9999px;
   background: var(--color-lattice);
   border: 2px solid var(--color-abyss);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-lattice) 25%, transparent);
 }
 
 .qp-card-interactive {
@@ -204,11 +229,67 @@ body {
   border-color: color-mix(in srgb, var(--color-lattice) 45%, var(--color-abyss-3));
 }
 
+/* ---------- Landing page ---------- */
+.lp-display {
+  font-family: var(--font-archivo), var(--font-sans);
+  font-stretch: 112%;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+/* The opening: the headline is the backdrop, and the scan panel in front of it is what you act on. */
+.lp-hero-title {
+  font-size: 11vw;
+  line-height: 0.9;
+  color: #7396ea;
+  animation: lp-settle 1.1s 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (min-width: 640px) {
+  .lp-hero-title {
+    /* Three lines and the panel fill the screen together. */
+    font-size: max(4rem, min(11.3vw, calc((100svh - 20.5rem) / 2.7)));
+  }
+}
+.lp-hero-panel { animation: lp-arrive 0.9s 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes lp-settle { from { color: var(--color-vellum); } }
+@keyframes lp-arrive { from { transform: translateY(1.75rem); } }
+.lp-on-blue .qp-btn { border-color: rgb(11 18 36 / 0.35); color: var(--color-abyss); }
+.lp-on-blue .qp-btn:hover:not(:disabled) { border-color: var(--color-abyss); background: rgb(255 255 255 / 0.25); }
+.lp-on-blue .qp-btn-primary,
+.lp-on-blue .qp-btn-primary:hover:not(:disabled) { border-color: transparent; background: var(--color-abyss); color: #fff; }
+.lp-on-blue .qp-btn-primary:hover:not(:disabled) { background: var(--color-abyss-3); }
+.lp-on-blue input::placeholder { color: #5a6580; }
+.lp-on-blue :focus-visible { outline-color: var(--color-abyss); }
+
+/* The old algorithm is struck out as its row scrolls in (where the browser can do it). */
+.lp-old {
+  background: linear-gradient(var(--color-breach), var(--color-breach)) 0 54% / 100% 0.09em no-repeat;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .lp-old {
+      animation: lp-strike linear both;
+      animation-timeline: view();
+      animation-range: entry 60% cover 24%;
+    }
+  }
+}
+@keyframes lp-strike { from { background-size: 0 0.09em; } to { background-size: 100% 0.09em; } }
+
+/* Play once when the element appears. */
+.lp-grow { transform-origin: left; }
+[data-play="run"] .lp-wipe { animation: lp-reveal 0.6s 0.35s cubic-bezier(0.16, 1, 0.3, 1) both; }
+[data-play="run"] .lp-grow { animation: lp-grow 0.9s 0.25s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes lp-reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes lp-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
