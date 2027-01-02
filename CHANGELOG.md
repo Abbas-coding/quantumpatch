@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `benches/` folders and Rust's `tests.rs` / `*_test.rs` files count as test code.
 
 ### Fixed
+- **Web app:** cloning a repository uses only the access QuantumPatch gives it (the GitHub App token), never the GitHub
+  login of the machine the server runs on: git's global and system settings, credential helpers and password prompt
+  programs are ignored. This mattered when the server ran directly on a computer signed in to GitHub, not in the
+  published images. Settings the clones need can still be given as `GIT_CONFIG_COUNT`/`KEY`/`VALUE` variables.
 - **Web app:** the scan log's totals match the report.
 - **Web app:** a repository typed on the landing page is kept while you sign in.
 - **Web app:** missing pages and unexpected errors have their own page with a way back.
