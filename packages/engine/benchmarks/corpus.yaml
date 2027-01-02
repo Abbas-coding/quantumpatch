@@ -127,3 +127,18 @@ repos:
     url: https://github.com/eclipse-paho/paho.mqtt.c
     commit: 3d4c01fa50d96e62f13e8a3634105d90379e79a5
     about: Eclipse Paho MQTT C client (C, OpenSSL TLS and WebSocket SHA-1, CMake); held out while the C/C++ Tree-sitter analyzer was written
+
+  - name: jsonwebtoken
+    url: https://github.com/Keats/jsonwebtoken
+    commit: 086698c51620fb4fe113e3e1c0e7825b52108b25
+    about: JSON Web Token library (Rust; RustCrypto and aws-lc-rs RSA/ECDSA/EdDSA)
+
+  - name: vaultwarden
+    url: https://github.com/dani-garcia/vaultwarden
+    commit: 8c567d959512e6bd6aa7a90a06a1bba93afd5e40
+    about: Password manager server (Rust; RS256 login tokens, PBKDF2, passkeys)
+
+  - name: rage
+    url: https://github.com/str4d/rage
+    commit: 39ca692d9aa5d1b58cde5ac4786115fbf1a884f6
+    about: File encryption tool and library (Rust; X25519, SSH RSA/Ed25519 keys); held out while the Rust Tree-sitter analyzer was written

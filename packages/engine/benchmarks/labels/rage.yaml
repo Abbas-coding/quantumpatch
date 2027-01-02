@@ -1,0 +1,263 @@
+repo: rage
+findings:
+  - file: age-core/src/primitives.rs
+    line: 314
+    algorithm: ECDH
+    verdict: noise
+    why: "test code"
+  - file: age-core/src/primitives.rs
+    line: 317
+    algorithm: ECDH
+    verdict: noise
+    why: "test code"
+  - file: age/src/native/pq.rs
+    line: 177
+    algorithm: ECDH
+    verdict: noise
+    why: "fixed scalar that checks a hybrid (ML-KEM-768 + X25519) recipient, no key exchange"
+  - file: age/src/native/tag.rs
+    line: 30
+    algorithm: ECDH
+    verdict: real
+    why: "HPKE with P-256 ECDH for tagged recipients"
+  - file: age/src/native/tag.rs
+    line: 74
+    algorithm: ECDSA
+    verdict: noise
+    why: "the curve point is used for ECDH (HPKE), not ECDSA"
+  - file: age/src/native/tag.rs
+    line: 76
+    algorithm: ECDSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: age/src/native/tag.rs
+    line: 168
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/native/tagpq.rs
+    line: 148
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/native/x25519.rs
+    line: 67
+    algorithm: ECDH
+    verdict: real
+    why: "X25519 identity parsed from its text form"
+  - file: age/src/native/x25519.rs
+    line: 88
+    algorithm: ECDH
+    verdict: real
+    why: "generates an X25519 identity"
+  - file: age/src/native/x25519.rs
+    line: 235
+    algorithm: ECDH
+    verdict: real
+    why: "ephemeral X25519 key that wraps the file key"
+  - file: age/src/native/x25519.rs
+    line: 346
+    algorithm: ECDH
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh.rs
+    line: 14
+    algorithm: AES-128
+    verdict: noise
+    why: "an import"
+  - file: age/src/ssh.rs
+    line: 43
+    algorithm: AES-128
+    verdict: real
+    why: "AES-128-CTR to decrypt OpenSSH private keys"
+  - file: age/src/ssh.rs
+    line: 59
+    algorithm: AES-128
+    verdict: noise
+    why: "a name, not a use"
+  - file: age/src/ssh.rs
+    line: 70
+    algorithm: AES-128
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: age/src/ssh.rs
+    line: 85
+    algorithm: AES-128
+    verdict: noise
+    why: "a header value compared against or mapped to an enum"
+  - file: age/src/ssh.rs
+    line: 315
+    algorithm: AES-128
+    verdict: noise
+    why: "cipher name in a key file, compared against"
+  - file: age/src/ssh.rs
+    line: 316
+    algorithm: AES-128
+    verdict: noise
+    why: "a name, not a use"
+  - file: age/src/ssh.rs
+    line: 365
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: age/src/ssh.rs
+    line: 373
+    algorithm: RSA
+    verdict: real
+    why: "builds an RSA key from an OpenSSH private key"
+  - file: age/src/ssh.rs
+    line: 516
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: age/src/ssh.rs
+    line: 533
+    algorithm: RSA
+    verdict: real
+    why: "parses an ssh-rsa recipient"
+  - file: age/src/ssh.rs
+    line: 603
+    algorithm: RSA
+    verdict: noise
+    why: "comment or documentation"
+  - file: age/src/ssh/identity.rs
+    line: 78
+    algorithm: RSA
+    verdict: real
+    why: "RSA-OAEP unwraps the file key"
+  - file: age/src/ssh/identity.rs
+    line: 114
+    algorithm: ECDH
+    verdict: real
+    why: "X25519 with an ssh-ed25519 key"
+  - file: age/src/ssh/identity.rs
+    line: 125
+    algorithm: ECDH
+    verdict: real
+    why: "X25519 tweak for an ssh-ed25519 key"
+  - file: age/src/ssh/identity.rs
+    line: 338
+    algorithm: RSA
+    verdict: noise
+    why: "PEM header the parser looks for"
+  - file: age/src/ssh/identity.rs
+    line: 349
+    algorithm: RSA
+    verdict: real
+    why: "parses a PKCS#1 RSA key"
+  - file: age/src/ssh/identity.rs
+    line: 363
+    algorithm: RSA
+    verdict: noise
+    why: "a name, not a use"
+  - file: age/src/ssh/identity.rs
+    line: 403
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 429
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 435
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 445
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 455
+    algorithm: AES-128
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 456
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 467
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 478
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 489
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 501
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/identity.rs
+    line: 591
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 167
+    algorithm: RSA
+    verdict: real
+    why: "RSA-OAEP wraps the file key"
+  - file: age/src/ssh/recipient.rs
+    line: 183
+    algorithm: ECDH
+    verdict: real
+    why: "ephemeral X25519 key for an ssh-ed25519 recipient"
+  - file: age/src/ssh/recipient.rs
+    line: 193
+    algorithm: ECDH
+    verdict: real
+    why: "X25519 tweak for an ssh-ed25519 recipient"
+  - file: age/src/ssh/recipient.rs
+    line: 282
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 283
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 284
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 285
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 285
+    algorithm: Ed25519
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 309
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/ssh/recipient.rs
+    line: 345
+    algorithm: ECDSA
+    verdict: noise
+    why: "test code"
+  - file: age/src/util.rs
+    line: 226
+    algorithm: RSA
+    verdict: noise
+    why: "test code"
+# Not counted: .diffie_hellman() on a key that is already counted, and the ML-KEM hybrids in pq.rs and tagpq.rs.

@@ -64,6 +64,7 @@ next detector needs a new one.
 | Go Tree-sitter analyzer (2026-12) | certmagic | 10 (regex only: 11) | 100% (regex only: 73%) | 100% (regex only: 80%) | 100% |
 | C# Tree-sitter analyzer (2026-12) | auth0-dotnet | 281 (regex only: 281) | 0% (regex only: 0%) | 0% (regex only: 0%) | 0% |
 | C/C++ Tree-sitter analyzer (2026-12) | paho-mqtt-c | 11 (regex only: 10) | 55% (regex only: 50%) | 86% (regex only: 71%) | 86% |
+| Rust Tree-sitter analyzer (2027-01) | rage | 21 (regex only: 34) | 62% (regex only: 24%) | 93% (regex only: 57%) | 93% |
 | Full inventory at scale, Phase C exit check (2026-12) | authelia v4.39.15 | 299 | 16% | not measured | not measured |
 
 What openid-client showed: 28 of the 29 false positives shown were test code in folders the scanner
@@ -71,6 +72,11 @@ doesn't recognise (`tap/`, `conformance/`, `tools/test-dist.js`), and error text
 (`throw CodedTypeError("...")`) wasn't treated as a message. Factory-made errors and `test-*` file names
 were fixed afterwards (now 28 shown, 18%). Recognising test folders from what a project's `package.json`
 test scripts run came next (scanner/layout.py): openid-client went to 5 shown, all real.
+
+What rage showed: a missed key exchange chosen through HPKE (`type Kem = hpke::kem::DhP256HkdfSha256`), and false
+positives from the project's own enum names (`OpenSshCipher::Aes128Ctr`) and from error text in `ok_or("...")`. All
+three were fixed afterwards (now 18 shown, 78%, recall 100%). Left: `p256::PublicKey` is reported as ECDSA where the
+point is used for ECDH, which needs following the key.
 
 What web-push showed: its tests are in `test/`, so the new detector had nothing to add there, but its
 test script (`mocha test/test*`) exposed a bug (a glob was cut at the wildcard, giving `test/test`; now

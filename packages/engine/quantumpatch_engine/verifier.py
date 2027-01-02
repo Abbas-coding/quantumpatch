@@ -129,7 +129,7 @@ def _python_syntax(text: str, rel_path: str) -> tuple[bool, str]:
 def check_syntax_sync(text: str, language: str, rel_path: str = "snippet",
                       original: str | None = None) -> tuple[bool, str]:
     """Return (ok, message). Python -> compile(), JS -> node --check, JSON -> json.loads, YAML / TOML ->
-    their parsers, and every language with a Tree-sitter grammar (TypeScript, Java, Kotlin, Go, C#, C/C++,
+    their parsers, and every language with a Tree-sitter grammar (TypeScript, Java, Kotlin, Go, C#, C/C++, Rust,
     and JS without node) -> no parse errors. With the file's `original` text, errors it already had
     (grammar gaps, Helm templates) don't fail the patch: only new ones do."""
     if language == "json":
