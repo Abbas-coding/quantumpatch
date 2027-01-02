@@ -63,8 +63,9 @@ curl -fsSLO https://raw.githubusercontent.com/Abbas-coding/quantumpatch/main/dep
 docker compose up -d
 ```
 
-Open <http://localhost> and create your account, or look around first at <http://localhost/demo>. For now the web app
-scans **public GitHub repositories**; use the command line for private code.
+Open <http://localhost> and create your account, or look around first at <http://localhost/demo>. The web app scans GitHub
+repositories: public ones right away, private ones once the [GitHub App](docs/web-app.md#private-repositories) is
+installed on them.
 
 ## Will it break my code?
 

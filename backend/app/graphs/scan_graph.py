@@ -20,7 +20,12 @@ from quantumpatch_engine import ALGOS
 from quantumpatch_engine.cbom import generate_cbom
 from quantumpatch_engine.isolated import run_isolated
 from quantumpatch_engine.llm import ANALYST_SYSTEM_PROMPT, CostTelemetry, LLMRouter
-from quantumpatch_engine.scanner import clone_repo, validate_github_repo_url
+from quantumpatch_engine.scanner import (
+    CloneError,
+    clone_repo,
+    parse_github_url,
+    validate_github_repo_url,
+)
 from quantumpatch_engine.schemas import (
     Finding,
     FixTier,
@@ -54,6 +59,7 @@ from app.db import (
 from app.graphs.state import CandidateFinding, ScanGraphState
 from app.graphs.triage import ai_triage_limit, carry_over, plan_triage
 from app.llm_access import llm_for_scan
+from app.vcs.repo_access import clone_access
 
 
 def _content_to_text(content: Any) -> str:
@@ -666,7 +672,17 @@ async def recon_node(state: ScanGraphState) -> ScanGraphState:
         message=f"Starting shallow clone (--depth 1, <50 MB cap) for {repo_url}",
         payload={"repo_url": repo_url},
     )
-    repo_local_path = str(await clone_repo(repo_url, scan_id))
+    owner, repo = parse_github_url(repo_url)
+    token, hint = await clone_access(scan_id, owner, repo)
+    if token:
+        await emit_event(scan_id=scan_id, event_type=TraceEventType.OBSERVATION, stage="recon",
+                         message=f"{owner}/{repo} is private: cloning with a read-only token for this repository only")
+    try:
+        repo_local_path = str(await clone_repo(repo_url, scan_id, token))
+    except CloneError as exc:
+        if token is None and hint and exc.code == "CLONE_FAILED":
+            raise CloneError(f"{exc.detail}. If the repository is private: {hint}", exc.code) from exc
+        raise
     await update_scan(scan_id, repo_local_path=repo_local_path)
 
     await emit_event(

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import subprocess
 import time
@@ -37,7 +36,8 @@ from quantumpatch_engine.tier2 import TIER2_FEEDBACK_URL
 from app.cbom import build_cbom
 from app.scanner.clone import parse_github_url, safe_path
 from app.schemas import Finding, GitHubPRRequest, GitHubPRResponse, ScanDetail
-from app.vcs.github_app import PR_PERMISSIONS, GitHubAppError, GitHubAppProvider
+from app.vcs.github_app import PR_PERMISSIONS
+from app.vcs.repo_access import RepoAccessError, bot_token, github_token
 from app.verifier import changed_files
 
 API = "https://api.github.com"
@@ -52,66 +52,22 @@ class GitHubPRError(Exception):
 
 
 def _token() -> str:
-    token = os.getenv("GITHUB_BOT_TOKEN", "").strip()
-    if not token or token.startswith("your_"):
+    token = bot_token()
+    if token is None:
         raise GitHubPRError("GITHUB_BOT_TOKEN is not configured", "GITHUB_TOKEN_MISSING", 500)
     return token
 
 
-async def _check_bot_token_allowed(scan: ScanDetail, owner: str, repo: str) -> None:
-    """GITHUB_BOT_TOKEN acts as the server owner's GitHub account, on any repository it can reach. With several
-    organizations on the server, QP_BOT_TOKEN_REPOS says which may use it, and where: `slug:owner/repo` or
-    `slug:owner/*`, separated by commas."""
-    from app import db
-
-    if await db.count_orgs() <= 1:
-        return
-    meta = await db.get_scan_tenant_meta(scan.id)
-    org = await db.get_org(meta["org_id"]) if meta else None
-    wanted = {f"{org['slug']}:{owner}/{repo}".lower(), f"{org['slug']}:{owner}/*".lower()} if org else set()
-    allowed = {part.strip().lower() for part in os.getenv("QP_BOT_TOKEN_REPOS", "").split(",")}
-    if not wanted & allowed:
-        raise GitHubPRError(f"This organization may not open pull requests on {owner}/{repo} with the server's bot "
-                            "token. Whoever runs the server can allow it (QP_BOT_TOKEN_REPOS) or set up the GitHub App.",
-                            "GITHUB_REPO_NOT_ALLOWED", 403)
-
-
 async def _credentials(scan: ScanDetail, owner: str, repo: str) -> tuple[str, str]:
     """(token, mode): mode "app" (installation token for this repo only) or "token" (GITHUB_BOT_TOKEN)."""
-    app = GitHubAppProvider()
-    if not app.configured:
-        if app.app_id or app.private_key_pem:     # half set up: never quietly act as the personal bot token
-            missing = "GITHUB_APP_PRIVATE_KEY" if app.app_id else "GITHUB_APP_ID"
-            raise GitHubPRError(f"The GitHub App is half configured: {missing} is not set.",
-                                "GITHUB_APP_AUTH_FAILED", 500)
-        await _check_bot_token_allowed(scan, owner, repo)
-        return _token(), "token"
     from app import db
 
+    meta = await db.get_scan_tenant_meta(scan.id)
     try:
-        inst = await app.installation_for_repo(owner, repo)
-        if inst is None:
-            raise GitHubPRError(f"The QuantumPatch GitHub App isn't installed on {owner}/{repo}. Install it on that "
-                                "repository, then try again.", "GITHUB_APP_NOT_INSTALLED", 409)
-        linked = await db.get_installation_by_github_id(int(inst["id"]))
-        meta = await db.get_scan_tenant_meta(scan.id)
-        if not linked or not meta or linked["org_id"] != meta["org_id"]:
-            raise GitHubPRError(f"The GitHub App installation on {owner} isn't connected to this organization. "
-                                "Connect it in Settings > GitHub (an owner of that GitHub account does this).",
-                                "GITHUB_APP_NOT_LINKED", 403)
-        # Ownership was proven when connecting; it can end on GitHub without us hearing about it.
-        account, login = inst.get("account") or {}, linked["linked_by_login"]
-        if login and account.get("type") == "Organization" \
-                and not await app.is_org_owner(int(inst["id"]), str(account.get("login") or owner), login):
-            raise GitHubPRError(f"{login} connected GitHub to this organization but is no longer an owner of {owner} "
-                                "there. A current owner has to connect it again in Settings > GitHub.",
-                                "GITHUB_APP_LINK_EXPIRED", 403)
-        token = await app.get_installation_token(int(inst["id"]), repositories=[repo], permissions=PR_PERMISSIONS)
-    except GitHubAppError as exc:
-        raise GitHubPRError(str(exc), "GITHUB_APP_AUTH_FAILED", 502) from exc
-    if not token:
-        raise GitHubPRError("GitHub returned no installation token", "GITHUB_APP_AUTH_FAILED", 502)
-    return token, "app"
+        return await github_token(meta["org_id"] if meta else None, owner, repo, PR_PERMISSIONS)
+    except RepoAccessError as exc:
+        detail = "GITHUB_BOT_TOKEN is not configured" if exc.code == "GITHUB_TOKEN_MISSING" else exc.detail
+        raise GitHubPRError(detail, exc.code, exc.status_code) from exc
 
 
 def _http(**kw) -> httpx.AsyncClient:

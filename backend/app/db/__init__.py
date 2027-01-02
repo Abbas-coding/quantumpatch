@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from app.db._util import new_id, now_iso
 from app.db.api_keys import (
+    active_keys_made_by,
     authenticate_api_key,
     create_api_key,
     get_api_key_role,
     list_api_keys,
-    active_keys_made_by,
     revoke_api_key,
 )
 from app.db.auth_sessions import (
@@ -72,8 +72,8 @@ from app.db.jobs import (
     get_job,
     reap_expired_jobs,
 )
+from app.db.llm import COST_FIELDS as LLM_COST_FIELDS
 from app.db.llm import (
-    COST_FIELDS as LLM_COST_FIELDS,
     KeyNeededError,
     ProviderSecret,
     create_provider,
@@ -104,6 +104,7 @@ from app.db.repos import (
     forget_repository_removal,
     is_repository_removed,
     list_repositories,
+    set_repository_private,
     upsert_repository,
 )
 from app.db.scans import (
@@ -123,9 +124,9 @@ from app.db.suppressions import (
     delete_suppression,
     expired_suppressions,
     lift_suppression_from_findings,
-    scans_dismissed_by,
     list_active_suppressions,
     list_suppressions,
+    scans_dismissed_by,
 )
 from app.db.tls import (
     delete_tls_endpoint,
@@ -254,6 +255,7 @@ __all__ = [
     "delete_repository",
     "forget_repository_removal",
     "is_repository_removed",
+    "set_repository_private",
     "scans_dismissed_by",
     "expired_suppressions",
     "lift_suppression_from_findings",

@@ -79,6 +79,16 @@ async def upsert_repository(
         }
 
 
+async def set_repository_private(repo_id: str, is_private: bool) -> None:
+    """Record what GitHub said about the repository's visibility."""
+    _, maker = _get_sessionmaker()
+    async with maker() as session:
+        repo = await session.get(Repository, repo_id)
+        if repo is not None and repo.is_private != is_private:
+            repo.is_private = is_private
+            await session.commit()
+
+
 async def is_repository_removed(org_id: str, full_name: str) -> bool:
     _, maker = _get_sessionmaker()
     async with maker() as session:

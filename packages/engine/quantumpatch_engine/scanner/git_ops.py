@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import re
 import shutil
@@ -45,7 +46,7 @@ class CloneError(Exception):
 
 
 def validate_github_repo_url(repo_url: str) -> str:
-    """Validate and normalize a public GitHub HTTPS URL, rejecting local paths & unsafe schemes."""
+    """Validate and normalize a GitHub HTTPS URL, rejecting local paths & unsafe schemes."""
     cleaned = repo_url.strip()
     m = _GITHUB_URL.match(cleaned)
     if not m:
@@ -62,7 +63,7 @@ def parse_github_url(repo_url: str) -> tuple[str, str]:
     """Return (owner, repo) for https://github.com/owner/repo[.git]; raises CloneError."""
     m = _GITHUB_URL.match(repo_url.strip())
     if not m or m.group("owner") in {".", ".."} or m.group("repo") in {".", ".."}:
-        raise CloneError("Only public https://github.com/<owner>/<repo> URLs are supported", "INVALID_REPO_URL")
+        raise CloneError("Only https://github.com/<owner>/<repo> URLs are supported", "INVALID_REPO_URL")
     return m.group("owner"), m.group("repo")
 
 
@@ -117,9 +118,20 @@ def _cache_dir(owner: str, repo: str) -> Path:
     return safe_path(_clone_root() / "_cache", f"{owner}/{repo}".lower())
 
 
-def _git_clone(owner: str, repo: str, dest: Path, timeout: int) -> str | None:
+def _auth_env(token: str) -> dict[str, str]:
+    """Git settings that send `token` to github.com as an HTTP header, for this one command only: nothing goes into
+    the clone address, the command line or .git/config, where logs, error messages or a later step could show it.
+    (The way actions/checkout does it.)"""
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0") or 0)
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return {"GIT_CONFIG_COUNT": str(count + 1),
+            f"GIT_CONFIG_KEY_{count}": "http.https://github.com/.extraheader",
+            f"GIT_CONFIG_VALUE_{count}": f"Authorization: basic {basic}"}
+
+
+def _git_clone(owner: str, repo: str, dest: Path, timeout: int, token: str | None = None) -> str | None:
     """Run the shallow clone; return an error message or None on success."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1", **(_auth_env(token) if token else {})}
     deadline = time.monotonic() + timeout
     error = _git_within_limits([
         *_GIT, "clone", "--no-checkout", "--depth", "1", "--single-branch", "--no-tags",
@@ -194,8 +206,9 @@ def _check_tree_size(dest: Path, env: dict[str, str], deadline: float) -> None:
         proc.wait()
 
 
-def clone_repo_sync(repo_url: str, scan_id: str) -> Path:
-    """Shallow clone with an offline-safe fallback."""
+def clone_repo_sync(repo_url: str, scan_id: str, token: str | None = None) -> Path:
+    """Shallow clone with an offline-safe fallback. `token` (a GitHub token that may read the repository) makes
+    private repositories possible; such clones never use or fill the shared cache."""
     owner, repo = parse_github_url(repo_url)
     clone_root = _clone_root()
     clone_root.mkdir(parents=True, exist_ok=True)
@@ -203,12 +216,12 @@ def clone_repo_sync(repo_url: str, scan_id: str) -> Path:
     cache = _cache_dir(owner, repo)
     # Off unless asked for (offline demos): otherwise a repository that was deleted or made private since would
     # still be scanned, from a copy that anyone's earlier scan left here.
-    use_cache = os.getenv("QP_CLONE_CACHE", "false").strip().lower() in {"1", "true", "yes", "on"}
+    use_cache = not token and os.getenv("QP_CLONE_CACHE", "false").strip().lower() in {"1", "true", "yes", "on"}
     has_cache = use_cache and (cache / ".git").is_dir()
     remove_clone(dest)
 
     try:
-        err = _git_clone(owner, repo, dest, CACHED_CLONE_TIMEOUT_S if has_cache else CLONE_TIMEOUT_S)
+        err = _git_clone(owner, repo, dest, CACHED_CLONE_TIMEOUT_S if has_cache else CLONE_TIMEOUT_S, token)
     except CloneError:
         remove_clone(dest)
         raise
@@ -250,6 +263,6 @@ def clone_repo_sync(repo_url: str, scan_id: str) -> Path:
 clone_repo_sync.last_source = "network"
 
 
-async def clone_repo(repo_url: str, scan_id: str) -> Path:
+async def clone_repo(repo_url: str, scan_id: str, token: str | None = None) -> Path:
     """Async wrapper: shallow-clone into clone_root/<scan_id>_<owner>_<repo>; returns local path."""
-    return await asyncio.to_thread(clone_repo_sync, repo_url, scan_id)
+    return await asyncio.to_thread(clone_repo_sync, repo_url, scan_id, token)

@@ -5,7 +5,8 @@ The web app is for working through findings as a team. This guide is for the peo
 
 **Just looking?** Open `/demo` on any QuantumPatch server: sample findings, no sign-in.
 
-> For now, the web app scans **public GitHub repositories**. For private code, use the [command line](cli.md).
+> The web app scans GitHub repositories. Private ones need the GitHub App; see
+> [Private repositories](#private-repositories). Code elsewhere: use the [command line](cli.md).
 
 ## Your first scan
 
@@ -39,6 +40,22 @@ Advisor** answers questions about your findings, if AI is set up.
 **Fixes & PRs** in the menu shows every fix that is ready, already a pull request, or not possible, and why.
 
 Pull requests need the GitHub App, which your administrator connects under **Settings → GitHub**.
+
+## Private repositories
+
+Public repositories can be scanned by anyone. For a private one:
+
+1. On GitHub, install the server's QuantumPatch GitHub App on the repository.
+2. An administrator connects that installation under **Settings → GitHub** (an owner of the GitHub account or
+   organization does this).
+3. Your organization's plan must include private repositories.
+
+Then scan it like any other. For each scan, QuantumPatch asks GitHub for a token that expires within an hour and
+can only read that one repository. The token is never saved. If a private repository can't be cloned, the scan says
+which of these steps is missing.
+
+A server without the GitHub App uses its administrator's personal token (`GITHUB_BOT_TOKEN`) instead. With several
+organizations on the server, the administrator says which organization may use it for which repositories.
 
 ## Finding your way around
 
