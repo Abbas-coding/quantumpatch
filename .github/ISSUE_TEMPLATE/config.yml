@@ -1,1 +1,11 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Ask a question
+    url: https://github.com/Abbas-coding/quantumpatch/discussions/categories/q-a
+    about: Not sure what a result means, or how to set something up? Ask in Discussions.
+  - name: Suggest an idea
+    url: https://github.com/Abbas-coding/quantumpatch/discussions/categories/ideas
+    about: Early ideas are easier to shape in Discussions before they become an issue.
+  - name: Report a security problem
+    url: https://github.com/Abbas-coding/quantumpatch/security/advisories/new
+    about: Please report it privately, never in a public issue or discussion.
